@@ -7,7 +7,7 @@ An orange 1978 Chrysler Sigma GL (GE series, Astron 2000) modelled from photogra
 
 ## Running it
 
-The simulator reads its map from the image files next to it, so serve the folder over HTTP; opening the file directly will not work.
+The simulator loads its map data from the files next to it (`terrain.txt`, `roads.txt` and the rest), so serve the folder over HTTP; opening the file directly will not work.
 
     python3 -m http.server
     # then open http://localhost:8000/
@@ -56,7 +56,7 @@ How each part is made:
 ## Source
 
 - `src/car.js` is the car model and viewer.
-- `src/sim/` holds the simulator in parts (core, world, city, cars and traffic, sky, radio, pedestrians, fuel and street furniture, sound, main) plus its page markup. The car model is spliced in after the core. `tools/build6.py` assembles them into `index.html`.
+- `src/sim/` holds the simulator in parts (core, world, city, cars and traffic, sky, radio, pedestrians, fuel and street furniture, sound, main) plus its page markup. The car model is spliced in after the core. `tools/build6.py` assembles them into `index.html`; run `python3 tools/build6.py` after editing anything in `src/`.
 - `tools/` has the scripts that fetched and packed the data. `qb.py` fetches OSM buildings and points, `s2tiles.py` and `mosaic.py` fetch the imagery, `land.py` classifies it, and `prep4.py` packs roads, signals, trees and buildings, and `extra.py` extracts fuel stations and bus stops.
 
 ## Credits
