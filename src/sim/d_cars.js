@@ -230,7 +230,7 @@
     if (BLD && jx >= 0 && jz >= 0 && jx < 240 && jz < 240) {
       var ox = -HALF + jx * 256, oz = -HALF + jz * 256;
       for (var b = BLD.TS[t]; b < BLD.TS[t + 1]; b++) {
-        if (BLD_SKIP.has(b)) continue;
+        if (BLD_SKIP.has(b) || (BLD.OFF && BLD.OFF[b])) continue;
         var n = BLD.BN[b], off = BLD.BO[b], pts = [];
         for (var i = 0; i < n; i++) pts.push([ox + BLD.V[off + i * 2] / 10, oz + BLD.V[off + i * 2 + 1] / 10]);
         c.push(makePoly(pts));
@@ -302,7 +302,7 @@
       }
       if (bestD <= 0.001) break;
       car.x += bnx * (bestD + 0.01); car.z += bnz * (bestD + 0.01);
-      applyImpulse(bnx, bnz, bpx, bpz, 0.18);
+      applyImpulse(bnx, bnz, bpx, bpz, 0.12);   /* v8: a little less bounce back (was 0.18) */
     }
   }
   /* separating axis test for two rectangles; returns [depth, nx, nz] pushing box A out of box B */

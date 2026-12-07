@@ -101,7 +101,8 @@
       '  } else if (mat == 23.0) {',
       '    diffuseColor.rgb *= mix(1.0, (0.78 + 0.22 * hSlate(uv)) * (0.88 + 0.24 * dh1(vec2(floor(uv.x / 0.3), floor(uv.y / 0.24)) + seed)), fade); bAmt = 0.6 * fine; roughW = 0.6;',
       '  } else if (mat == 22.0) {',
-      '    diffuseColor.rgb *= 0.85 + 0.25 * dfbm(vWP.xz * 0.6); roughW = 0.95;',
+      '    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.29, 0.27), 0.25) * (0.85 + 0.25 * dfbm(vWP.xz * 0.6));',
+      '    diffuseColor.rgb *= 1.0 - 0.12 * step(0.94, fract(dot(vWP.xz, vec2(0.7071)) / 1.2)) * fade; roughW = 0.95;',
       '  }',
       '  /* windows, frames, sills and doors */',
       '  if (wt > 0.5 && wall > 0.5) {',
@@ -331,7 +332,7 @@
     }
     return false;
   }
-  var cKerb = C('#9c9b95'), cPath = C('#8d8b84'), cPathD = C('#7c7a74');
+  var cKerb = C('#9c9b95'), cPath = C('#8d8b84'), cPathD = C('#7c7a74'), cVerge = C('#6b665d');
   function buildRoads(group, L, hi, x0, z0, size, cx0, cx1, cz0, cz1, info) {
     var pos = [], uv = [], idx = [], bp = [], bc = [], bn = [], bi = [], x1 = x0 + size, z1 = z0 + size;
     var lift = L === 1 ? 1.6 : hi ? 0.0 : 0.2, wide = L === 1 ? 1.6 : 1, maxClass = L === 1 ? 3 : 9, id = ++stampId;
@@ -339,7 +340,7 @@
     function disc(v) {
       if (stampV[v] === id || !inside(VX[v], VZ[v])) return;
       stampV[v] = id;
-      var r = VR[v] * wide + 0.3, b = pos.length / 3, y = VH[v] + lift + 0.012;
+      var r = VR[v] * wide + 0.3, b = pos.length / 3, y = VH[v] + lift + 0.026;
       pos.push(VX[v], y, VZ[v]); uv.push(0.88, 0.5);
       /* the junction follows the slope of the roads that meet there instead of lying flat */
       var gx = 0, gz = 0, gw = 0;
@@ -358,14 +359,17 @@
       }
       for (q = 0; q < 18; q++) idx.push(b, b + 1 + (q + 1) % 18, b + 1 + q);
     }
-    function quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, col) {
+    /* a quad whose front face (and normal) points up, or toward (hx,hz) for an upright face. The winding has to
+       agree with the normal: the material is double-sided, so a face seen from behind is lit as if from below. */
+    function quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, col, hx, hz) {
       var b = bp.length / 3;
       bp.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
-      var ux = bx - ax, uy = by - ay, uz = bz - az, vx = dx - ax, vy = dy - ay, vz = dz - az;
+      var ux = cx - ax, uy = cy - ay, uz = cz - az, vx = dx - bx, vy = dy - by, vz = dz - bz;
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
-      if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      var flip = hx !== undefined ? nx * hx + nz * hz < 0 : ny < 0;
+      if (flip) { nx = -nx; ny = -ny; nz = -nz; }
       for (var q = 0; q < 4; q++) { bn.push(nx / l, ny / l, nz / l); bc.push(col.r, col.g, col.b); }
-      bi.push(b, b + 1, b + 2, b, b + 2, b + 3);
+      if (flip) bi.push(b, b + 2, b + 1, b, b + 3, b + 2); else bi.push(b, b + 1, b + 2, b, b + 2, b + 3);
     }
     for (var cz = cz0; cz <= cz1; cz++) for (var cx = cx0; cx <= cx1; cx++) {
       var c = cz * GN + cx;
@@ -380,13 +384,22 @@
         var hw = EW[e] * 0.5 * wide, sw = L === 2 && ESW[e] && !PB[i] && !PB[i + 1];
         var lined = ECL[e] <= 4 && !(EF[e] & 24);
         var u0 = lined ? (sw ? 0.505 : 0.004) : 0.76, u1 = lined ? (sw ? 0.745 : 0.496) : 0.99;
-        var b = pos.length / 3;
+        var b = pos.length / 3, layer = (8 - Math.min(ECL[e], 8)) * 0.0025;   /* bigger roads sit a hair above smaller ones, so overlaps never flicker */
         for (var s = 0; s < 2; s++) {
-          var p = i + s, y = PH[p] + lift;
+          var p = i + s, y = PH[p] + lift + layer;
           pos.push(PX[p] + PNX[p] * hw, y, PZ[p] + PNZ[p] * hw, PX[p] - PNX[p] * hw, y, PZ[p] - PNZ[p] * hw);
           uv.push(u0, PL[p] / 12, u1, PL[p] / 12);
         }
         idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        /* a gravel verge folds down and out from each edge, so the road never shows a gap above the land beside it */
+        if (!(PB[i] || PB[i + 1])) {
+          var vw = L === 2 && hi ? 1.2 : 2.5, vd = L === 2 && hi ? 1.0 : 2.2;
+          for (var vs = 1; vs >= -1; vs -= 2) {
+            var ex0 = PX[i] + PNX[i] * hw * vs, ez0 = PZ[i] + PNZ[i] * hw * vs, ex1 = PX[i + 1] + PNX[i + 1] * hw * vs, ez1 = PZ[i + 1] + PNZ[i + 1] * hw * vs;
+            var fx0 = ex0 + PNX[i] * vw * vs, fz0 = ez0 + PNZ[i] * vw * vs, fx1 = ex1 + PNX[i + 1] * vw * vs, fz1 = ez1 + PNZ[i + 1] * vw * vs;
+            quad(ex0, PH[i] + lift - 0.01, ez0, ex1, PH[i + 1] + lift - 0.01, ez1, fx1, PH[i + 1] + lift - vd, fz1, fx0, PH[i] + lift - vd, fz0, cVerge);
+          }
+        }
         if (L !== 2) continue;
         if (PB[i] || PB[i + 1]) { bridgeBits(i, hw, bp, bc, bn, bi); continue; }
         var dA = Math.hypot(mx - VX[EA[e]], mz - VZ[EA[e]]), dB = Math.hypot(mx - VX[EB[e]], mz - VZ[EB[e]]);
@@ -394,16 +407,17 @@
         if (sw && !nearJ) {
           for (var side = 1; side >= -1; side -= 2) {
             var om = hw + SWW * 0.5;
-            if (onCarriageway(mx + PNX[i] * om * side, mz + PNZ[i] * om * side, e, 0.2)) continue;
+            /* no footpath in a median: skip this side if another road runs right alongside */
+            if (onCarriageway(mx + PNX[i] * om * side, mz + PNZ[i] * om * side, e, 0.2) || onCarriageway(mx + PNX[i] * (hw + SWW + 1.2) * side, mz + PNZ[i] * (hw + SWW + 1.2) * side, e, 0.3)) continue;
             var o0 = hw, o1 = hw + SWW, y0 = PH[i], y1 = PH[i + 1];
             var ax = PX[i] + PNX[i] * side * o0, az = PZ[i] + PNZ[i] * side * o0, bx = PX[i + 1] + PNX[i + 1] * side * o0, bz = PZ[i + 1] + PNZ[i + 1] * side * o0;
             var axo = PX[i] + PNX[i] * side * o1, azo = PZ[i] + PNZ[i] * side * o1, bxo = PX[i + 1] + PNX[i + 1] * side * o1, bzo = PZ[i + 1] + PNZ[i + 1] * side * o1;
-            quad(ax, y0 - 0.05, az, bx, y1 - 0.05, bz, bx, y1 + KERB, bz, ax, y0 + KERB, az, cKerb);                 /* kerb face */
+            quad(ax, y0 - 0.05, az, bx, y1 - 0.05, bz, bx, y1 + KERB, bz, ax, y0 + KERB, az, cKerb, -PNX[i] * side, -PNZ[i] * side);  /* kerb face */
             var ak = ax + PNX[i] * side * 0.3, akz = az + PNZ[i] * side * 0.3, bk = bx + PNX[i + 1] * side * 0.3, bkz = bz + PNZ[i + 1] * side * 0.3;
             quad(ax, y0 + KERB, az, bx, y1 + KERB, bz, bk, y1 + KERB, bkz, ak, y0 + KERB, akz, cKerb);              /* kerb top */
             var jn = ((PL[i] / 1.6) | 0) % 2 ? cPath : cPathD;
             quad(ak, y0 + KERB, akz, bk, y1 + KERB, bkz, bxo, y1 + KERB, bzo, axo, y0 + KERB, azo, jn);             /* footpath */
-            quad(axo, y0 + KERB, azo, bxo, y1 + KERB, bzo, bxo, y1 - 0.5, bzo, axo, y0 - 0.5, azo, cPathD);         /* outer edge */
+            quad(axo, y0 + KERB, azo, bxo, y1 + KERB, bzo, bxo, y1 - 0.5, bzo, axo, y0 - 0.5, azo, cPathD, PNX[i] * side, PNZ[i] * side);  /* outer edge */
           }
         }
         /* street lamps every 38 m on the left of urban and main roads */
@@ -453,20 +467,47 @@
       b = bp.length / 3;
       bp.push(A[0], y0, A[1], B[0], y0, B[1], B[0], y1, B[1], A[0], y1, A[1]);
       for (var r = 0; r < 4; r++) { bn.push(nx / l, 0, nz / l); bc.push(wall.r, wall.g, wall.b); }
-      bi.push(b, b + 1, b + 2, b, b + 2, b + 3);
+      bi.push(b, b + 2, b + 1, b, b + 3, b + 2);   /* wound to face outward, the way the normal points */
     }
     b = bp.length / 3;
     for (q = 0; q < 4; q++) { bp.push(P[q][0], y1, P[q][1]); bn.push(0, 1, 0); bc.push(roof.r, roof.g, roof.b); }
     bi.push(b, b + 2, b + 1, b, b + 3, b + 2);
+  }
+  /* one face of a sloped strip, wound so its front side faces (hx,hy,hz) */
+  function face(bp, bc, bn, bi, P, col, hx, hy, hz) {
+    var b = bp.length / 3, ux = P[6] - P[0], uy = P[7] - P[1], uz = P[8] - P[2], vx = P[9] - P[3], vy = P[10] - P[4], vz = P[11] - P[5];
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
+    var flip = nx * hx + ny * hy + nz * hz < 0;
+    if (flip) { nx = -nx; ny = -ny; nz = -nz; }
+    for (var q = 0; q < 12; q++) bp.push(P[q]);
+    for (q = 0; q < 4; q++) { bn.push(nx / l, ny / l, nz / l); bc.push(col.r, col.g, col.b); }
+    if (flip) bi.push(b, b + 2, b + 1, b, b + 3, b + 2); else bi.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  /* a solid band along a road segment between offsets o0..o1 from the centre line, from yb to yt above the road,
+     following the road's slope (v7 used level boxes, which stepped like stairs on a sloping bridge) */
+  function band(bp, bc, bn, bi, i, o0, o1, yb, yt, col, ends) {
+    var j = i + 1, nx0 = PNX[i], nz0 = PNZ[i], nx1 = PNX[j], nz1 = PNZ[j];
+    function P(k, o, y) { var nx = k ? nx1 : nx0, nz = k ? nz1 : nz0, p = k ? j : i; return [PX[p] + nx * o, PH[p] + y, PZ[p] + nz * o]; }
+    var a0 = P(0, o0, yt), a1 = P(0, o1, yt), b0 = P(1, o0, yt), b1 = P(1, o1, yt);
+    var c0 = P(0, o0, yb), c1 = P(0, o1, yb), d0 = P(1, o0, yb), d1 = P(1, o1, yb);
+    var tx = PX[j] - PX[i], tz = PZ[j] - PZ[i], sx = (nx0 + nx1) / 2, sz = (nz0 + nz1) / 2;
+    face(bp, bc, bn, bi, [].concat(a0, b0, b1, a1), col, 0, 1, 0);                    /* top */
+    face(bp, bc, bn, bi, [].concat(c0, d0, d1, c1), col, 0, -1, 0);                   /* underside */
+    face(bp, bc, bn, bi, [].concat(a1, b1, d1, c1), col, sx, 0, sz);                  /* side at o1 */
+    face(bp, bc, bn, bi, [].concat(a0, b0, d0, c0), col, -sx, 0, -sz);                /* side at o0 */
+    if (ends & 1) face(bp, bc, bn, bi, [].concat(a0, a1, c1, c0), col, -tx, 0, -tz);
+    if (ends & 2) face(bp, bc, bn, bi, [].concat(b0, b1, d1, d0), col, tx, 0, tz);
   }
   var cConc = C('#9a9a94'), cConcD = C('#777872');
   function bridgeBits(i, hw, bp, bc, bn, bi) {
     var dx = PX[i + 1] - PX[i], dz = PZ[i + 1] - PZ[i], len = Math.hypot(dx, dz);
     if (len < 0.5) return;
     dx /= len; dz /= len;
+    var e = PE[i], ends = (i === ES[e] || !PB[i - 1] ? 1 : 0) | (i + 1 === ES[e + 1] - 1 || !PB[i + 2] ? 2 : 0);
+    band(bp, bc, bn, bi, i, -hw - 0.9, hw + 0.9, -1.3, -0.04, cConc, ends);                /* deck */
+    band(bp, bc, bn, bi, i, hw + 0.35, hw + 0.85, -0.1, 1.0, cConcD, ends);               /* parapets */
+    band(bp, bc, bn, bi, i, -hw - 0.85, -hw - 0.35, -0.1, 1.0, cConcD, ends);
     var mx = (PX[i] + PX[i + 1]) / 2, mz = (PZ[i] + PZ[i + 1]) / 2, my = (PH[i] + PH[i + 1]) / 2;
-    box(bp, bc, bn, bi, mx, mz, dx, dz, len / 2 + 0.05, hw + 0.9, my - 1.3, my - 0.04, cConc, cConc);
-    for (var s = -1; s <= 1; s += 2) box(bp, bc, bn, bi, mx + dz * s * (hw + 0.6), mz - dx * s * (hw + 0.6), dx, dz, len / 2 + 0.05, 0.25, my - 0.1, my + 1.0, cConcD, cConcD);
     if (((PL[i] / SPACING) | 0) % 5 === 0) {
       var g = Math.min(demH(mx, mz), 0) - 3;
       if (my - g > 5) box(bp, bc, bn, bi, mx, mz, dx, dz, 1.1, hw * 0.8, g, my - 1.2, cConcD, cConcD);

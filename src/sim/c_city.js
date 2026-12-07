@@ -13,6 +13,19 @@
     BLD.BO = new Uint32Array(h.N + 1);
     for (var i = 0; i < h.N; i++) BLD.BO[i + 1] = BLD.BO[i] + BLD.BN[i] * 2;
     BLD.ROOF = h.ROOF.map(C); BLD.WALL = h.WALL.map(C);
+    /* v8: a footprint that reaches onto a carriageway (the roads were straightened and tidied) is left out,
+       both from the scene and from collisions */
+    BLD.OFF = new Uint8Array(h.N);
+    for (var t0 = 0; t0 < 240 * 240; t0++) {
+      var ox0 = -HALF + (t0 % 240) * 256, oz0 = -HALF + ((t0 / 240) | 0) * 256;
+      for (var b0 = BLD.TS[t0]; b0 < BLD.TS[t0 + 1]; b0++) {
+        var n0 = BLD.BN[b0], o0 = BLD.BO[b0];
+        for (var k0 = 0; k0 < n0; k0++) {
+          var k1 = (k0 + 1) % n0, xa = ox0 + BLD.V[o0 + k0 * 2] / 10, za = oz0 + BLD.V[o0 + k0 * 2 + 1] / 10, xb = ox0 + BLD.V[o0 + k1 * 2] / 10, zb = oz0 + BLD.V[o0 + k1 * 2 + 1] / 10;
+          if (onCarriageway(xa, za, -1, -0.3) || onCarriageway((xa + xb) / 2, (za + zb) / 2, -1, -0.3)) { BLD.OFF[b0] = 1; break; }
+        }
+      }
+    }
     /* how much of each 256 m square is under roofs, smoothed: the dense centre gets paved ground */
     var raw = new Float32Array(240 * 240);
     for (var t = 0; t < 240 * 240; t++) for (var b = BLD.TS[t]; b < BLD.TS[t + 1]; b++) {
@@ -34,7 +47,7 @@
     return (BCOV[k] * (1 - tx) + BCOV[k + 1] * tx) * (1 - tz) + (BCOV[k + 240] * (1 - tx) + BCOV[k + 241] * tx) * tz;
   }
   var WINTYPE = [0, 3, 3, 1, 1, 0, 0, 4, 4, 1, 2, 3];
-  var cChimney = C('#7d4535'), cPlant = C('#8b8d8c');
+  var cChimney = C('#7d4535'), cPlant = C('#8b8d8c'), cPlantD = C('#6f716f'), cAwn = C('#3a3936'), cAwnF = C('#b8b2a2');
   function hull(pts) {
     var p = pts.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
     function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
@@ -88,7 +101,9 @@
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
       if (l < 1e-9) return;
       nx /= l; ny /= l; nz /= l;
-      if (flat && ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      /* an upward face must also be wound upward: the material is double-sided and lights a face seen from
+         behind as if from below, which is why many flat roofs used to look almost black */
+      if (flat && ny < 0) { nx = -nx; ny = -ny; nz = -nz; var t3 = b; b = c; c = t3; t3 = wb; wb = wc; wc = t3; }
       P.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
       for (var q = 0; q < 3; q++) { N.push(nx, ny, nz); Cc.push(col.r, col.g, col.b); M.push(mat || 0); }
       W.push(wa[0], wa[1], wa[2], wb[0], wb[1], wb[2], wc[0], wc[1], wc[2]);
@@ -112,6 +127,7 @@
       if (BLD_SKIP.has(b)) continue;
       var n = BLD.BN[b], off = BLD.BO[b], pts = [], i;
       for (i = 0; i < n; i++) pts.push([ox + BLD.V[off + i * 2] / 10, oz + BLD.V[off + i * 2 + 1] / 10]);
+      if (BLD.OFF[b]) continue;
       var A = 0, cx = 0, cz = 0;
       for (i = 0; i < n; i++) { var p = pts[i], q = pts[(i + 1) % n]; A += p[0] * q[1] - q[0] * p[1]; cx += p[0]; cz += p[1]; }
       A /= 2; cx /= n; cz /= n;
@@ -134,7 +150,7 @@
       if (shape === 0 && (rmat === 21 || rmat === 23)) rmat = 22;
       var rise = shape === 0 ? 0 : (shape === 3 ? 2 * o.hw : o.hw) * Math.tan(pitch);
       if (detail === 1) { shape = 0; eave += rise * 0.4; }
-      var par = (shape === 0 && (st === 7 || st === 8 || st === 10 || st === 6)) ? 0.7 : 0;
+      var par = (shape === 0 && (st === 7 || st === 8 || st === 10 || st === 6)) ? 0.9 : 0;
       function topAt(x, z) {
         if (shape !== 3) return eave + par;
         var v = (-(x - o.cx) * o.az + (z - o.cz) * o.ax) / o.hw;
@@ -142,7 +158,7 @@
       }
       /* which wall faces the street: it gets the front door, a verandah and a front fence */
       var frontI = -1, road = null;
-      if (detail === 2 && (st <= 4 || st === 9 || st === 10) && nearRoad(cx, cz, 40, 0)) {
+      if (detail === 2 && (st <= 4 || st === 9 || st === 10 || ((st === 7 || st === 8) && hgt < 30)) && nearRoad(cx, cz, 40, 0)) {
         var e0 = Q.e, qi = Q.i, qx = PX[qi] + (PX[qi + 1] - PX[qi]) * Q.t, qz = PZ[qi] + (PZ[qi + 1] - PZ[qi]) * Q.t;
         var tdx = PX[qi + 1] - PX[qi], tdz = PZ[qi + 1] - PZ[qi], tl = Math.hypot(tdx, tdz) || 1;
         road = { e: e0, x: qx, z: qz, h: Q.h, tx: tdx / tl, tz: tdz / tl, d: Q.d };
@@ -168,14 +184,24 @@
       /* roof */
       if (shape === 0 || shape === 3) {
         var contour = pts.map(function (p) { return new THREE.Vector2(p[0], p[1]); }), faces = THREE.ShapeUtils.triangulateShape(contour, []);
-        var ry = par ? eave + par - 0.25 : 0, fm = shape === 3 ? rmat : (rmat === 20 ? 20 : 22);
+        var ry = par ? eave + par - 0.55 : 0, fm = shape === 3 ? rmat : (rmat === 20 ? 20 : 22);
         var ax2 = o ? -o.az : 1, az2 = o ? o.ax : 0;
         faces.forEach(function (f) {
           var vs = [pts[f[0]], pts[f[1]], pts[f[2]]].map(function (p) { return [p[0], par ? ry : topAt(p[0], p[1]), p[1]]; });
           var uvs = vs.map(function (p) { return [p[0] * az2 - p[2] * ax2, p[0] * ax2 + p[2] * az2, 0]; });
           tri(vs[0], vs[1], vs[2], rcol, uvs[0], uvs[1], uvs[2], true, fm * 10);
         });
-        if (st === 7 && area > 350 && hash(b, 9, 9) < 0.6 && detail === 2) boxB(cx, cz, 1, 0, 2.2, 1.6, eave + par - 0.3, eave + par + 2.2, cPlant, 120);
+        if (detail === 2 && shape === 0 && area > 180 && (st === 6 || st === 7 || st === 8 || st === 10) && n >= 3) {
+          /* rooftop plant: a lift motor room, air-conditioning boxes and vents, kept inside the footprint */
+          var oo = o || obb(pts), top = ry || eave, nb = Math.min(5, 1 + Math.floor(area / 500)), ax3 = oo.ax, az3 = oo.az;
+          for (var kb = 0; kb < nb; kb++) {
+            var fu = (hash(b, 30, kb) - 0.5) * 1.2 * Math.max(0, oo.hl - 3), fv = (hash(b, 31, kb) - 0.5) * 1.2 * Math.max(0, oo.hw - 3);
+            var px3 = oo.cx + ax3 * fu - az3 * fv, pz3 = oo.cz + az3 * fu + ax3 * fv;
+            if (!pip(pts, px3, pz3)) continue;
+            var big = kb === 0 && hgt > 12, sw3 = big ? 2.4 : 0.6 + hash(b, 32, kb) * 1.0, sd3 = big ? 1.8 : 0.5 + hash(b, 33, kb) * 0.7, sh3 = big ? 2.6 : 0.6 + hash(b, 34, kb) * 0.9;
+            boxB(px3, pz3, ax3, az3, sw3, sd3, top - 0.1, top + sh3, kb % 2 ? cPlantD : cPlant, big ? 120 : 0);
+          }
+        }
       } else {
         var e = shape === 2 ? Math.max(0, o.hl - o.hw) : shape === 1 ? o.hl : shape === 5 ? Math.max(0, o.hl - o.hw * 0.45) : 0;
         var r0x = o.cx - o.ax * e, r0z = o.cz - o.az * e, r1x = o.cx + o.ax * e, r1z = o.cz + o.az * e, ry2 = eave + rise;
@@ -228,6 +254,16 @@
             boxB(qx2, qz2, ftx, ftz, 0.06, 0.06, gy - 0.2, vy1, cVerPost, 0);
           }
           boxB((va[0] + vco[0]) / 2 + fnx * -0.0, (va[1] + vco[1]) / 2, ftx, ftz, fl / 2 - inset, dep / 2, gy - 0.4, gy + 0.22, C('#7c6a58'), 0);
+        }
+        /* a 70s shopfront awning over the footpath along city and shop fronts */
+        if ((st === 7 || st === 8) && road && road.d < 26 && ESW[road.e] && fl > 4 && hash(b, 18, 1) < 0.8) {
+          var ay = gy + 3.1, adep = Math.min(2.6, SWW + 0.2);
+          for (var sgA = 0; sgA < 1; sgA++) {
+            var ma = [(fa[0] + fc[0]) / 2 + fnx * adep / 2, (fa[1] + fc[1]) / 2 + fnz * adep / 2];
+            if (onCarriageway(ma[0] + fnx * adep / 2, ma[1] + fnz * adep / 2, -1, 0.2)) break;
+            boxB(ma[0], ma[1], ftx, ftz, fl / 2, adep / 2, ay, ay + 0.12, cAwn, 0);
+            boxB(ma[0] + fnx * (adep / 2 - 0.05), ma[1] + fnz * (adep / 2 - 0.05), ftx, ftz, fl / 2, 0.05, ay - 0.05, ay + 0.42, cAwnF, 0);
+          }
         }
         /* a front fence along the footpath, with a gap for the driveway */
         if (road && road.d < 30 && ESW[road.e] && hash(b, 15, 1) < 0.82) {

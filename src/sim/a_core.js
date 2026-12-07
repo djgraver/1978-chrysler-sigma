@@ -415,8 +415,9 @@
   }
   /* ground height: natural land, graded to meet nearby roads. Where several roads reach a spot the ground
      follows the most influential one, and where it lies under a roadway it takes the lowest, so it never pokes through. */
+  var capE = new Int32Array(16), capH = new Float32Array(16);
   function terrainH(x, z, cell) {
-    var b = demH(x, z), r = 62, bestT = 2, bestH = b, coreH = 1e9;
+    var b = demH(x, z), r = 62, bestT = 2, bestH = b, coreH = 1e9, bestE = -1, nCap = 0, clr = 0.3 + 1.42 * cell;
     var x0 = Math.max(0, ((x - r + HALF) / GC) | 0), x1 = Math.min(GN - 1, ((x + r + HALF) / GC) | 0);
     var z0 = Math.max(0, ((z - r + HALF) / GC) | 0), z1 = Math.min(GN - 1, ((z + r + HALF) / GC) | 0);
     var pad = Math.max(3, 1.5 * cell);
@@ -431,13 +432,25 @@
         var ex = ax + dx * t - x, ez = az + dz * t - z, d = Math.sqrt(ex * ex + ez * ez);
         if (d > r) continue;
         var e = PE[i], h = PH[i] + (PH[i + 1] - PH[i]) * t, hw = EW[e] * 0.5;
-        var hr = h - (d < hw + 0.4 ? 0.45 : ESW[e] ? 0.0 : 0.15);
+        /* v8: the land meets the road flush. Under the carriageway it sits a few centimetres below the
+           surface; beside it the land carries on at the same level (a footpath stands a kerb above it). */
+        var hr = h + (d < hw + 0.3 ? -0.08 : -0.04);
         var m = hw + (ESW[e] ? SWW + 0.6 : 0) + pad, B = Math.min(clamp(2.5 * Math.abs(hr - b), 5, 40), 61 - m);
         var f = sstep(m, m + B, d);
-        if (f < 0.001) { if (hr < coreH) coreH = hr; }
-        if (f < bestT) { bestT = f; bestH = hr + (b - hr) * f; }
+        /* junction discs are road surface too */
+        var jv = i === ES[e] ? EA[e] : i + 1 === ES[e + 1] - 1 ? EB[e] : -1;
+        if (jv >= 0) { var dj = Math.hypot(x - VX[jv], z - VZ[jv]); if (dj < VR[jv] + 0.6 && VH[jv] - 0.08 < coreH) coreH = VH[jv] - 0.08; }
+        /* only the carriageway itself forces the land down (v7 did this across the whole graded platform,
+           which dropped the land beside a road to the level of any lower road nearby and left gaps) */
+        if (d < hw + 0.3 && hr < coreH) coreH = hr;
+        /* nor may the land within a grid cell of another road rise above that road, or the land mesh would
+           slope up across its edge and cover it */
+        if (d < clr + hw && nCap < 16) { capE[nCap] = e; capH[nCap++] = h - 0.06; }
+        var sc = f < 0.001 ? (d - m) * 1e-4 : f;
+        if (sc < bestT) { bestT = sc; bestH = hr + (b - hr) * f; bestE = e; }
       }
     }
+    for (var q = 0; q < nCap; q++) if (capE[q] !== bestE && capH[q] < bestH) bestH = capH[q];
     if (coreH < 1e8) return Math.min(coreH, bestH);
     return bestH;
   }

@@ -36,7 +36,7 @@ model = ('  function buildSigma() {\n    var SIG_LENS = null, SIG_SW = null;\n' 
 parts = [read(f) for f in sorted(glob.glob(os.path.join(SRC, 'sim', '*.js')))]
 js = parts[0] + '\n' + model + '\n' + ''.join(parts[1:])
 head = read(os.path.join(SRC, 'sim', 'head.html'))
-libs = '<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>\n<script>\n'
+libs = '<script src="three.min.js"></script>\n<script>\n'
 
 out = os.path.join(ROOT, 'index.html')
 with open(out, 'w', encoding='utf-8', newline='\n') as f:

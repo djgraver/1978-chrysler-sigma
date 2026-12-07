@@ -1,8 +1,16 @@
 <title>1978 Chrysler Sigma</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;1,400&family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+  /* fonts travel with the page (fonts/), so nothing is fetched from another site */
+  @font-face { font-family: 'EB Garamond'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/eb-garamond-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'EB Garamond'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/eb-garamond-latin-500-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'EB Garamond'; font-style: italic; font-weight: 400; font-display: swap; src: url('fonts/eb-garamond-latin-400-italic.woff2') format('woff2'); }
+  @font-face { font-family: 'Inter'; font-style: normal; font-weight: 400; font-display: swap; src: url('fonts/inter-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Inter'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/inter-latin-500-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Inter'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/inter-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Space Grotesk'; font-style: normal; font-weight: 500; font-display: swap; src: url('fonts/space-grotesk-latin-500-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Space Grotesk'; font-style: normal; font-weight: 600; font-display: swap; src: url('fonts/space-grotesk-latin-600-normal.woff2') format('woff2'); }
+</style>
 <style>
   /* A full-screen drive through 1970s Hobart. The instrument panels use a fixed warm-dark look that does not follow the page theme. */
   :root {
@@ -261,7 +269,7 @@
 
 <div id="loading"><div><h2>Hobart, 1978</h2><p id="loadmsg">Starting up&hellip;</p></div></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="three.min.js"></script>
 <script>
 (function () {
   'use strict';
@@ -680,8 +688,9 @@
   }
   /* ground height: natural land, graded to meet nearby roads. Where several roads reach a spot the ground
      follows the most influential one, and where it lies under a roadway it takes the lowest, so it never pokes through. */
+  var capE = new Int32Array(16), capH = new Float32Array(16);
   function terrainH(x, z, cell) {
-    var b = demH(x, z), r = 62, bestT = 2, bestH = b, coreH = 1e9;
+    var b = demH(x, z), r = 62, bestT = 2, bestH = b, coreH = 1e9, bestE = -1, nCap = 0, clr = 0.3 + 1.42 * cell;
     var x0 = Math.max(0, ((x - r + HALF) / GC) | 0), x1 = Math.min(GN - 1, ((x + r + HALF) / GC) | 0);
     var z0 = Math.max(0, ((z - r + HALF) / GC) | 0), z1 = Math.min(GN - 1, ((z + r + HALF) / GC) | 0);
     var pad = Math.max(3, 1.5 * cell);
@@ -696,13 +705,25 @@
         var ex = ax + dx * t - x, ez = az + dz * t - z, d = Math.sqrt(ex * ex + ez * ez);
         if (d > r) continue;
         var e = PE[i], h = PH[i] + (PH[i + 1] - PH[i]) * t, hw = EW[e] * 0.5;
-        var hr = h - (d < hw + 0.4 ? 0.45 : ESW[e] ? 0.0 : 0.15);
+        /* v8: the land meets the road flush. Under the carriageway it sits a few centimetres below the
+           surface; beside it the land carries on at the same level (a footpath stands a kerb above it). */
+        var hr = h + (d < hw + 0.3 ? -0.08 : -0.04);
         var m = hw + (ESW[e] ? SWW + 0.6 : 0) + pad, B = Math.min(clamp(2.5 * Math.abs(hr - b), 5, 40), 61 - m);
         var f = sstep(m, m + B, d);
-        if (f < 0.001) { if (hr < coreH) coreH = hr; }
-        if (f < bestT) { bestT = f; bestH = hr + (b - hr) * f; }
+        /* junction discs are road surface too */
+        var jv = i === ES[e] ? EA[e] : i + 1 === ES[e + 1] - 1 ? EB[e] : -1;
+        if (jv >= 0) { var dj = Math.hypot(x - VX[jv], z - VZ[jv]); if (dj < VR[jv] + 0.6 && VH[jv] - 0.08 < coreH) coreH = VH[jv] - 0.08; }
+        /* only the carriageway itself forces the land down (v7 did this across the whole graded platform,
+           which dropped the land beside a road to the level of any lower road nearby and left gaps) */
+        if (d < hw + 0.3 && hr < coreH) coreH = hr;
+        /* nor may the land within a grid cell of another road rise above that road, or the land mesh would
+           slope up across its edge and cover it */
+        if (d < clr + hw && nCap < 16) { capE[nCap] = e; capH[nCap++] = h - 0.06; }
+        var sc = f < 0.001 ? (d - m) * 1e-4 : f;
+        if (sc < bestT) { bestT = sc; bestH = hr + (b - hr) * f; bestE = e; }
       }
     }
+    for (var q = 0; q < nCap; q++) if (capE[q] !== bestE && capH[q] < bestH) bestH = capH[q];
     if (coreH < 1e8) return Math.min(coreH, bestH);
     return bestH;
   }
@@ -1751,7 +1772,8 @@
       '  } else if (mat == 23.0) {',
       '    diffuseColor.rgb *= mix(1.0, (0.78 + 0.22 * hSlate(uv)) * (0.88 + 0.24 * dh1(vec2(floor(uv.x / 0.3), floor(uv.y / 0.24)) + seed)), fade); bAmt = 0.6 * fine; roughW = 0.6;',
       '  } else if (mat == 22.0) {',
-      '    diffuseColor.rgb *= 0.85 + 0.25 * dfbm(vWP.xz * 0.6); roughW = 0.95;',
+      '    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.29, 0.27), 0.25) * (0.85 + 0.25 * dfbm(vWP.xz * 0.6));',
+      '    diffuseColor.rgb *= 1.0 - 0.12 * step(0.94, fract(dot(vWP.xz, vec2(0.7071)) / 1.2)) * fade; roughW = 0.95;',
       '  }',
       '  /* windows, frames, sills and doors */',
       '  if (wt > 0.5 && wall > 0.5) {',
@@ -1981,7 +2003,7 @@
     }
     return false;
   }
-  var cKerb = C('#9c9b95'), cPath = C('#8d8b84'), cPathD = C('#7c7a74');
+  var cKerb = C('#9c9b95'), cPath = C('#8d8b84'), cPathD = C('#7c7a74'), cVerge = C('#6b665d');
   function buildRoads(group, L, hi, x0, z0, size, cx0, cx1, cz0, cz1, info) {
     var pos = [], uv = [], idx = [], bp = [], bc = [], bn = [], bi = [], x1 = x0 + size, z1 = z0 + size;
     var lift = L === 1 ? 1.6 : hi ? 0.0 : 0.2, wide = L === 1 ? 1.6 : 1, maxClass = L === 1 ? 3 : 9, id = ++stampId;
@@ -1989,7 +2011,7 @@
     function disc(v) {
       if (stampV[v] === id || !inside(VX[v], VZ[v])) return;
       stampV[v] = id;
-      var r = VR[v] * wide + 0.3, b = pos.length / 3, y = VH[v] + lift + 0.012;
+      var r = VR[v] * wide + 0.3, b = pos.length / 3, y = VH[v] + lift + 0.026;
       pos.push(VX[v], y, VZ[v]); uv.push(0.88, 0.5);
       /* the junction follows the slope of the roads that meet there instead of lying flat */
       var gx = 0, gz = 0, gw = 0;
@@ -2008,14 +2030,17 @@
       }
       for (q = 0; q < 18; q++) idx.push(b, b + 1 + (q + 1) % 18, b + 1 + q);
     }
-    function quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, col) {
+    /* a quad whose front face (and normal) points up, or toward (hx,hz) for an upright face. The winding has to
+       agree with the normal: the material is double-sided, so a face seen from behind is lit as if from below. */
+    function quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, col, hx, hz) {
       var b = bp.length / 3;
       bp.push(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz);
-      var ux = bx - ax, uy = by - ay, uz = bz - az, vx = dx - ax, vy = dy - ay, vz = dz - az;
+      var ux = cx - ax, uy = cy - ay, uz = cz - az, vx = dx - bx, vy = dy - by, vz = dz - bz;
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
-      if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      var flip = hx !== undefined ? nx * hx + nz * hz < 0 : ny < 0;
+      if (flip) { nx = -nx; ny = -ny; nz = -nz; }
       for (var q = 0; q < 4; q++) { bn.push(nx / l, ny / l, nz / l); bc.push(col.r, col.g, col.b); }
-      bi.push(b, b + 1, b + 2, b, b + 2, b + 3);
+      if (flip) bi.push(b, b + 2, b + 1, b, b + 3, b + 2); else bi.push(b, b + 1, b + 2, b, b + 2, b + 3);
     }
     for (var cz = cz0; cz <= cz1; cz++) for (var cx = cx0; cx <= cx1; cx++) {
       var c = cz * GN + cx;
@@ -2030,13 +2055,22 @@
         var hw = EW[e] * 0.5 * wide, sw = L === 2 && ESW[e] && !PB[i] && !PB[i + 1];
         var lined = ECL[e] <= 4 && !(EF[e] & 24);
         var u0 = lined ? (sw ? 0.505 : 0.004) : 0.76, u1 = lined ? (sw ? 0.745 : 0.496) : 0.99;
-        var b = pos.length / 3;
+        var b = pos.length / 3, layer = (8 - Math.min(ECL[e], 8)) * 0.0025;   /* bigger roads sit a hair above smaller ones, so overlaps never flicker */
         for (var s = 0; s < 2; s++) {
-          var p = i + s, y = PH[p] + lift;
+          var p = i + s, y = PH[p] + lift + layer;
           pos.push(PX[p] + PNX[p] * hw, y, PZ[p] + PNZ[p] * hw, PX[p] - PNX[p] * hw, y, PZ[p] - PNZ[p] * hw);
           uv.push(u0, PL[p] / 12, u1, PL[p] / 12);
         }
         idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        /* a gravel verge folds down and out from each edge, so the road never shows a gap above the land beside it */
+        if (!(PB[i] || PB[i + 1])) {
+          var vw = L === 2 && hi ? 1.2 : 2.5, vd = L === 2 && hi ? 1.0 : 2.2;
+          for (var vs = 1; vs >= -1; vs -= 2) {
+            var ex0 = PX[i] + PNX[i] * hw * vs, ez0 = PZ[i] + PNZ[i] * hw * vs, ex1 = PX[i + 1] + PNX[i + 1] * hw * vs, ez1 = PZ[i + 1] + PNZ[i + 1] * hw * vs;
+            var fx0 = ex0 + PNX[i] * vw * vs, fz0 = ez0 + PNZ[i] * vw * vs, fx1 = ex1 + PNX[i + 1] * vw * vs, fz1 = ez1 + PNZ[i + 1] * vw * vs;
+            quad(ex0, PH[i] + lift - 0.01, ez0, ex1, PH[i + 1] + lift - 0.01, ez1, fx1, PH[i + 1] + lift - vd, fz1, fx0, PH[i] + lift - vd, fz0, cVerge);
+          }
+        }
         if (L !== 2) continue;
         if (PB[i] || PB[i + 1]) { bridgeBits(i, hw, bp, bc, bn, bi); continue; }
         var dA = Math.hypot(mx - VX[EA[e]], mz - VZ[EA[e]]), dB = Math.hypot(mx - VX[EB[e]], mz - VZ[EB[e]]);
@@ -2044,16 +2078,17 @@
         if (sw && !nearJ) {
           for (var side = 1; side >= -1; side -= 2) {
             var om = hw + SWW * 0.5;
-            if (onCarriageway(mx + PNX[i] * om * side, mz + PNZ[i] * om * side, e, 0.2)) continue;
+            /* no footpath in a median: skip this side if another road runs right alongside */
+            if (onCarriageway(mx + PNX[i] * om * side, mz + PNZ[i] * om * side, e, 0.2) || onCarriageway(mx + PNX[i] * (hw + SWW + 1.2) * side, mz + PNZ[i] * (hw + SWW + 1.2) * side, e, 0.3)) continue;
             var o0 = hw, o1 = hw + SWW, y0 = PH[i], y1 = PH[i + 1];
             var ax = PX[i] + PNX[i] * side * o0, az = PZ[i] + PNZ[i] * side * o0, bx = PX[i + 1] + PNX[i + 1] * side * o0, bz = PZ[i + 1] + PNZ[i + 1] * side * o0;
             var axo = PX[i] + PNX[i] * side * o1, azo = PZ[i] + PNZ[i] * side * o1, bxo = PX[i + 1] + PNX[i + 1] * side * o1, bzo = PZ[i + 1] + PNZ[i + 1] * side * o1;
-            quad(ax, y0 - 0.05, az, bx, y1 - 0.05, bz, bx, y1 + KERB, bz, ax, y0 + KERB, az, cKerb);                 /* kerb face */
+            quad(ax, y0 - 0.05, az, bx, y1 - 0.05, bz, bx, y1 + KERB, bz, ax, y0 + KERB, az, cKerb, -PNX[i] * side, -PNZ[i] * side);  /* kerb face */
             var ak = ax + PNX[i] * side * 0.3, akz = az + PNZ[i] * side * 0.3, bk = bx + PNX[i + 1] * side * 0.3, bkz = bz + PNZ[i + 1] * side * 0.3;
             quad(ax, y0 + KERB, az, bx, y1 + KERB, bz, bk, y1 + KERB, bkz, ak, y0 + KERB, akz, cKerb);              /* kerb top */
             var jn = ((PL[i] / 1.6) | 0) % 2 ? cPath : cPathD;
             quad(ak, y0 + KERB, akz, bk, y1 + KERB, bkz, bxo, y1 + KERB, bzo, axo, y0 + KERB, azo, jn);             /* footpath */
-            quad(axo, y0 + KERB, azo, bxo, y1 + KERB, bzo, bxo, y1 - 0.5, bzo, axo, y0 - 0.5, azo, cPathD);         /* outer edge */
+            quad(axo, y0 + KERB, azo, bxo, y1 + KERB, bzo, bxo, y1 - 0.5, bzo, axo, y0 - 0.5, azo, cPathD, PNX[i] * side, PNZ[i] * side);  /* outer edge */
           }
         }
         /* street lamps every 38 m on the left of urban and main roads */
@@ -2103,20 +2138,47 @@
       b = bp.length / 3;
       bp.push(A[0], y0, A[1], B[0], y0, B[1], B[0], y1, B[1], A[0], y1, A[1]);
       for (var r = 0; r < 4; r++) { bn.push(nx / l, 0, nz / l); bc.push(wall.r, wall.g, wall.b); }
-      bi.push(b, b + 1, b + 2, b, b + 2, b + 3);
+      bi.push(b, b + 2, b + 1, b, b + 3, b + 2);   /* wound to face outward, the way the normal points */
     }
     b = bp.length / 3;
     for (q = 0; q < 4; q++) { bp.push(P[q][0], y1, P[q][1]); bn.push(0, 1, 0); bc.push(roof.r, roof.g, roof.b); }
     bi.push(b, b + 2, b + 1, b, b + 3, b + 2);
+  }
+  /* one face of a sloped strip, wound so its front side faces (hx,hy,hz) */
+  function face(bp, bc, bn, bi, P, col, hx, hy, hz) {
+    var b = bp.length / 3, ux = P[6] - P[0], uy = P[7] - P[1], uz = P[8] - P[2], vx = P[9] - P[3], vy = P[10] - P[4], vz = P[11] - P[5];
+    var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
+    var flip = nx * hx + ny * hy + nz * hz < 0;
+    if (flip) { nx = -nx; ny = -ny; nz = -nz; }
+    for (var q = 0; q < 12; q++) bp.push(P[q]);
+    for (q = 0; q < 4; q++) { bn.push(nx / l, ny / l, nz / l); bc.push(col.r, col.g, col.b); }
+    if (flip) bi.push(b, b + 2, b + 1, b, b + 3, b + 2); else bi.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  /* a solid band along a road segment between offsets o0..o1 from the centre line, from yb to yt above the road,
+     following the road's slope (v7 used level boxes, which stepped like stairs on a sloping bridge) */
+  function band(bp, bc, bn, bi, i, o0, o1, yb, yt, col, ends) {
+    var j = i + 1, nx0 = PNX[i], nz0 = PNZ[i], nx1 = PNX[j], nz1 = PNZ[j];
+    function P(k, o, y) { var nx = k ? nx1 : nx0, nz = k ? nz1 : nz0, p = k ? j : i; return [PX[p] + nx * o, PH[p] + y, PZ[p] + nz * o]; }
+    var a0 = P(0, o0, yt), a1 = P(0, o1, yt), b0 = P(1, o0, yt), b1 = P(1, o1, yt);
+    var c0 = P(0, o0, yb), c1 = P(0, o1, yb), d0 = P(1, o0, yb), d1 = P(1, o1, yb);
+    var tx = PX[j] - PX[i], tz = PZ[j] - PZ[i], sx = (nx0 + nx1) / 2, sz = (nz0 + nz1) / 2;
+    face(bp, bc, bn, bi, [].concat(a0, b0, b1, a1), col, 0, 1, 0);                    /* top */
+    face(bp, bc, bn, bi, [].concat(c0, d0, d1, c1), col, 0, -1, 0);                   /* underside */
+    face(bp, bc, bn, bi, [].concat(a1, b1, d1, c1), col, sx, 0, sz);                  /* side at o1 */
+    face(bp, bc, bn, bi, [].concat(a0, b0, d0, c0), col, -sx, 0, -sz);                /* side at o0 */
+    if (ends & 1) face(bp, bc, bn, bi, [].concat(a0, a1, c1, c0), col, -tx, 0, -tz);
+    if (ends & 2) face(bp, bc, bn, bi, [].concat(b0, b1, d1, d0), col, tx, 0, tz);
   }
   var cConc = C('#9a9a94'), cConcD = C('#777872');
   function bridgeBits(i, hw, bp, bc, bn, bi) {
     var dx = PX[i + 1] - PX[i], dz = PZ[i + 1] - PZ[i], len = Math.hypot(dx, dz);
     if (len < 0.5) return;
     dx /= len; dz /= len;
+    var e = PE[i], ends = (i === ES[e] || !PB[i - 1] ? 1 : 0) | (i + 1 === ES[e + 1] - 1 || !PB[i + 2] ? 2 : 0);
+    band(bp, bc, bn, bi, i, -hw - 0.9, hw + 0.9, -1.3, -0.04, cConc, ends);                /* deck */
+    band(bp, bc, bn, bi, i, hw + 0.35, hw + 0.85, -0.1, 1.0, cConcD, ends);               /* parapets */
+    band(bp, bc, bn, bi, i, -hw - 0.85, -hw - 0.35, -0.1, 1.0, cConcD, ends);
     var mx = (PX[i] + PX[i + 1]) / 2, mz = (PZ[i] + PZ[i + 1]) / 2, my = (PH[i] + PH[i + 1]) / 2;
-    box(bp, bc, bn, bi, mx, mz, dx, dz, len / 2 + 0.05, hw + 0.9, my - 1.3, my - 0.04, cConc, cConc);
-    for (var s = -1; s <= 1; s += 2) box(bp, bc, bn, bi, mx + dz * s * (hw + 0.6), mz - dx * s * (hw + 0.6), dx, dz, len / 2 + 0.05, 0.25, my - 0.1, my + 1.0, cConcD, cConcD);
     if (((PL[i] / SPACING) | 0) % 5 === 0) {
       var g = Math.min(demH(mx, mz), 0) - 3;
       if (my - g > 5) box(bp, bc, bn, bi, mx, mz, dx, dz, 1.1, hw * 0.8, g, my - 1.2, cConcD, cConcD);
@@ -2238,6 +2300,19 @@
     BLD.BO = new Uint32Array(h.N + 1);
     for (var i = 0; i < h.N; i++) BLD.BO[i + 1] = BLD.BO[i] + BLD.BN[i] * 2;
     BLD.ROOF = h.ROOF.map(C); BLD.WALL = h.WALL.map(C);
+    /* v8: a footprint that reaches onto a carriageway (the roads were straightened and tidied) is left out,
+       both from the scene and from collisions */
+    BLD.OFF = new Uint8Array(h.N);
+    for (var t0 = 0; t0 < 240 * 240; t0++) {
+      var ox0 = -HALF + (t0 % 240) * 256, oz0 = -HALF + ((t0 / 240) | 0) * 256;
+      for (var b0 = BLD.TS[t0]; b0 < BLD.TS[t0 + 1]; b0++) {
+        var n0 = BLD.BN[b0], o0 = BLD.BO[b0];
+        for (var k0 = 0; k0 < n0; k0++) {
+          var k1 = (k0 + 1) % n0, xa = ox0 + BLD.V[o0 + k0 * 2] / 10, za = oz0 + BLD.V[o0 + k0 * 2 + 1] / 10, xb = ox0 + BLD.V[o0 + k1 * 2] / 10, zb = oz0 + BLD.V[o0 + k1 * 2 + 1] / 10;
+          if (onCarriageway(xa, za, -1, -0.3) || onCarriageway((xa + xb) / 2, (za + zb) / 2, -1, -0.3)) { BLD.OFF[b0] = 1; break; }
+        }
+      }
+    }
     /* how much of each 256 m square is under roofs, smoothed: the dense centre gets paved ground */
     var raw = new Float32Array(240 * 240);
     for (var t = 0; t < 240 * 240; t++) for (var b = BLD.TS[t]; b < BLD.TS[t + 1]; b++) {
@@ -2259,7 +2334,7 @@
     return (BCOV[k] * (1 - tx) + BCOV[k + 1] * tx) * (1 - tz) + (BCOV[k + 240] * (1 - tx) + BCOV[k + 241] * tx) * tz;
   }
   var WINTYPE = [0, 3, 3, 1, 1, 0, 0, 4, 4, 1, 2, 3];
-  var cChimney = C('#7d4535'), cPlant = C('#8b8d8c');
+  var cChimney = C('#7d4535'), cPlant = C('#8b8d8c'), cPlantD = C('#6f716f'), cAwn = C('#3a3936'), cAwnF = C('#b8b2a2');
   function hull(pts) {
     var p = pts.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
     function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
@@ -2313,7 +2388,9 @@
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
       if (l < 1e-9) return;
       nx /= l; ny /= l; nz /= l;
-      if (flat && ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      /* an upward face must also be wound upward: the material is double-sided and lights a face seen from
+         behind as if from below, which is why many flat roofs used to look almost black */
+      if (flat && ny < 0) { nx = -nx; ny = -ny; nz = -nz; var t3 = b; b = c; c = t3; t3 = wb; wb = wc; wc = t3; }
       P.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
       for (var q = 0; q < 3; q++) { N.push(nx, ny, nz); Cc.push(col.r, col.g, col.b); M.push(mat || 0); }
       W.push(wa[0], wa[1], wa[2], wb[0], wb[1], wb[2], wc[0], wc[1], wc[2]);
@@ -2337,6 +2414,7 @@
       if (BLD_SKIP.has(b)) continue;
       var n = BLD.BN[b], off = BLD.BO[b], pts = [], i;
       for (i = 0; i < n; i++) pts.push([ox + BLD.V[off + i * 2] / 10, oz + BLD.V[off + i * 2 + 1] / 10]);
+      if (BLD.OFF[b]) continue;
       var A = 0, cx = 0, cz = 0;
       for (i = 0; i < n; i++) { var p = pts[i], q = pts[(i + 1) % n]; A += p[0] * q[1] - q[0] * p[1]; cx += p[0]; cz += p[1]; }
       A /= 2; cx /= n; cz /= n;
@@ -2359,7 +2437,7 @@
       if (shape === 0 && (rmat === 21 || rmat === 23)) rmat = 22;
       var rise = shape === 0 ? 0 : (shape === 3 ? 2 * o.hw : o.hw) * Math.tan(pitch);
       if (detail === 1) { shape = 0; eave += rise * 0.4; }
-      var par = (shape === 0 && (st === 7 || st === 8 || st === 10 || st === 6)) ? 0.7 : 0;
+      var par = (shape === 0 && (st === 7 || st === 8 || st === 10 || st === 6)) ? 0.9 : 0;
       function topAt(x, z) {
         if (shape !== 3) return eave + par;
         var v = (-(x - o.cx) * o.az + (z - o.cz) * o.ax) / o.hw;
@@ -2367,7 +2445,7 @@
       }
       /* which wall faces the street: it gets the front door, a verandah and a front fence */
       var frontI = -1, road = null;
-      if (detail === 2 && (st <= 4 || st === 9 || st === 10) && nearRoad(cx, cz, 40, 0)) {
+      if (detail === 2 && (st <= 4 || st === 9 || st === 10 || ((st === 7 || st === 8) && hgt < 30)) && nearRoad(cx, cz, 40, 0)) {
         var e0 = Q.e, qi = Q.i, qx = PX[qi] + (PX[qi + 1] - PX[qi]) * Q.t, qz = PZ[qi] + (PZ[qi + 1] - PZ[qi]) * Q.t;
         var tdx = PX[qi + 1] - PX[qi], tdz = PZ[qi + 1] - PZ[qi], tl = Math.hypot(tdx, tdz) || 1;
         road = { e: e0, x: qx, z: qz, h: Q.h, tx: tdx / tl, tz: tdz / tl, d: Q.d };
@@ -2393,14 +2471,24 @@
       /* roof */
       if (shape === 0 || shape === 3) {
         var contour = pts.map(function (p) { return new THREE.Vector2(p[0], p[1]); }), faces = THREE.ShapeUtils.triangulateShape(contour, []);
-        var ry = par ? eave + par - 0.25 : 0, fm = shape === 3 ? rmat : (rmat === 20 ? 20 : 22);
+        var ry = par ? eave + par - 0.55 : 0, fm = shape === 3 ? rmat : (rmat === 20 ? 20 : 22);
         var ax2 = o ? -o.az : 1, az2 = o ? o.ax : 0;
         faces.forEach(function (f) {
           var vs = [pts[f[0]], pts[f[1]], pts[f[2]]].map(function (p) { return [p[0], par ? ry : topAt(p[0], p[1]), p[1]]; });
           var uvs = vs.map(function (p) { return [p[0] * az2 - p[2] * ax2, p[0] * ax2 + p[2] * az2, 0]; });
           tri(vs[0], vs[1], vs[2], rcol, uvs[0], uvs[1], uvs[2], true, fm * 10);
         });
-        if (st === 7 && area > 350 && hash(b, 9, 9) < 0.6 && detail === 2) boxB(cx, cz, 1, 0, 2.2, 1.6, eave + par - 0.3, eave + par + 2.2, cPlant, 120);
+        if (detail === 2 && shape === 0 && area > 180 && (st === 6 || st === 7 || st === 8 || st === 10) && n >= 3) {
+          /* rooftop plant: a lift motor room, air-conditioning boxes and vents, kept inside the footprint */
+          var oo = o || obb(pts), top = ry || eave, nb = Math.min(5, 1 + Math.floor(area / 500)), ax3 = oo.ax, az3 = oo.az;
+          for (var kb = 0; kb < nb; kb++) {
+            var fu = (hash(b, 30, kb) - 0.5) * 1.2 * Math.max(0, oo.hl - 3), fv = (hash(b, 31, kb) - 0.5) * 1.2 * Math.max(0, oo.hw - 3);
+            var px3 = oo.cx + ax3 * fu - az3 * fv, pz3 = oo.cz + az3 * fu + ax3 * fv;
+            if (!pip(pts, px3, pz3)) continue;
+            var big = kb === 0 && hgt > 12, sw3 = big ? 2.4 : 0.6 + hash(b, 32, kb) * 1.0, sd3 = big ? 1.8 : 0.5 + hash(b, 33, kb) * 0.7, sh3 = big ? 2.6 : 0.6 + hash(b, 34, kb) * 0.9;
+            boxB(px3, pz3, ax3, az3, sw3, sd3, top - 0.1, top + sh3, kb % 2 ? cPlantD : cPlant, big ? 120 : 0);
+          }
+        }
       } else {
         var e = shape === 2 ? Math.max(0, o.hl - o.hw) : shape === 1 ? o.hl : shape === 5 ? Math.max(0, o.hl - o.hw * 0.45) : 0;
         var r0x = o.cx - o.ax * e, r0z = o.cz - o.az * e, r1x = o.cx + o.ax * e, r1z = o.cz + o.az * e, ry2 = eave + rise;
@@ -2453,6 +2541,16 @@
             boxB(qx2, qz2, ftx, ftz, 0.06, 0.06, gy - 0.2, vy1, cVerPost, 0);
           }
           boxB((va[0] + vco[0]) / 2 + fnx * -0.0, (va[1] + vco[1]) / 2, ftx, ftz, fl / 2 - inset, dep / 2, gy - 0.4, gy + 0.22, C('#7c6a58'), 0);
+        }
+        /* a 70s shopfront awning over the footpath along city and shop fronts */
+        if ((st === 7 || st === 8) && road && road.d < 26 && ESW[road.e] && fl > 4 && hash(b, 18, 1) < 0.8) {
+          var ay = gy + 3.1, adep = Math.min(2.6, SWW + 0.2);
+          for (var sgA = 0; sgA < 1; sgA++) {
+            var ma = [(fa[0] + fc[0]) / 2 + fnx * adep / 2, (fa[1] + fc[1]) / 2 + fnz * adep / 2];
+            if (onCarriageway(ma[0] + fnx * adep / 2, ma[1] + fnz * adep / 2, -1, 0.2)) break;
+            boxB(ma[0], ma[1], ftx, ftz, fl / 2, adep / 2, ay, ay + 0.12, cAwn, 0);
+            boxB(ma[0] + fnx * (adep / 2 - 0.05), ma[1] + fnz * (adep / 2 - 0.05), ftx, ftz, fl / 2, 0.05, ay - 0.05, ay + 0.42, cAwnF, 0);
+          }
         }
         /* a front fence along the footpath, with a gap for the driveway */
         if (road && road.d < 30 && ESW[road.e] && hash(b, 15, 1) < 0.82) {
@@ -3015,7 +3113,7 @@
     if (BLD && jx >= 0 && jz >= 0 && jx < 240 && jz < 240) {
       var ox = -HALF + jx * 256, oz = -HALF + jz * 256;
       for (var b = BLD.TS[t]; b < BLD.TS[t + 1]; b++) {
-        if (BLD_SKIP.has(b)) continue;
+        if (BLD_SKIP.has(b) || (BLD.OFF && BLD.OFF[b])) continue;
         var n = BLD.BN[b], off = BLD.BO[b], pts = [];
         for (var i = 0; i < n; i++) pts.push([ox + BLD.V[off + i * 2] / 10, oz + BLD.V[off + i * 2 + 1] / 10]);
         c.push(makePoly(pts));
@@ -3087,7 +3185,7 @@
       }
       if (bestD <= 0.001) break;
       car.x += bnx * (bestD + 0.01); car.z += bnz * (bestD + 0.01);
-      applyImpulse(bnx, bnz, bpx, bpz, 0.18);
+      applyImpulse(bnx, bnz, bpx, bpz, 0.12);   /* v8: a little less bounce back (was 0.18) */
     }
   }
   /* separating axis test for two rectangles; returns [depth, nx, nz] pushing box A out of box B */
@@ -5155,97 +5253,210 @@
     var b = $('sceneBtn'); if (!b.hidden) { b.click(); ev.preventDefault(); }
   });
   /* ==========================================================
-     THE DRIVER
-     Sits in the right-hand seat and never leaves the car: a feathered 70s shag, aviators with orange
-     glass, a burnt-orange shirt with a collar the size of a paper plane over a brown corduroy jacket,
-     and flares. The hands stay on the wheel and follow it round; the head looks into the corners.
+     THE DRIVER (v8)
+     Sits in the right-hand seat and never leaves the car. Built like the rest of the world: faceted, flat-shaded
+     polygons, but with real proportions this time. A sculpted head (brow, cheekbones, jaw and chin), a moustache
+     and long sideburns, a feathered 70s shag parted in the middle, aviators with orange glass, a burnt-orange
+     shirt with a huge collar over a brown corduroy jacket with wide lapels, a medallion, and flares.
+     The hands grip the rim and follow it round; the head looks into the corners.
      All coordinates are the car's own (x forward, y up, z right).
      ========================================================== */
   var Driver = (function () {
     var root = new THREE.Group(), headG = new THREE.Group(), torsoG = new THREE.Group();
     carG.add(root);
-    function M(hex, rough, metal, extra) { return litMaterial(std(Object.assign({ color: new THREE.Color(hex), roughness: rough, metalness: metal || 0 }, extra || {})), { key: 'drv' + hex.replace('#', '') + (extra && extra.transparent ? 't' : '') }); }
-    var mSkin = M('#d9a07a', 0.6), mHair = M('#4b2914', 0.72), mJacket = M('#4a2c1a', 0.92), mShirt = M('#c4561d', 0.7), mPants = M('#8a6a42', 0.85),
-        mShoe = M('#2e1b10', 0.5), mGold = M('#c9a24a', 0.28, 1), mLens = M('#ff7a14', 0.04, 0.1, { transparent: true, opacity: 0.58, depthWrite: false }), mDark = M('#1a1310', 0.6);
+    function M(hex, rough, metal, extra) {
+      return litMaterial(std(Object.assign({ color: new THREE.Color(hex), roughness: rough, metalness: metal || 0, flatShading: true }, extra || {})),
+        { key: 'drv8' + hex.replace('#', '') + (extra && extra.transparent ? 't' : '') + (extra && extra.side ? 'd' : '') });
+    }
+    var mSkin = M('#c98b62', 0.62), mSkinD = M('#a8704f', 0.7), mHair = M('#4a2a15', 0.78), mJacket = M('#4c2e1b', 0.94), mJacketD = M('#3b2314', 0.95),
+        mShirt = M('#c4561d', 0.7, 0, { side: THREE.DoubleSide }), mShirtS = M('#c75a20', 0.7), mPants = M('#86663f', 0.88), mShoe = M('#2b1a0f', 0.45),
+        mGold = M('#c9a24a', 0.28, 1), mLens = M('#ff7a14', 0.04, 0.1, { transparent: true, opacity: 0.58, depthWrite: false }),
+        mDark = M('#231812', 0.6), mLip = M('#a8664c', 0.6), mBelt = M('#2a1a10', 0.5), mLapel = M('#4c2e1b', 0.94, 0, { side: THREE.DoubleSide });
     mLens.emissive = new THREE.Color('#5a1e00'); mLens.emissiveIntensity = 0.35;
     function mesh(g, m, parent, shadow) { var o = new THREE.Mesh(g, m); o.castShadow = shadow !== false; o.receiveShadow = true; (parent || root).add(o); return o; }
-    var up = new THREE.Vector3(0, 1, 0), tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
-    /* a unit-height tapered limb that is stretched between two points every frame */
-    function limb(r0, r1, m, parent) { var g = new THREE.CylinderGeometry(r1, r0, 1, 10, 1); g.translate(0, 0.5, 0); return mesh(g, m, parent); }
+    var up = new THREE.Vector3(0, 1, 0), tmpV = new THREE.Vector3();
+    /* a unit-height tapered limb (few sides, faceted) stretched between two points every frame */
+    function limb(r0, r1, m, parent, sides) { var g = new THREE.CylinderGeometry(r1, r0, 1, sides || 7, 1); g.translate(0, 0.5, 0); return mesh(g, m, parent); }
     function span(o, a, b) { tmpV.subVectors(b, a); var L = tmpV.length(); o.position.copy(a); o.quaternion.setFromUnitVectors(up, tmpV.normalize()); o.scale.set(1, L, 1); }
+    function joint(r, m, parent) { return mesh(new THREE.IcosahedronGeometry(r, 0), m, parent); }
+    /* reshape a geometry's vertices with f(v) -> v (v is a Vector3, changed in place) */
+    function sculpt(g, f) {
+      if (g.index) g = g.toNonIndexed();
+      var p = g.attributes.position, v = new THREE.Vector3();
+      for (var i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); f(v); p.setXYZ(i, v.x, v.y, v.z); }
+      g.computeVertexNormals(); return g;
+    }
+    function gauss(x, s) { return Math.exp(-(x * x) / (2 * s * s)); }
     var Z = 0.37;
+
     /* ---- legs: thighs along the seat, shins down to the pedals, flared at the hem ---- */
     var hipL = new THREE.Vector3(0.02, 0.62, Z - 0.1), hipR = new THREE.Vector3(0.02, 0.62, Z + 0.1);
     var kneeL = new THREE.Vector3(0.33, 0.7, Z - 0.11), kneeR = new THREE.Vector3(0.33, 0.7, Z + 0.12);
     var footL = new THREE.Vector3(0.6, 0.32, Z - 0.12), footR = new THREE.Vector3(0.63, 0.33, Z + 0.13);
     [[hipL, kneeL, footL], [hipR, kneeR, footR]].forEach(function (l) {
-      span(limb(0.085, 0.07, mPants), l[0], l[1]);
-      span(limb(0.065, 0.1, mPants), l[1], l[2]);
-      var sh = mesh(new THREE.BoxGeometry(0.27, 0.09, 0.11), mShoe); sh.position.copy(l[2]).add(new THREE.Vector3(0.07, -0.04, 0)); sh.rotation.z = -0.35;
+      span(limb(0.088, 0.066, mPants, null, 8), l[0], l[1]);
+      joint(0.064, mPants).position.copy(l[1]);
+      /* the flare: narrow below the knee, then wide over the shoe */
+      var a = l[1], b = l[2], mid = a.clone().lerp(b, 0.55);
+      span(limb(0.06, 0.05, mPants, null, 8), a, mid);
+      span(limb(0.05, 0.105, mPants, null, 8), mid, b.clone().add(new THREE.Vector3(0, -0.03, 0)));
+      /* shoe: a chunky platform with a rounded toe */
+      var sg = sculpt(new THREE.BoxGeometry(0.28, 0.1, 0.11, 3, 1, 2), function (v) {
+        if (v.x > 0.07) { var t = (v.x - 0.07) / 0.07; v.z *= 1 - 0.35 * t * t; v.y -= 0.015 * t * (v.y > 0 ? 1 : 0); }
+        if (v.y < 0) v.y -= 0.012;
+      });
+      var sh = mesh(sg, mShoe); sh.position.copy(b).add(new THREE.Vector3(0.08, -0.05, 0)); sh.rotation.z = -0.35;
     });
-    mesh(new THREE.BoxGeometry(0.3, 0.16, 0.36), mPants).position.set(-0.01, 0.63, Z);
+    /* hips and seat */
+    var pel = sculpt(new THREE.BoxGeometry(0.3, 0.18, 0.37, 2, 2, 2), function (v) { var r = Math.abs(v.z) / 0.185; v.x *= 1 - 0.12 * r * r; if (v.y < 0) v.z *= 0.95; });
+    mesh(pel, mPants).position.set(-0.01, 0.635, Z);
+    var belt = mesh(new THREE.BoxGeometry(0.22, 0.035, 0.36), mBelt); belt.position.set(0.035, 0.71, Z); belt.rotation.z = 0.19;
+    var buckle = mesh(new THREE.BoxGeometry(0.01, 0.045, 0.06), mGold); buckle.position.set(0.15, 0.715, Z); buckle.rotation.z = 0.19;
+
     /* ---- torso, leaning back into the seat ---- */
-    root.add(torsoG); torsoG.position.set(0.02, 0.59, Z); torsoG.rotation.z = 0.19; torsoG.scale.setScalar(0.9);
-    var jk = new THREE.CylinderGeometry(0.19, 0.17, 0.44, 12, 1); jk.scale(0.62, 1, 1); jk.translate(0, 0.22, 0);
-    mesh(jk, mJacket, torsoG);
-    /* the shirt shows in a deep V between the lapels */
-    var vee = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0.118, 0.42, -0.085), new THREE.Vector3(0.118, 0.42, 0.085), new THREE.Vector3(0.118, 0.17, 0)]);
-    vee.computeVertexNormals(); var vm = mesh(vee, mShirt, torsoG, false); vm.material.side = THREE.DoubleSide;
-    /* the collar: two long points lying out over the lapels */
+    root.add(torsoG); torsoG.position.set(0.02, 0.6, Z); torsoG.rotation.z = 0.19; torsoG.scale.setScalar(0.9);
+    /* the jacket body: chest broader than the waist, square shoulders, a little round in the back */
+    var body = sculpt(new THREE.BoxGeometry(0.22, 0.47, 0.4, 2, 5, 3), function (v) {
+      var y = (v.y + 0.235) / 0.47;                                    /* 0 at the waist, 1 at the shoulders */
+      var w = 0.84 + 0.16 * Math.min(1, y / 0.8);                       /* waist to chest */
+      var r0 = Math.abs(v.z) / 0.2;
+      v.z *= w; v.x *= 0.9 + 0.1 * y;
+      if (y > 0.6) v.y -= r0 * r0 * 0.07 * sstep(0.6, 1, y);           /* shoulders slope off from the neck */
+      if (y > 0.9) { v.x *= 0.75; v.z *= r0 < 0.4 ? 0.8 : 1; }           /* the top closes in round the collar */
+      var r = Math.abs(v.z) / 0.2; if (r > 0.7) v.x *= 1 - 0.25 * (r - 0.7) / 0.3;   /* round the sides */
+      if (v.x < 0) v.x *= 1.05;
+      v.y += 0.235;
+    });
+    mesh(body, mJacket, torsoG);
+    var CHEST = 0.113;   /* just in front of the chest, torso frame */
+    /* the shirt in a deep V, the collar points lying out over the lapels, and the lapels themselves */
+    var vee = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(CHEST + 0.004, 0.45, -0.085), new THREE.Vector3(CHEST + 0.004, 0.45, 0.085), new THREE.Vector3(CHEST + 0.006, 0.16, 0)]);
+    vee.computeVertexNormals(); mesh(vee, mShirt, torsoG, false);
+    var med = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.004, 8), mGold, torsoG, false); med.position.set(CHEST + 0.012, 0.31, 0); med.rotation.z = Math.PI / 2;
+    var chain = mesh(new THREE.TorusGeometry(0.06, 0.0025, 3, 10, Math.PI), mGold, torsoG, false); chain.position.set(CHEST + 0.008, 0.375, 0); chain.rotation.set(0, Math.PI / 2, Math.PI);
+    chain.scale.set(1, 1.1, 1);
     [-1, 1].forEach(function (sd) {
-      var c = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0.1, 0.45, sd * 0.03), new THREE.Vector3(0.115, 0.43, sd * 0.13), new THREE.Vector3(0.128, 0.29, sd * 0.11)]);
+      /* collar point: a long flat wedge from the neck out over the lapel */
+      var c = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(CHEST - 0.01, 0.47, sd * 0.035), new THREE.Vector3(CHEST + 0.012, 0.445, sd * 0.15), new THREE.Vector3(CHEST + 0.016, 0.3, sd * 0.115),
+        new THREE.Vector3(CHEST - 0.01, 0.47, sd * 0.035), new THREE.Vector3(CHEST + 0.016, 0.3, sd * 0.115), new THREE.Vector3(CHEST + 0.008, 0.4, sd * 0.05)]);
       c.computeVertexNormals(); mesh(c, mShirt, torsoG, false);
-      var lap = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0.12, 0.41, sd * 0.09), new THREE.Vector3(0.122, 0.4, sd * 0.16), new THREE.Vector3(0.121, 0.18, sd * 0.02)]);
-      lap.computeVertexNormals(); mesh(lap, mJacket, torsoG, false);
+      /* wide 70s lapel: notch at the top, rolling down to the single button */
+      var lp = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(CHEST + 0.008, 0.43, sd * 0.09), new THREE.Vector3(CHEST + 0.006, 0.41, sd * 0.19), new THREE.Vector3(CHEST + 0.012, 0.3, sd * 0.17),
+        new THREE.Vector3(CHEST + 0.008, 0.43, sd * 0.09), new THREE.Vector3(CHEST + 0.012, 0.3, sd * 0.17), new THREE.Vector3(CHEST + 0.012, 0.15, sd * 0.012)]);
+      lp.computeVertexNormals(); mesh(lp, mLapel, torsoG, false);
+      /* shoulder pads under the jacket */
+      var sp = joint(0.07, mJacket, torsoG); sp.position.set(0.0, 0.415, sd * 0.175); sp.scale.set(0.95, 0.7, 1);
+      /* a patch pocket low on the jacket */
+      var pk = mesh(new THREE.BoxGeometry(0.006, 0.07, 0.09), mJacketD, torsoG, false); pk.position.set(CHEST + 0.004, 0.08, sd * 0.11);
     });
-    [mShirt, mJacket].forEach(function (m) { m.side = THREE.DoubleSide; });
-    /* a medallion, naturally */
-    var med = mesh(new THREE.CircleGeometry(0.018, 12), mGold, torsoG, false); med.position.set(0.122, 0.3, 0.004); med.rotation.y = Math.PI / 2;
+    var coll = mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.07, 7, 1, true, Math.PI * 0.75, Math.PI * 1.5), mLapel, torsoG); coll.position.set(-0.005, 0.47, 0); coll.rotation.y = Math.PI;
+    var btn = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.006, 6), mJacketD, torsoG, false); btn.position.set(CHEST + 0.014, 0.14, 0); btn.rotation.z = Math.PI / 2;
+
     /* ---- neck and head ---- */
-    var neck = mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.1, 10), mSkin, torsoG); neck.position.set(0.0, 0.48, 0);
-    torsoG.add(headG); headG.position.set(0.0, 0.55, 0);
-    var head = new THREE.SphereGeometry(0.095, 18, 14); head.scale(0.98, 1.16, 0.88); head.translate(0.012, 0.075, 0);
-    mesh(head, mSkin, headG);
-    var nose = mesh(new THREE.ConeGeometry(0.018, 0.04, 6), mSkin, headG); nose.rotation.z = -Math.PI / 2; nose.position.set(0.108, 0.06, 0);
-    [-1, 1].forEach(function (sd) { var ear = mesh(new THREE.SphereGeometry(0.022, 8, 6), mSkin, headG); ear.scale.set(0.6, 1.2, 0.5); ear.position.set(0.0, 0.07, sd * 0.084); });
-    var mouth = mesh(new THREE.BoxGeometry(0.004, 0.006, 0.036), mDark, headG, false); mouth.position.set(0.096, 0.0, 0);
-    /* hair: a full feathered shag, parted in the middle, over the ears and down to the collar */
-    var cap = new THREE.SphereGeometry(0.108, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56); cap.scale(1.04, 1.08, 1.0); cap.translate(-0.005, 0.085, 0);
-    mesh(cap, mHair, headG);
-    [-1, 1].forEach(function (sd) {
-      var wing = new THREE.SphereGeometry(0.075, 12, 10); wing.scale(0.95, 1.35, 0.55);
-      var w = mesh(wing, mHair, headG); w.position.set(-0.01, 0.06, sd * 0.088); w.rotation.x = sd * 0.25;
-      var feather = new THREE.SphereGeometry(0.06, 10, 8); feather.scale(1.25, 0.55, 0.8);
-      var f = mesh(feather, mHair, headG); f.position.set(0.05, 0.155, sd * 0.06); f.rotation.x = -sd * 0.5; f.rotation.z = -0.25;
+    var neck = mesh(new THREE.CylinderGeometry(0.046, 0.054, 0.1, 7), mSkin, torsoG); neck.position.set(0.0, 0.51, 0);
+    torsoG.add(headG); headG.position.set(0.0, 0.56, 0);
+    /* the skull and face, sculpted from a low sphere: brow, sockets, cheekbones, a squarer jaw and a chin */
+    var head = sculpt(new THREE.SphereGeometry(1, 14, 12), function (v) {
+      var x = v.x, y = v.y, z = v.z, az = Math.abs(z);
+      var jaw = y < -0.15 ? Math.min(1, (-0.15 - y) / 0.75) : 0;
+      z *= 1 - 0.3 * jaw;                                  /* face narrows to the jaw */
+      if (x < 0) x *= 1 - 0.55 * jaw;                      /* the back of the jaw tucks in under the skull */
+      if (x < 0 && y > -0.1) x *= 1.08;                    /* fuller back of the head */
+      if (x > 0.3) {
+        x += 0.07 * gauss(y - 0.32, 0.12) * (1 - az);      /* brow ridge */
+        x -= 0.09 * gauss(y - 0.12, 0.1) * gauss(az - 0.42, 0.16);   /* eye sockets */
+        z += Math.sign(z) * 0.06 * gauss(y + 0.02, 0.14) * gauss(az - 0.62, 0.15);   /* cheekbones */
+        x += 0.1 * gauss(y + 0.78, 0.14) * gauss(az, 0.28);   /* chin */
+        x -= 0.04 * gauss(y + 0.4, 0.1) * gauss(az - 0.55, 0.2);   /* hollow cheeks */
+      }
+      if (y < -0.7) y = -0.7 - (-0.7 - y) * 0.6;           /* flatter under the chin */
+      v.set(x * 0.1, y * 0.122, z * 0.085);
     });
-    var back = new THREE.SphereGeometry(0.1, 14, 10); back.scale(0.75, 1.25, 1.05);
-    mesh(back, mHair, headG).position.set(-0.06, 0.03, 0);
-    /* aviators: big teardrop lenses in orange glass, thin gold wire */
+    mesh(head, mSkin, headG).position.set(0.012, 0.075, 0);
+    var HF = 0.112;   /* front of the face at eye height */
+    /* nose: a faceted wedge */
+    var ng = new THREE.BufferGeometry();
+    ng.setAttribute('position', new THREE.Float32BufferAttribute([
+      0, 0.035, 0, 0.034, -0.012, 0, 0, -0.018, 0.016,   0, 0.035, 0, 0, -0.018, -0.016, 0.034, -0.012, 0,
+      0, -0.018, 0.016, 0.034, -0.012, 0, 0, -0.018, -0.016], 3));
+    ng.computeVertexNormals();
+    mesh(ng, mSkin, headG).position.set(HF - 0.006, 0.062, 0);
     [-1, 1].forEach(function (sd) {
-      var lg = new THREE.CircleGeometry(0.03, 20); lg.scale(1.15, 1.0, 1); lg.translate(0, -0.006, 0);
+      var ear = mesh(new THREE.IcosahedronGeometry(0.024, 0), mSkinD, headG); ear.scale.set(0.55, 1.15, 0.4); ear.position.set(0.0, 0.07, sd * 0.086);
+      /* eyebrows, sideburns down to the jaw, and the eyes behind the glass */
+      var br = mesh(new THREE.BoxGeometry(0.008, 0.008, 0.036), mHair, headG, false); br.position.set(HF + 0.002, 0.104, sd * 0.036); br.rotation.x = sd * 0.15;
+      var sb = mesh(new THREE.BoxGeometry(0.03, 0.075, 0.012), mHair, headG); sb.position.set(0.035, 0.035, sd * 0.081); sb.rotation.z = -0.15;
+      var eye = mesh(new THREE.BoxGeometry(0.004, 0.009, 0.018), mDark, headG, false); eye.position.set(HF - 0.012, 0.079, sd * 0.034);
+    });
+    /* a full moustache over the lip, the mouth, and a hint of the lower lip */
+    var mu = sculpt(new THREE.BoxGeometry(0.018, 0.016, 0.07, 1, 1, 4), function (v) { var t = Math.abs(v.z) / 0.035; v.y -= 0.012 * t * t; v.x -= 0.006 * t * t; });
+    mesh(mu, mHair, headG, false).position.set(HF - 0.002, 0.026, 0);
+    var lip = mesh(new THREE.BoxGeometry(0.008, 0.007, 0.034), mLip, headG, false); lip.position.set(HF - 0.008, 0.006, 0);
+    /* hair: a feathered shag, parted in the middle, over the ears and down to the collar, all in facets */
+    var cap = sculpt(new THREE.SphereGeometry(1, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.58), function (v) {
+      v.x *= v.x > 0 ? 1.03 : 1.08; v.y = v.y * 1.05 + 0.02 * Math.abs(v.z) - 0.025 * gauss(v.z, 0.12) * (v.x > 0 ? 1 : 0.5);   /* centre part */
+      if (v.x > 0.25 && v.y < 0.45) v.y += (v.x - 0.25) * 0.75 * (1 - Math.abs(v.z) * 0.6);       /* the forehead shows, the sides come down */
+      if (v.x < -0.2 && v.y < 0.2) v.y -= 0.12;                                                  /* longer at the back */
+      v.multiplyScalar(0.112);
+    });
+    mesh(cap, mHair, headG).position.set(0.005, 0.088, 0);
+    [-1, 1].forEach(function (sd) {
+      /* the wings: thick feathered sides swept back over the ears */
+      var wing = sculpt(new THREE.IcosahedronGeometry(1, 1), function (v) {
+        v.x *= 0.075; v.y *= 0.085; v.z *= 0.034;
+        if (v.y < 0) { v.x *= 0.85; v.z *= 0.8; }
+        if (v.x > 0.02) v.y += (v.x - 0.02) * 0.6;           /* feathered back from the face */
+      });
+      var w = mesh(wing, mHair, headG); w.position.set(-0.012, 0.075, sd * 0.084); w.rotation.x = sd * 0.12;
+      /* a feathered sweep back from the temples */
+      var fr = sculpt(new THREE.IcosahedronGeometry(1, 0), function (v) { v.x *= 0.055; v.y *= 0.02; v.z *= 0.035; });
+      var f = mesh(fr, mHair, headG); f.position.set(0.06, 0.15, sd * 0.07); f.rotation.set(sd * 0.5, 0, 0.15);
+    });
+    /* the back: long layers down to the collar */
+    var backH = sculpt(new THREE.IcosahedronGeometry(1, 1), function (v) { v.x *= 0.07; v.y *= 0.115; v.z *= 0.1; if (v.y < -0.05) v.x -= 0.015; });
+    mesh(backH, mHair, headG).position.set(-0.062, 0.035, 0);
+    /* aviators: big teardrop lenses in orange glass on a thin gold wire */
+    [-1, 1].forEach(function (sd) {
+      var lg = new THREE.CircleGeometry(0.031, 12); lg.scale(1.15, 1.0, 1); lg.translate(0, -0.006, 0);
       var pos = lg.attributes.position; for (var i = 0; i < pos.count; i++) { var y = pos.getY(i); if (y < -0.006) pos.setX(i, pos.getX(i) * (1 - (y + 0.006) * -5)); }
-      var lens = mesh(lg, mLens, headG, false); lens.position.set(0.1, 0.072, sd * 0.038); lens.rotation.y = Math.PI / 2; lens.renderOrder = 5;
-      var rim = mesh(new THREE.TorusGeometry(0.033, 0.0022, 4, 24), mGold, headG, false); rim.position.copy(lens.position); rim.rotation.y = Math.PI / 2; rim.scale.set(1.1, 1.02, 1);
-      var temple = mesh(new THREE.BoxGeometry(0.11, 0.003, 0.003), mGold, headG, false); temple.position.set(0.045, 0.08, sd * 0.077);
+      var lens = mesh(lg, mLens, headG, false); lens.position.set(HF + 0.004, 0.074, sd * 0.038); lens.rotation.y = Math.PI / 2; lens.renderOrder = 5;
+      var rim = mesh(new THREE.TorusGeometry(0.034, 0.0022, 3, 14), mGold, headG, false); rim.position.copy(lens.position); rim.rotation.y = Math.PI / 2; rim.scale.set(1.1, 1.02, 1);
+      var temple = mesh(new THREE.BoxGeometry(0.11, 0.003, 0.003), mGold, headG, false); temple.position.set(0.055, 0.084, sd * 0.08);
     });
-    var bridge = mesh(new THREE.BoxGeometry(0.003, 0.003, 0.02), mGold, headG, false); bridge.position.set(0.103, 0.088, 0);
+    var bridge = mesh(new THREE.BoxGeometry(0.003, 0.003, 0.02), mGold, headG, false); bridge.position.set(HF + 0.006, 0.09, 0);
+
     /* ---- arms: shoulders to hands on the wheel, solved every frame ---- */
-    var upL = limb(0.05, 0.046, mJacket), upR = limb(0.05, 0.046, mJacket), loL = limb(0.044, 0.04, mJacket), loR = limb(0.044, 0.04, mJacket);
-    var cuffL = limb(0.042, 0.042, mShirt), cuffR = limb(0.042, 0.042, mShirt);
-    var handL = mesh(new THREE.BoxGeometry(0.085, 0.035, 0.07), mSkin), handR = mesh(new THREE.BoxGeometry(0.085, 0.035, 0.07), mSkin);
+    var upL = limb(0.054, 0.047, mJacket), upR = limb(0.054, 0.047, mJacket), loL = limb(0.047, 0.04, mJacket), loR = limb(0.047, 0.04, mJacket);
+    var elL = joint(0.05, mJacket), elR = joint(0.05, mJacket);
+    var cuffL = limb(0.043, 0.043, mShirtS, null, 6), cuffR = limb(0.043, 0.043, mShirtS, null, 6);
+    /* a hand that grips: the palm and fingers wrap round the rim, the thumb lies along it */
+    function makeHand() {
+      var g = new THREE.Group(); root.add(g);
+      var palm = mesh(sculpt(new THREE.BoxGeometry(0.075, 0.03, 0.075, 2, 1, 2), function (v) { if (v.x > 0) v.z *= 0.9; }), mSkin, g); palm.position.set(0.0, 0, 0);
+      var fingers = mesh(new THREE.BoxGeometry(0.03, 0.05, 0.072), mSkin, g); fingers.position.set(0.042, -0.022, 0); fingers.rotation.z = -0.5;
+      var thumb = mesh(new THREE.BoxGeometry(0.05, 0.02, 0.022), mSkin, g); thumb.position.set(0.02, 0.018, 0.035); thumb.rotation.y = -0.5;
+      return g;
+    }
+    var handL = makeHand(), handR = makeHand();
     var C0 = new THREE.Vector3(0.47, 0.885, 0.37), U = new THREE.Vector3(0.408, 0.913, 0), Wv = new THREE.Vector3(0, 0, 1), RIM = 0.19;
     var sh = new THREE.Vector3(), hd = new THREE.Vector3(), el = new THREE.Vector3(), pole = new THREE.Vector3(), lap = new THREE.Vector3(), wrist = new THREE.Vector3(), m4 = new THREE.Matrix4();
-    function solve(S, H, side, upper, lower, cuff, hand) {
+    var hx = new THREE.Vector3(), hy = new THREE.Vector3(), hz = new THREE.Vector3(), hm = new THREE.Matrix4();
+    function solve(S, H, side, upper, lower, elbow, cuff, hand, tangent) {
       var L1 = 0.29, L2 = 0.28; tmpV.subVectors(H, S); var d = Math.min(tmpV.length(), L1 + L2 - 0.002), dir = tmpV.normalize().clone();
       var a = (L1 * L1 - L2 * L2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
       pole.set(-0.1, -1, side * 0.6); pole.addScaledVector(dir, -pole.dot(dir)).normalize();
       el.copy(S).addScaledVector(dir, a).addScaledVector(pole, h);
       var Hc = S.clone().addScaledVector(dir, d);
-      wrist.copy(el).lerp(Hc, 0.88);
-      span(upper, S, el); span(lower, el, wrist); span(cuff, wrist, Hc);
-      hand.position.copy(Hc).addScaledVector(dir, 0.03);
-      hand.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
+      wrist.copy(el).lerp(Hc, 0.86);
+      span(upper, S, el); span(lower, el, wrist); span(cuff, wrist, Hc); elbow.position.copy(el);
+      hand.position.copy(Hc).addScaledVector(dir, 0.035);
+      /* orient the hand: forward along the forearm, across the rim's tangent */
+      hx.subVectors(Hc, el).normalize(); hz.copy(tangent).addScaledVector(hx, -tangent.dot(hx)).normalize(); hy.crossVectors(hz, hx);
+      hm.makeBasis(hx, hy, hz); hand.quaternion.setFromRotationMatrix(hm);
     }
+    var tang = new THREE.Vector3();
     var state = { look: 0, glance: 0, glanceT: 3, slump: 0, breath: 0, alive: 1 };
     function update(dt, camMode) {
       state.breath += dt * (state.alive > 0.5 ? 1.6 : 1.6 * state.alive + 0.05);
@@ -5262,14 +5473,15 @@
       /* hands at ten and two, following the rim as it turns, and later resting in the lap */
       var th = clamp(-car.steer * 14, -1.4, 1.4);
       torsoG.updateMatrix(); m4.copy(torsoG.matrix);
-      [[-1, upL, loL, cuffL, handL], [1, upR, loR, cuffR, handR]].forEach(function (A) {
+      [[-1, upL, loL, elL, cuffL, handL], [1, upR, loR, elR, cuffR, handR]].forEach(function (A) {
         var sd = A[0];
-        sh.set(0.01, 0.43, sd * 0.2).applyMatrix4(m4);
+        sh.set(0.0, 0.42, sd * 0.2).applyMatrix4(m4);
         var phi = sd * 1.05 + th;
         hd.copy(C0).addScaledVector(U, Math.cos(phi) * RIM).addScaledVector(Wv, Math.sin(phi) * RIM);
+        tang.copy(U).multiplyScalar(-Math.sin(phi)).addScaledVector(Wv, Math.cos(phi));
         lap.set(0.2, 0.72, Z + sd * 0.09);
         hd.lerp(lap, sl);
-        solve(sh, hd, sd, A[1], A[2], A[3], A[4]);
+        solve(sh, hd, sd, A[1], A[2], A[3], A[4], A[5], tang);
       });
     }
     function reset() { state.slump = 0; state.alive = 1; }
@@ -5626,7 +5838,7 @@
     if (queue.length) { buildSome(6); pending = true; }
     stepCamera(dt);
     /* a jolt on impact */
-    shake = Math.max(shake * Math.exp(-dt * 7), car.impact > 1 ? Math.min(0.25, car.impact * 0.02) : 0);
+    shake = Math.max(shake * Math.exp(-dt * 10), car.impact > 1.5 ? Math.min(0.05, car.impact * 0.004) : 0);   /* v8: about a fifth of v7's jolt */
     if (shake > 0.002) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; camera.position.z += (Math.random() - 0.5) * shake; }
     /* sun and moon follow the car so its shadow stays sharp */
     /* the shadow box is snapped to whole shadow-map texels so edges do not crawl as the car moves */
@@ -5678,6 +5890,8 @@
         } }
       return { bumpMeanCm: +(100 * sum / n).toFixed(2), bumpMaxCm: +(100 * mx).toFixed(1), over15cm: big, steeper30pct: steep, n: n };
     }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, finalPass: finalPass, setCam: setCam, cands: groundCands, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); }, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
+    bld: function () { return BLD; }, onRoadArea: onRoadArea, onCw: onCarriageway,
+    tH: function (x, z, c) { return padAdjust(x, z, terrainH(x, z, c)); },
     stats: function () { return { edges: NE, points: PX ? PX.length : 0, buildings: BLD ? BLD.N : 0, signals: SIGS.length, chunks: chunks.size, queue: queue.length, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; } };
 
   loadMsg.textContent = 'Loading the Hobart map…';
