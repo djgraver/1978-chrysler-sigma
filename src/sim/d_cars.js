@@ -24,7 +24,7 @@
   var camYaw = 0, camDist = 8.2, camMode = 0, orbit = { yaw: 0, pitch: 0, idle: 0, drag: false, px: 0, py: 0 };
   function torqueAt(rpm) {
     var T = [[0, 70], [1000, 112], [2000, 140], [3000, 156], [4000, 151], [5000, 136], [5600, 118], [6200, 0]];
-    for (var i = 0; i < T.length - 1; i++) if (rpm < T[i + 1][0]) return 0.9 * (T[i][1] + (T[i + 1][1] - T[i][1]) * (rpm - T[i][0]) / (T[i + 1][0] - T[i][0]));
+    for (var i = 0; i < T.length - 1; i++) if (rpm < T[i + 1][0]) return 0.83 * (T[i][1] + (T[i + 1][1] - T[i][1]) * (rpm - T[i][0]) / (T[i + 1][0] - T[i][0]));
     return 0;
   }
   function fwd() { return [Math.cos(car.h), -Math.sin(car.h)]; }
@@ -87,7 +87,7 @@
     else { if (up) thrIn = 1; if (dn) { if (car.vx > 0.4) brkIn = 1; else if (!up) car.gear = -1; } }
     if (LOCK.on && Math.abs(car.vx) > 0.05) brkIn = 1;
     if (!car.engineOn || car.cut) thrIn = 0;
-    car.thr += clamp(thrIn - car.thr, -dt * 6, dt * 3.5);
+    car.thr += clamp(thrIn - car.thr, -dt * 5, dt * 2.4);   /* v9: a heavier right foot (was 3.5 up) */
     car.brk += clamp(brkIn - car.brk, -dt * 8, dt * 5);
     car.brake = car.brk > 0.1 || hb;
     /* the ground under each wheel, sampled once per frame */
@@ -107,17 +107,20 @@
       /* engine and gearbox */
       var gear = car.gear, ratio = (gear === -1 ? -VEH.ratios[0] : VEH.ratios[gear]) * VEH.fd;
       var wheelRpm = Math.abs(car.vx / VEH.rw * ratio) * 60 / (2 * Math.PI), Te = 0, Fd = 0;
-      if (car.shiftT > 0) { car.shiftT -= h; car.rpm += (wheelRpm - car.rpm) * Math.min(1, h * 8); if (car.shiftT <= 0 && car._next) { car.gear = car._next; car._next = 0; } }
+      if (car.shiftT > 0) { car.shiftT -= h; car.rpm += (wheelRpm - car.rpm) * Math.min(1, h * 4.5); if (car.shiftT <= 0 && car._next) { car.gear = car._next; car._next = 0; } }
       else if (car.engineOn) {
         var thr = car.thr * (gear > 0 ? clamp((VMAX + 0.2 - car.vx) / 0.5, 0, 1) : clamp((7 + car.vx) / 1.5, 0, 1));
         var launch = wheelRpm < 1250;
-        car.rpm = launch ? Math.max(wheelRpm, 850 + thr * 1300) : wheelRpm;
+        /* v9: the engine has a flywheel. Slipping the clutch, revs climb and fall at a family-car pace
+           (about 1,700 rpm a second up and 2,000 down) instead of jumping to the target */
+        if (launch) { var tgt = Math.max(wheelRpm, 850 + thr * 1150), dr = tgt - car.rpm; car.rpm += clamp(dr, -2000 * h, 1700 * h); if (car.rpm < wheelRpm) car.rpm = wheelRpm; }
+        else car.rpm = wheelRpm;
         if (car.rpm > 6100) thr = 0;
         Te = thr * torqueAt(car.rpm) - (1 - thr) * (launch ? 0 : 12 + car.rpm * 0.0045);
         Fd = Te * ratio * VEH.eff / VEH.rw;
         car.power = Math.max(car.power, Te * car.rpm * 2 * Math.PI / 60);
         if (gear > 0 && !launch) {
-          if (car.rpm > (thr > 0.5 ? 5300 : 2900) && gear < 4 && car.vx > 1) { car.shiftT = 0.32; car._next = gear + 1; }
+          if (car.rpm > (thr > 0.5 ? 4800 : 2600) && gear < 4 && car.vx > 1) { car.shiftT = 0.32; car._next = gear + 1; }
           else if (gear > 1 && car.rpm < (thr > 0.6 ? 2300 : 1350)) { car.shiftT = 0.25; car._next = gear - 1; }
         }
       } else { car.rpm = Math.max(0, car.rpm - h * 2500); }
@@ -233,7 +236,7 @@
         if (BLD_SKIP.has(b) || (BLD.OFF && BLD.OFF[b])) continue;
         var n = BLD.BN[b], off = BLD.BO[b], pts = [];
         for (var i = 0; i < n; i++) pts.push([ox + BLD.V[off + i * 2] / 10, oz + BLD.V[off + i * 2 + 1] / 10]);
-        c.push(makePoly(pts));
+        var pl = makePoly(pts); pl.top = demH(pts[0][0], pts[0][1]) + BLD.BH[b] / 10 + 4; pl.awn = BLD.BS[b] === 7 || BLD.BS[b] === 8; c.push(pl);
       }
     }
     (STATIC_COLL.get(t) || []).forEach(function (p) { c.push(p); });
@@ -462,7 +465,8 @@
       var R = rings[e[0]], x = xs[e[0]], k = cls('paint');
       for (var j = 0; j < nP - 1; j++) {
         var a = [x, R[j][1], -R[j][0]], b = [x, R[j][1], R[j][0]], c = [x, R[j + 1][1], R[j + 1][0]], d = [x, R[j + 1][1], -R[j + 1][0]];
-        if (e[1] > 0) quad(a, b, c, d, k[0], k[1], k[2], k[3], 0); else quad(a, d, c, b, k[0], k[1], k[2], k[3], 0);
+        /* v9: the caps were wound to face inward, so the back of every car was see-through. Face them outward. */
+        if (e[1] > 0) quad(a, d, c, b, k[0], k[1], k[2], k[3], 0); else quad(a, b, c, d, k[0], k[1], k[2], k[3], 0);
       }
     });
     /* wheels, wheel arches */

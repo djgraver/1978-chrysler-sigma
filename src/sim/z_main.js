@@ -106,8 +106,41 @@
     camPos.set(car.x - Math.cos(yaw) * d * Math.cos(p), car.y + 1.25 + d * Math.sin(p), car.z + Math.sin(yaw) * d * Math.cos(p));
     var floor = terrainH(camPos.x, camPos.z, 4) + 0.55;
     if (camPos.y < floor) camPos.y = floor;
+    look.set(car.x, car.y + 1.15, car.z);
+    /* v9: keep the camera out of buildings. Cast from the car to the camera across the building footprints;
+       if a wall taller than the line of sight is in the way, pull the camera in to just short of it.
+       It comes in at once and eases back out. */
+    var hitT = camBlock(look, camPos);
+    camPull = hitT < camPull ? hitT : camPull + (hitT - camPull) * Math.min(1, dt * 1.5);
+    if (camPull < 0.999) camPos.lerpVectors(look, camPos, camPull);
     camera.position.copy(camPos);
-    look.set(car.x, car.y + 1.15, car.z); camera.lookAt(look);
+    camera.lookAt(look);
+  }
+  var camPull = 1;
+  function camBlock(a, b) {
+    var dx = b.x - a.x, dz = b.z - a.z, dy = b.y - a.y, L = Math.hypot(dx, dz), best = 1;
+    if (L < 0.5) return 1;
+    var x0 = Math.min(a.x, b.x) - 1, x1 = Math.max(a.x, b.x) + 1, z0 = Math.min(a.z, b.z) - 1, z1 = Math.max(a.z, b.z) + 1;
+    var tx0 = clamp(((x0 + HALF) / 256) | 0, 0, 239), tx1 = clamp(((x1 + HALF) / 256) | 0, 0, 239), tz0 = clamp(((z0 + HALF) / 256) | 0, 0, 239), tz1 = clamp(((z1 + HALF) / 256) | 0, 0, 239);
+    var pad = 0.6 / L;   /* stay this far in front of the wall, so the near plane does not cut into it */
+    for (var tz = tz0; tz <= tz1; tz++) for (var tx = tx0; tx <= tx1; tx++) {
+      var list = tileColliders(tx, tz);
+      for (var k = 0; k < list.length; k++) {
+        var P = list[k];
+        if (P.x1 < x0 || P.x0 > x1 || P.z1 < z0 || P.z0 > z1) continue;
+        var pts = P.pts, top = P.top === undefined ? a.y + 3 : P.top;
+        for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          var ex = pts[i][0] - pts[j][0], ez = pts[i][1] - pts[j][1], den = dx * ez - dz * ex;
+          if (Math.abs(den) < 1e-9) continue;
+          var qx = pts[j][0] - a.x, qz = pts[j][1] - a.z, t = (qx * ez - qz * ex) / den, u = (qx * dz - qz * dx) / den;
+          if (t <= 0.02 || t >= best + 3.2 / L || u < 0 || u > 1) continue;
+          if (a.y + dy * t > top) continue;   /* the line of sight clears the roof */
+          var pd = P.awn ? 3.2 / L : pad;      /* shops may have an awning out over the footpath */
+          best = Math.max(0.05, Math.min(best, t - pd));
+        }
+      }
+    }
+    return best;
   }
   function setCam(m) {
     camMode = m; orbit.yaw = 0; orbit.pitch = 0;
@@ -334,7 +367,7 @@
     requestAnimationFrame(frame);
     if (!running) return;
     var dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
-    simTime += dt; LIT.uTime.value = simTime;
+    simTime += dt; LIT.uTime.value = simTime % 1200;   /* v9: shaders get a time that wraps every 20 minutes, so it never grows big enough to lose precision on the GPU */
     if (needWarm) { needWarm = false; plan(car.x, car.z); buildSome(500); plan(car.x, car.z); }
     var e = updateSky(dt);
     stepCar(dt);
@@ -401,7 +434,7 @@
         } }
       return { bumpMeanCm: +(100 * sum / n).toFixed(2), bumpMaxCm: +(100 * mx).toFixed(1), over15cm: big, steeper30pct: steep, n: n };
     }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, finalPass: finalPass, setCam: setCam, cands: groundCands, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); }, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
-    bld: function () { return BLD; }, onRoadArea: onRoadArea, onCw: onCarriageway,
+    sound: Sound, bld: function () { return BLD; }, onRoadArea: onRoadArea, onCw: onCarriageway,
     tH: function (x, z, c) { return padAdjust(x, z, terrainH(x, z, c)); },
     stats: function () { return { edges: NE, points: PX ? PX.length : 0, buildings: BLD ? BLD.N : 0, signals: SIGS.length, chunks: chunks.size, queue: queue.length, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; } };
 

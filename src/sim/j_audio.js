@@ -1,7 +1,7 @@
   /* ==========================================================
      CAR SOUND
-     A synthesised 2.0-litre four: oscillators at the firing frequency (two pulses per revolution)
-     through a throttle-opened filter and a little distortion, plus intake roar, tyre squeal,
+     A synthesised 2.0-litre four: a looped recording-style engine cycle played at the revs (v9)
+     through a throttle-opened muffler filter, plus intake roar, tyre squeal,
      wind, rain and the thump of a collision. Starts on the first key or tap.
      ========================================================== */
   var Sound = (function () {
@@ -9,6 +9,26 @@
     function noiseBuf(c, secs) {
       var b = c.createBuffer(1, c.sampleRate * secs, c.sampleRate), d = b.getChannelData(0), last = 0;
       for (var i = 0; i < d.length; i++) { var w = Math.random() * 2 - 1; last = last * 0.6 + w * 0.4; d[i] = last; }
+      return b;
+    }
+    function engineBuffer(c) {
+      var sr = c.sampleRate, cyc = 0.12, cycles = 8, n = Math.round(sr * cyc * cycles), d = new Float32Array(n), i, k;
+      var res = [[62, 0.05, 1.0], [118, 0.035, 0.55], [205, 0.02, 0.3], [340, 0.012, 0.14], [610, 0.006, 0.06]];   /* Hz at 1,000 rpm, decay s, level */
+      var cylGain = [1.0, 0.9, 0.97, 0.86], fireOrder = [0, 2, 3, 1], seed = 7;
+      function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+      for (var cy = 0; cy < cycles; cy++) for (k = 0; k < 4; k++) {
+        var t0 = (cy * cyc + k * cyc / 4 + (rnd() - 0.5) * 0.0015) * sr, amp = cylGain[fireOrder[k]] * (0.88 + rnd() * 0.24);
+        var len = Math.round(sr * 0.11);
+        for (i = 0; i < len; i++) {
+          var t = i / sr, v = 0;
+          for (var r = 0; r < res.length; r++) v += res[r][2] * Math.exp(-t / res[r][1]) * Math.sin(2 * Math.PI * res[r][0] * t);
+          v += (rnd() * 2 - 1) * 0.25 * Math.exp(-t / 0.006);      /* the bark of the exhaust valve opening */
+          var j = (Math.round(t0) + i) % n; d[j] += v * amp;
+        }
+      }
+      var mx = 0; for (i = 0; i < n; i++) mx = Math.max(mx, Math.abs(d[i]));
+      var b = c.createBuffer(1, n, sr), out = b.getChannelData(0);
+      for (i = 0; i < n; i++) out[i] = Math.tanh(d[i] / mx * 1.4) * 0.8;
       return b;
     }
     function loopNoise(buf) { var s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, Math.random() * 2); return s; }
@@ -20,22 +40,19 @@
       started = true;
       var nb = noiseBuf(ctx, 3);
       N.master = ctx.createGain(); N.master.gain.value = 0.9; N.master.connect(ctx.destination);
-      /* engine */
+      /* engine (v9): a recorded-style loop instead of raw oscillators. One buffer holds eight engine cycles of a
+         four-cylinder at 1,000 rpm: each firing is a short pressure pulse ringing through the exhaust (a few damped
+         resonances) with a puff of noise, and each cylinder and cycle differs a little, as real ones do. The loop is
+         played faster or slower with the revs, so the exhaust note keeps its character, then muffled by a low-pass
+         that opens with the throttle. */
+      N.engBuf = engineBuffer(ctx);
+      N.engSrc = ctx.createBufferSource(); N.engSrc.buffer = N.engBuf; N.engSrc.loop = true; N.engSrc.playbackRate.value = 0.85;
+      N.lp = ctx.createBiquadFilter(); N.lp.type = 'lowpass'; N.lp.Q.value = 0.7;
+      N.lp2 = ctx.createBiquadFilter(); N.lp2.type = 'lowpass'; N.lp2.Q.value = 0.5; N.lp2.frequency.value = 2400;
+      N.body = ctx.createBiquadFilter(); N.body.type = 'peaking'; N.body.frequency.value = 110; N.body.Q.value = 1.1; N.body.gain.value = 5;
       N.eng = ctx.createGain(); N.eng.gain.value = 0;
-      N.lp = ctx.createBiquadFilter(); N.lp.type = 'lowpass'; N.lp.Q.value = 2.5;
-      var shaper = ctx.createWaveShaper(), curve = new Float32Array(1024);
-      for (var i = 0; i < 1024; i++) { var x = i / 512 - 1; curve[i] = Math.tanh(x * 2.4); }
-      shaper.curve = curve;
-      N.o1 = ctx.createOscillator(); N.o1.type = 'sawtooth';
-      N.o2 = ctx.createOscillator(); N.o2.type = 'sawtooth';
-      N.o3 = ctx.createOscillator(); N.o3.type = 'square';
-      var g1 = ctx.createGain(), g2 = ctx.createGain(), g3 = ctx.createGain();
-      g1.gain.value = 0.5; g2.gain.value = 0.35; g3.gain.value = 0.12;
-      N.o1.connect(g1); N.o2.connect(g2); N.o3.connect(g3);
-      [g1, g2, g3].forEach(function (g) { g.connect(shaper); });
-      /* a slow wobble so it never sounds like a pure tone */
-      N.wob = ctx.createOscillator(); N.wob.frequency.value = 7.3; var wg = ctx.createGain(); wg.gain.value = 3; N.wob.connect(wg); wg.connect(N.o2.frequency);
-      shaper.connect(N.lp); N.lp.connect(N.eng); N.eng.connect(N.master);
+      N.engSrc.connect(N.body); N.body.connect(N.lp); N.lp.connect(N.lp2); N.lp2.connect(N.eng); N.eng.connect(N.master);
+      N.engSrc.start();
       /* intake and exhaust breath */
       N.intake = loopNoise(nb); N.ibp = ctx.createBiquadFilter(); N.ibp.type = 'bandpass'; N.ibp.Q.value = 1.2; N.ig = ctx.createGain(); N.ig.gain.value = 0;
       N.intake.connect(N.ibp); N.ibp.connect(N.ig); N.ig.connect(N.master);
@@ -51,7 +68,7 @@
       N.rain = loopNoise(nb); N.rhp = ctx.createBiquadFilter(); N.rhp.type = 'highpass'; N.rhp.frequency.value = 2500; N.rag = ctx.createGain(); N.rag.gain.value = 0;
       N.rain.connect(N.rhp); N.rhp.connect(N.rag); N.rag.connect(N.master);
       N.nb = nb;
-      [N.o1, N.o2, N.o3, N.wob, N.sq].forEach(function (o) { o.start(); });
+      [N.sq].forEach(function (o) { o.start(); });
     }
     function thump(strength) {
       var s = ctx.createBufferSource(); s.buffer = N.nb;
@@ -98,10 +115,10 @@
       if (!started || !ctx) return;
       if (ctx.state === 'suspended') return;
       var rpm = Math.max(0, car.rpm), f = rpm / 60 * 2, thr = car.thr, run = car.engineOn && rpm > 300 ? 1 : 0;
-      set(N.o1.frequency, Math.max(20, f)); set(N.o2.frequency, Math.max(10, f * 0.5)); set(N.o3.frequency, Math.max(40, f * 2));
-      set(N.lp.frequency, 180 + f * 2.2 + thr * 1400);
-      set(N.eng.gain, on ? run * (0.05 + thr * 0.09 + rpm / 6000 * 0.05) : 0);
-      set(N.ibp.frequency, 300 + rpm * 0.25); set(N.ig.gain, on ? run * thr * (0.04 + rpm / 6000 * 0.08) : 0);
+      set(N.engSrc.playbackRate, Math.max(0.05, rpm / 1000), 0.06);
+      set(N.lp.frequency, 260 + rpm * 0.16 + thr * (500 + rpm * 0.18), 0.08);
+      set(N.eng.gain, on ? run * (0.1 + thr * 0.1 + rpm / 6000 * 0.05) : 0, 0.08);
+      set(N.ibp.frequency, 250 + rpm * 0.12); set(N.ig.gain, on ? run * thr * (0.015 + rpm / 6000 * 0.04) : 0, 0.1);
       var v = Math.abs(car.vx);
       set(N.tg.gain, on ? clamp((car.slip - 0.04) * 0.9, 0, 0.32) * clamp(v / 4, 0, 1) : 0, 0.03);
       set(N.tbp.frequency, 1000 + Math.min(v, 25) * 12);

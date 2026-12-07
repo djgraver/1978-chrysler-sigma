@@ -243,8 +243,8 @@
       'float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }',
       'vec3 dec(vec3 c){ return uSRGB > 0.5 ? pow(c, vec3(2.2)) : c; }',
       'void main(){',
-      '  vec2 uv = vUv; float fr = floor(uTime * 24.0);',
-      '  if (uFilm > 0.5) uv += vec2(h12(vec2(fr, 3.0)) - 0.5, h12(vec2(fr, 7.0)) - 0.5) * vec2(0.0004, 0.0009);',
+      '  vec2 uv = vUv; float fr = floor(mod(uTime, 600.0) * 24.0);',
+      /* v9: no gate weave. The whole picture used to hop by up to a pixel every film frame, which read as jitter. */
       '  vec2 cd = uv - 0.5; float r2 = dot(cd, cd); vec3 c;',
       '  if (uFilm > 0.5) { vec2 o = cd * r2 * 0.012; c = vec3(dec(texture2D(tScene, uv + o).rgb).r, dec(texture2D(tScene, uv).rgb).g, dec(texture2D(tScene, uv - o).rgb).b); }',
       '  else c = dec(texture2D(tScene, uv).rgb);',
