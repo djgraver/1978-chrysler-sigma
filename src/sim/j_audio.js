@@ -1,7 +1,8 @@
   /* ==========================================================
      CAR SOUND
-     A synthesised 2.0-litre four: a looped recording-style engine cycle played at the revs (v9)
-     through a throttle-opened muffler filter, plus intake roar, tyre squeal,
+     v10: two real recordings of a four-cylinder idling (bundled in sounds/, see sounds/CREDITS.md), one off and
+     one on the throttle, both played faster with the revs and blended by the throttle, through a muffler filter
+     that opens with the throttle. The v9 synthesised engine plays only until they have loaded. Also plus intake roar, tyre squeal,
      wind, rain and the thump of a collision. Starts on the first key or tap.
      ========================================================== */
   var Sound = (function () {
@@ -51,8 +52,21 @@
       N.lp2 = ctx.createBiquadFilter(); N.lp2.type = 'lowpass'; N.lp2.Q.value = 0.5; N.lp2.frequency.value = 2400;
       N.body = ctx.createBiquadFilter(); N.body.type = 'peaking'; N.body.frequency.value = 110; N.body.Q.value = 1.1; N.body.gain.value = 5;
       N.eng = ctx.createGain(); N.eng.gain.value = 0;
-      N.engSrc.connect(N.body); N.body.connect(N.lp); N.lp.connect(N.lp2); N.lp2.connect(N.eng); N.eng.connect(N.master);
+      N.gSyn = ctx.createGain(); N.gSyn.gain.value = 1;
+      N.engSrc.connect(N.gSyn); N.gSyn.connect(N.body); N.body.connect(N.lp); N.lp.connect(N.lp2); N.lp2.connect(N.eng); N.eng.connect(N.master);
       N.engSrc.start();
+      N.gIdle = ctx.createGain(); N.gIdle.gain.value = 0; N.gLoad = ctx.createGain(); N.gLoad.gain.value = 0;
+      N.gIdle.connect(N.body); N.gLoad.connect(N.body);
+      N.gSkid = ctx.createGain(); N.gSkid.gain.value = 0; N.gSkid.connect(N.master);
+      function loadLoop(url, done) {
+        fetch(url).then(function (r) { if (!r.ok) throw new Error(url); return r.arrayBuffer(); })
+          .then(function (a) { return new Promise(function (ok, bad) { ctx.decodeAudioData(a, ok, bad); }); })
+          .then(function (b) { var src = ctx.createBufferSource(); src.buffer = b; src.loop = true; src.start(0, Math.random() * b.duration); done(src); })
+          .catch(function () {});
+      }
+      loadLoop('sounds/engine_idle.wav', function (src) { N.sIdle = src; src.connect(N.gIdle); });
+      loadLoop('sounds/engine_load.wav', function (src) { N.sLoad = src; src.connect(N.gLoad); });
+      loadLoop('sounds/skid.wav', function (src) { N.sSkid = src; src.connect(N.gSkid); });
       /* intake and exhaust breath */
       N.intake = loopNoise(nb); N.ibp = ctx.createBiquadFilter(); N.ibp.type = 'bandpass'; N.ibp.Q.value = 1.2; N.ig = ctx.createGain(); N.ig.gain.value = 0;
       N.intake.connect(N.ibp); N.ibp.connect(N.ig); N.ig.connect(N.master);
@@ -116,11 +130,19 @@
       if (ctx.state === 'suspended') return;
       var rpm = Math.max(0, car.rpm), f = rpm / 60 * 2, thr = car.thr, run = car.engineOn && rpm > 300 ? 1 : 0;
       set(N.engSrc.playbackRate, Math.max(0.05, rpm / 1000), 0.06);
+      var real = N.sIdle && N.sLoad, rr = Math.max(0.05, rpm / 900);   /* the recordings idle at about 900 rpm */
+      if (real) {
+        set(N.sIdle.playbackRate, rr, 0.06); set(N.sLoad.playbackRate, rr * 0.985, 0.06);
+        var ld = clamp(thr * 1.15 + (rpm - 2600) / 5000, 0, 1);
+        set(N.gIdle.gain, 1.3 * Math.cos(ld * Math.PI / 2), 0.1); set(N.gLoad.gain, 1.3 * Math.sin(ld * Math.PI / 2), 0.1); set(N.gSyn.gain, 0, 0.3);
+      }
       set(N.lp.frequency, 260 + rpm * 0.16 + thr * (500 + rpm * 0.18), 0.08);
       set(N.eng.gain, on ? run * (0.1 + thr * 0.1 + rpm / 6000 * 0.05) : 0, 0.08);
       set(N.ibp.frequency, 250 + rpm * 0.12); set(N.ig.gain, on ? run * thr * (0.015 + rpm / 6000 * 0.04) : 0, 0.1);
       var v = Math.abs(car.vx);
-      set(N.tg.gain, on ? clamp((car.slip - 0.04) * 0.9, 0, 0.32) * clamp(v / 4, 0, 1) : 0, 0.03);
+      var squeal = clamp(Math.max(car.slip - 0.04, (car.skid || 0) - 0.1) * 0.9, 0, 0.32) * clamp(v / 4, 0, 1);
+      if (N.sSkid) { set(N.gSkid.gain, on ? squeal * 2.2 : 0, 0.05); set(N.sSkid.playbackRate, 0.9 + Math.min(v, 25) * 0.006, 0.1); set(N.tg.gain, on ? squeal * 0.25 : 0, 0.03); }
+      else set(N.tg.gain, on ? squeal : 0, 0.03);
       set(N.tbp.frequency, 1000 + Math.min(v, 25) * 12);
       set(N.rg.gain, on ? Math.min(0.22, v * 0.0075) * (car.surf === 2 ? 2.2 : 1) : 0, 0.1);
       set(N.rlp.frequency, car.surf === 2 ? 600 : 260);

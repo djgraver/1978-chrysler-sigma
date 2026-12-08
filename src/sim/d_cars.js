@@ -2,7 +2,7 @@
   /* ==========================================================
      THE SIGMA: VEHICLE DYNAMICS
      A planar "bicycle" model with combined-slip tyres (friction circle per axle), weight transfer,
-     a four-speed gearbox with a slipping clutch at launch, and a four-corner spring/damper suspension
+     a three-speed automatic behind a torque converter (v10), and a four-corner spring/damper suspension
      that drives body heave, pitch and roll and feeds the tyre loads. Integrated in small substeps.
      ========================================================== */
   var sigma = buildSigma();
@@ -12,7 +12,7 @@
   var WB = sigma.axF - sigma.axR;
   var VMAX = 100 / 3.6;
   var VEH = { m: 1150, a: 1.157, b: 1.358, h: 0.52, tw: 0.675, Iz: 1850, Ip: 1650, Ir: 520, rw: sigma.tyreR,
-              ratios: [3.3, 3.525, 2.193, 1.442, 1.0], fd: 3.889, eff: 0.86, kF: 23500, kR: 21500, cF: 2100, cR: 1900 };
+              ratios: [2.2, 2.45, 1.45, 1.0], fd: 3.55, eff: 0.86, kF: 23500, kR: 21500, cF: 2100, cR: 1900 };
   VEH.L = VEH.a + VEH.b;
   var CGX = sigma.axF - VEH.a;                         /* CG along the model's x axis */
   var H0 = VEH.h;                                      /* CG height above the road at rest */
@@ -24,7 +24,7 @@
   var camYaw = 0, camDist = 8.2, camMode = 0, orbit = { yaw: 0, pitch: 0, idle: 0, drag: false, px: 0, py: 0 };
   function torqueAt(rpm) {
     var T = [[0, 70], [1000, 112], [2000, 140], [3000, 156], [4000, 151], [5000, 136], [5600, 118], [6200, 0]];
-    for (var i = 0; i < T.length - 1; i++) if (rpm < T[i + 1][0]) return 0.83 * (T[i][1] + (T[i + 1][1] - T[i][1]) * (rpm - T[i][0]) / (T[i + 1][0] - T[i][0]));
+    for (var i = 0; i < T.length - 1; i++) if (rpm < T[i + 1][0]) return 0.88 * (T[i][1] + (T[i + 1][1] - T[i][1]) * (rpm - T[i][0]) / (T[i + 1][0] - T[i][0]));
     return 0;
   }
   function fwd() { return [Math.cos(car.h), -Math.sin(car.h)]; }
@@ -49,7 +49,7 @@
         car.h = Math.atan2(-dz, dx);
         car.x = PX[bi] + dz / l * off; car.z = PZ[bi] - dx / l * off;
         car.y = PH[bi]; car.yb = PH[bi] + H0; car.vyb = 0; car.pitch = 0; car.roll = 0; car.vpitch = 0; car.vroll = 0;
-        car.vx = 0; car.vy = 0; car.r = 0; car.v = 0; car.sIn = 0; car.steer = 0; car.gear = 1; car.shiftT = 0; found = true;
+        car.vx = 0; car.vy = 0; car.r = 0; car.v = 0; car.sIn = 0; car.steer = 0; car.gear = 1; car.shiftT = 0; car._next = 0; found = true;
         for (var q = 0; q < 4; q++) { car.gndV[q] = 0; car.gnd[q] = PH[bi]; car.comp[q] = 0; }
       }
     }
@@ -69,8 +69,46 @@
     mu *= 1 - 0.45 * W.all;                                 /* snow lying everywhere */
     return mu;
   }
-  function tyreF(alpha, Fz, mu, B) { return mu * Fz * Math.sin(1.45 * Math.atan((B || 9.5) * alpha)); }
+  /* v10: a flatter curve past the peak (shape 1.3, was 1.45), so a sliding tyre keeps about 90 % of its grip instead of 75 % */
+  function tyreF(alpha, Fz, mu, B) { return mu * Fz * Math.sin(1.3 * Math.atan((B || 9.5) * alpha)); }
   var fuelFactor = 5, DBG = { flat: false }, LOCK = { on: false }, lifeMul = 1;
+  /* ==========================================================
+     TYRE MARKS (v10): dark strips laid under the wheels while the tyres scrub sideways, spin or lock.
+     A ring of quads: the oldest marks are reused once the ring is full.
+     ========================================================== */
+  var SKN = 1600, skPos = new Float32Array(SKN * 12), skIdx = [], skAt = 0, skUsed = 0, skLast = [null, null, null, null];
+  for (var si = 0; si < SKN; si++) { var b4 = si * 4; skIdx.push(b4, b4 + 1, b4 + 2, b4 + 1, b4 + 3, b4 + 2); }
+  var skGeo = new THREE.BufferGeometry();
+  skGeo.setAttribute('position', new THREE.BufferAttribute(skPos, 3).setUsage(THREE.DynamicDrawUsage));
+  skGeo.setIndex(skIdx); skGeo.setDrawRange(0, 0);
+  var skMesh = new THREE.Mesh(skGeo, new THREE.MeshBasicMaterial({ color: 0x15130f, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8 }));
+  skMesh.frustumCulled = false; skMesh.renderOrder = 1; scene.add(skMesh);
+  function tyreMarks() {
+    var c = Math.cos(car.h), s = Math.sin(car.h), spd = Math.abs(car.vx);
+    var lock = keys.Space && spd > 1.5, side = (car.skid || 0) > 0.12 && spd > 4;
+    for (var q = 0; q < 4; q++) {
+      var rear = q >= 2;
+      var on = !car.airborne && car.F[q] > 300 && (side || (rear && (lock || car.wheelspin > 0.25)) || (car.brk > 0.9 && car.slip > 0.3));
+      if (!on) { skLast[q] = null; continue; }
+      var xi = CORNER[q][0], li = CORNER[q][1];
+      var px = car.x + c * xi - s * li, pz = car.z - s * xi - c * li, py = car.gnd[q] + 0.025;
+      var L = skLast[q];
+      if (!L) { skLast[q] = [px, py, pz]; continue; }
+      var dx = px - L[0], dz = pz - L[2], dl = Math.hypot(dx, dz);
+      if (dl < 0.35) continue;
+      if (dl > 4) { skLast[q] = [px, py, pz]; continue; }
+      var nx = -dz / dl * 0.09, nz = dx / dl * 0.09, o = skAt * 12;
+      skPos[o] = L[0] + nx; skPos[o + 1] = L[1]; skPos[o + 2] = L[2] + nz;
+      skPos[o + 3] = L[0] - nx; skPos[o + 4] = L[1]; skPos[o + 5] = L[2] - nz;
+      skPos[o + 6] = px + nx; skPos[o + 7] = py; skPos[o + 8] = pz + nz;
+      skPos[o + 9] = px - nx; skPos[o + 10] = py; skPos[o + 11] = pz - nz;
+      skAt = (skAt + 1) % SKN; skUsed = Math.min(SKN, skUsed + 1);
+      skGeo.attributes.position.needsUpdate = true; skGeo.setDrawRange(0, skUsed * 6);
+      skLast[q] = [px, py, pz];
+    }
+  }
+
   function stepCar(dt) {
     var up = keys.ArrowUp || keys.KeyW || touch.g, dn = keys.ArrowDown || keys.KeyS || touch.b;
     var lf = keys.ArrowLeft || keys.KeyA || touch.l, rt = keys.ArrowRight || keys.KeyD || touch.r, hb = !!keys.Space;
@@ -102,28 +140,42 @@
     var slopeX = (gF - gR) / VEH.L, slopeY = (gL - gRt) / (2 * VEH.tw);
     var mu = gripMu(), m = VEH.m, g = 9.81, N = 8, h = dt / N;
     var rrC = car.surf === 0 ? 0.013 : car.surf === 1 ? 0.016 : 0.075;
-    car.slip = 0; car.wheelspin = 0; car.power = 0;
+    car.slip = 0; car.wheelspin = 0; car.power = 0; car.skid = 0;
     for (var st = 0; st < N; st++) {
-      /* engine and gearbox */
+      /* engine and gearbox (v10): a three-speed automatic behind a torque converter. The converter lets the
+         engine run ahead of the wheels, more at low speed and full throttle (stall about 2,100 rpm), and
+         multiplies torque while it slips. The engine has a flywheel, so revs climb and fall at a lazy pace.
+         Shifts come early and take most of a second to engage, with the drive easing off while they do. */
       var gear = car.gear, ratio = (gear === -1 ? -VEH.ratios[0] : VEH.ratios[gear]) * VEH.fd;
-      var wheelRpm = Math.abs(car.vx / VEH.rw * ratio) * 60 / (2 * Math.PI), Te = 0, Fd = 0;
-      if (car.shiftT > 0) { car.shiftT -= h; car.rpm += (wheelRpm - car.rpm) * Math.min(1, h * 4.5); if (car.shiftT <= 0 && car._next) { car.gear = car._next; car._next = 0; } }
-      else if (car.engineOn) {
+      var Te = 0, Fd = 0;
+      if (car.shiftT > 0) {
+        car.shiftT -= h;
+        if (car.shiftT <= 0.35 && car._next) { car.gear = car._next; car._next = 0; gear = car.gear; ratio = VEH.ratios[gear] * VEH.fd; }
+      }
+      var turb = Math.abs(car.vx / VEH.rw * ratio) * 60 / (2 * Math.PI);   /* converter output (turbine) rpm */
+      if (car.engineOn) {
         var thr = car.thr * (gear > 0 ? clamp((VMAX + 0.2 - car.vx) / 0.5, 0, 1) : clamp((7 + car.vx) / 1.5, 0, 1));
-        var launch = wheelRpm < 1250;
-        /* v9: the engine has a flywheel. Slipping the clutch, revs climb and fall at a family-car pace
-           (about 1,700 rpm a second up and 2,000 down) instead of jumping to the target */
-        if (launch) { var tgt = Math.max(wheelRpm, 850 + thr * 1150), dr = tgt - car.rpm; car.rpm += clamp(dr, -2000 * h, 1700 * h); if (car.rpm < wheelRpm) car.rpm = wheelRpm; }
-        else car.rpm = wheelRpm;
-        if (car.rpm > 6100) thr = 0;
-        Te = thr * torqueAt(car.rpm) - (1 - thr) * (launch ? 0 : 12 + car.rpm * 0.0045);
+        var stall = 850 + thr * 1250, slipRpm = (stall - 800) * clamp(1 - turb / 2600, 0, 1) + 60 + thr * 140;
+        var want = Math.max(800 + thr * 300, turb + slipRpm);
+        if (want > 4700) want = 4700;
+        car.rpm += clamp(want - car.rpm, -1500 * h, 1100 * h);
+        var sr = clamp(turb / Math.max(car.rpm, 1), 0, 1);                /* converter speed ratio */
+        var tr = sr < 0.85 ? 2.0 - 1.0 * sr / 0.85 : 1.0;                    /* torque multiplication */
+        var engT = thr * torqueAt(car.rpm) - (1 - thr) * (8 + car.rpm * 0.003);
+        /* the converter only passes torque in proportion to how hard the engine is pushing it */
+        var cpl = clamp((car.rpm - turb) / 180, -0.6, 1);
+        Te = (engT > 0 ? engT * tr * clamp(0.25 + cpl, 0, 1) : engT * 0.6) + (thr < 0.05 && sr < 0.95 && gear > 0 ? 9 : 0) * clamp(1 - Math.abs(car.vx) / 3, 0, 1);   /* idle creep */
+        if (car.shiftT > 0) Te *= 0.45;
         Fd = Te * ratio * VEH.eff / VEH.rw;
-        car.power = Math.max(car.power, Te * car.rpm * 2 * Math.PI / 60);
-        if (gear > 0 && !launch) {
-          if (car.rpm > (thr > 0.5 ? 4800 : 2600) && gear < 4 && car.vx > 1) { car.shiftT = 0.32; car._next = gear + 1; }
-          else if (gear > 1 && car.rpm < (thr > 0.6 ? 2300 : 1350)) { car.shiftT = 0.25; car._next = gear - 1; }
+        car.power = Math.max(car.power, engT * car.rpm * 2 * Math.PI / 60);
+        if (gear > 0 && car.shiftT <= 0 && car.vx > 1) {
+          var upAt = 1600 + thr * 2200, dnAt = 1000 + thr * 1100;          /* early, unhurried shifts; flat out it changes up at about 3,800 */
+          var t2 = turb / VEH.ratios[gear] * (gear < 3 ? VEH.ratios[gear + 1] : 0);   /* turbine rpm in the next gear up */
+          var tLow = gear > 1 ? turb / VEH.ratios[gear] * VEH.ratios[gear - 1] : 0;
+          if (gear < 3 && turb > upAt && t2 > 1100) { car.shiftT = 0.8; car._next = gear + 1; }
+          else if (gear > 1 && (turb < dnAt || (thr > 0.9 && tLow < 3600 && turb < 2400))) { car.shiftT = 0.7; car._next = gear - 1; }
         }
-      } else { car.rpm = Math.max(0, car.rpm - h * 2500); }
+      } else { car.rpm = Math.max(0, car.rpm - h * 1500); }
       /* loads on each axle: suspension forces blended with steady weight transfer */
       var FzF0 = m * g * VEH.b / VEH.L - m * car.ax * VEH.h / VEH.L, FzR0 = m * g * VEH.a / VEH.L + m * car.ax * VEH.h / VEH.L;
       var FzF = Math.max(0, 0.5 * FzF0 + 0.5 * (car.F[0] + car.F[1])), FzR = Math.max(0, 0.5 * FzR0 + 0.5 * (car.F[2] + car.F[3]));
@@ -136,14 +188,14 @@
       var uyF = car.vy + VEH.a * car.r, lonF = cd * car.vx + sd * uyF, latF = -sd * car.vx + cd * uyF;
       var aF = Math.atan2(latF, Math.max(Math.abs(lonF), 1.8));
       var muF = mu * 0.94;
-      var FyT = -tyreF(aF, FzF, muF, 8.5), FxT = -FbF - rrC * FzF * sv;
+      var FyT = -tyreF(aF, FzF, muF, 10), FxT = -FbF - rrC * FzF * sv;
       var totF = Math.hypot(FxT, FyT), capF = muF * FzF;
       if (totF > capF && totF > 0) { car.slip = Math.max(car.slip, (totF - capF) / (capF + 1)); FxT *= capF / totF; FyT *= capF / totF; }
       var FxF = FxT * cd - FyT * sd, FyF = FxT * sd + FyT * cd;
       /* rear tyres */
       var latR = car.vy - VEH.b * car.r, aR = Math.atan2(latR, Math.max(Math.abs(car.vx), 1.8));
       var muR = mu * (hb && Math.abs(car.vx) > 1.5 ? 0.5 : 1);
-      var FyR = -tyreF(aR, FzR, muR, 11), FxR = Fd - FbR - rrC * FzR * sv;
+      var FyR = -tyreF(aR, FzR, muR, 12.5), FxR = Fd - FbR - rrC * FzR * sv;
       var totR = Math.hypot(FxR, FyR), capR = muR * FzR;
       if (totR > capR && totR > 0) { var ex = (totR - capR) / (capR + 1); car.slip = Math.max(car.slip, ex); if (Math.abs(Fd) > Math.abs(FbR)) car.wheelspin = Math.max(car.wheelspin, ex); FxR *= capR / totR; FyR *= capR / totR; }
       var drag = 0.47 * car.vx * Math.abs(car.vx);
@@ -151,6 +203,13 @@
       car.vx += (ax + car.vy * car.r) * h;
       car.vy += (ay - car.vx * car.r) * h;
       car.r += (VEH.a * FyF - VEH.b * FyR) / VEH.Iz * h;
+      /* v10: a tyre sliding sideways scrubs: it bleeds off the sideways speed and the spin, so a slide
+         settles in a car length or two instead of gliding on as if on ice */
+      var slideA = clamp((Math.abs(aR) + Math.abs(aF)) * 0.5 - 0.12, 0, 0.8) * mu * (car.airborne ? 0 : 1);
+      if (slideA > 0) { var kd = Math.exp(-slideA * 4.5 * h); car.vy *= kd; car.r *= Math.exp(-slideA * 3.5 * h); car.vx -= sv * slideA * 1.2 * h; }
+      /* how hard the tyres are working: sideways slip, or cornering close to the limit of grip (marks and squeal) */
+      var gripUse = Math.abs(car.vx * car.r) / (Math.max(mu, 0.2) * g);
+      car.skid = Math.max(car.skid || 0, Math.max(clamp(Math.max(Math.abs(aR), Math.abs(aF) * 0.8) - 0.09, 0, 1) * 2, clamp((gripUse - 0.8) * 3, 0, 1)) * clamp(Math.abs(car.vx) / 6, 0, 1) * (car.airborne ? 0 : 1));
       /* holding still: no creep when braked or idling at a standstill on the flat */
       if (Math.abs(car.vx) < 0.15 && Math.abs(car.vy) < 0.15 && (car.brk > 0.3 || hb || (car.thr < 0.05 && Math.abs(slopeX) < 0.04))) { car.vx = 0; car.vy *= 0.5; car.r *= 0.5; }
       car.ax += (ax - car.ax) * Math.min(1, h * 12); car.ay += (ay - car.ay) * Math.min(1, h * 12);
@@ -206,6 +265,7 @@
       w.rotation.set(0, q < 2 ? car.steer : 0, car.spin[q]);
     }
     if (steerWheel) steerWheel.rotation.z = -car.steer * 14;
+    tyreMarks();
   }
 
   /* ==========================================================

@@ -274,7 +274,7 @@
   }
   function placeCarAt(x, z, h, y) {
     car.x = x; car.z = z; car.h = h; car.yb = y + H0; car.vyb = 0; car.pitch = 0; car.roll = 0; car.vpitch = 0; car.vroll = 0;
-    car.vx = 0; car.vy = 0; car.r = 0; car.v = 0; car.sIn = 0; car.steer = 0; car.gear = 1; car.shiftT = 0;
+    car.vx = 0; car.vy = 0; car.r = 0; car.v = 0; car.sIn = 0; car.steer = 0; car.gear = 1; car.shiftT = 0; car._next = 0;
     for (var q = 0; q < 4; q++) { car.gndV[q] = 0; car.gnd[q] = y; car.comp[q] = 0; }
     camYaw = h; orbit.yaw = 0; orbit.pitch = 0; lastPlan.x = 1e9;
     respawnAround();
