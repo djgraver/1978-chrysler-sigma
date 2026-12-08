@@ -266,6 +266,8 @@
   }
 
   /* ---------- the fuel itself ---------- */
+  /* v11: filling up is the F key only; the button (which moved as the prompt text changed) shows only on touch screens with no keyboard */
+  var TOUCH_ONLY = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches);
   var fill = { at: null, litres: 0, active: false, msg: '', msgT: 0, towing: false };
   function nearestStation(x, z) {
     var best = 1e18, bs = null;
@@ -319,8 +321,8 @@
     kitGlow.color.setScalar(0.55 + nl * 1.1);
   }
   function fuelPrompt() {
-    if (fill.active) return { text: 'Pump ' + fill.pump + ' · ' + fill.litres.toFixed(1) + ' L · $' + (fill.litres * PRICE).toFixed(2) + (car.fuel >= TANK - 0.02 ? ' · full' : ''), btn: 'Filling…' };
-    if (fill.at && car.fuel < TANK - 0.05) return { text: (fill.msgT > 0 && fill.towed ? fill.msg + ' ' : '') + 'Pump ' + fill.pump + ' · 20.9¢ a litre · hold F (or the button) to fill', btn: 'Hold to fill' };
+    if (fill.active) return { text: 'Pump ' + fill.pump + ' · ' + fill.litres.toFixed(1) + ' L · $' + (fill.litres * PRICE).toFixed(2) + (car.fuel >= TANK - 0.02 ? ' · full' : ''), btn: TOUCH_ONLY ? 'Filling…' : null };
+    if (fill.at && car.fuel < TANK - 0.05) return { text: (fill.msgT > 0 && fill.towed ? fill.msg + ' ' : '') + 'Pump ' + fill.pump + ' · 20.9¢ a litre · ' + (TOUCH_ONLY ? 'hold the button' : 'hold F') + ' to fill', btn: TOUCH_ONLY ? 'Hold to fill' : null };
     if (fill.msgT > 0) return { text: fill.msg, btn: null };
     if (car.fuel <= 0 && Math.abs(car.vx) < 0.5) return { text: 'Out of petrol. Walk to a phone box and call a tow truck?', btn: 'Call a tow', tow: true };
     if (car.fuel < TANK * 0.15) {

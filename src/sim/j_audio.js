@@ -1,10 +1,12 @@
   /* ==========================================================
      CAR SOUND
-     v10: two real recordings of a four-cylinder idling (bundled in sounds/, see sounds/CREDITS.md), one off and
-     one on the throttle, both played faster with the revs and blended by the throttle, through a muffler filter
-     that opens with the throttle. The v9 synthesised engine plays only until they have loaded. Also plus intake roar, tyre squeal,
+     v11: a recorded engine with a lumpy idle, rebuilt at six speeds from 800 to 5,000 rpm (tools/engine_bands.py,
+     sounds/engine_*.wav, see sounds/CREDITS.md). The game crossfades the two bands either side of the revs and
+     plays each only a little faster or slower, so the exhaust note keeps its low burble instead of rising like a
+     sped-up tape. A muffler filter opens with the throttle. The v9 synthesised engine plays only until they have loaded. Also plus intake roar, tyre squeal,
      wind, rain and the thump of a collision. Starts on the first key or tap.
      ========================================================== */
+  var ENGINE_BANDS = [800, 1250, 1900, 2800, 3900, 5000];
   var Sound = (function () {
     var ctx = null, on = true, started = false, N = {}, lastImpact = 0, heartBpm = 0, nextBeat = 0, heartVol = 0.5, droneG = null;
     function noiseBuf(c, secs) {
@@ -55,8 +57,6 @@
       N.gSyn = ctx.createGain(); N.gSyn.gain.value = 1;
       N.engSrc.connect(N.gSyn); N.gSyn.connect(N.body); N.body.connect(N.lp); N.lp.connect(N.lp2); N.lp2.connect(N.eng); N.eng.connect(N.master);
       N.engSrc.start();
-      N.gIdle = ctx.createGain(); N.gIdle.gain.value = 0; N.gLoad = ctx.createGain(); N.gLoad.gain.value = 0;
-      N.gIdle.connect(N.body); N.gLoad.connect(N.body);
       N.gSkid = ctx.createGain(); N.gSkid.gain.value = 0; N.gSkid.connect(N.master);
       function loadLoop(url, done) {
         fetch(url).then(function (r) { if (!r.ok) throw new Error(url); return r.arrayBuffer(); })
@@ -64,8 +64,12 @@
           .then(function (b) { var src = ctx.createBufferSource(); src.buffer = b; src.loop = true; src.start(0, Math.random() * b.duration); done(src); })
           .catch(function () {});
       }
-      loadLoop('sounds/engine_idle.wav', function (src) { N.sIdle = src; src.connect(N.gIdle); });
-      loadLoop('sounds/engine_load.wav', function (src) { N.sLoad = src; src.connect(N.gLoad); });
+      N.bands = []; N.bandsReady = 0;
+      ENGINE_BANDS.forEach(function (rpm, i) {
+        var g = ctx.createGain(); g.gain.value = 0; g.connect(N.body);
+        N.bands[i] = { rpm: rpm, g: g, src: null };
+        loadLoop('sounds/engine_' + rpm + '.wav', function (src) { N.bands[i].src = src; src.connect(g); N.bandsReady++; });
+      });
       loadLoop('sounds/skid.wav', function (src) { N.sSkid = src; src.connect(N.gSkid); });
       /* intake and exhaust breath */
       N.intake = loopNoise(nb); N.ibp = ctx.createBiquadFilter(); N.ibp.type = 'bandpass'; N.ibp.Q.value = 1.2; N.ig = ctx.createGain(); N.ig.gain.value = 0;
@@ -130,13 +134,19 @@
       if (ctx.state === 'suspended') return;
       var rpm = Math.max(0, car.rpm), f = rpm / 60 * 2, thr = car.thr, run = car.engineOn && rpm > 300 ? 1 : 0;
       set(N.engSrc.playbackRate, Math.max(0.05, rpm / 1000), 0.06);
-      var real = N.sIdle && N.sLoad, rr = Math.max(0.05, rpm / 900);   /* the recordings idle at about 900 rpm */
-      if (real) {
-        set(N.sIdle.playbackRate, rr, 0.06); set(N.sLoad.playbackRate, rr * 0.985, 0.06);
-        var ld = clamp(thr * 1.15 + (rpm - 2600) / 5000, 0, 1);
-        set(N.gIdle.gain, 1.3 * Math.cos(ld * Math.PI / 2), 0.1); set(N.gLoad.gain, 1.3 * Math.sin(ld * Math.PI / 2), 0.1); set(N.gSyn.gain, 0, 0.3);
+      if (N.bandsReady === ENGINE_BANDS.length) {
+        /* the two bands either side of the revs, blended at equal power on a log scale */
+        var B = ENGINE_BANDS, bi = 0, r0 = Math.max(rpm, 300);
+        while (bi < B.length - 2 && r0 > B[bi + 1]) bi++;
+        var bt = clamp(Math.log(r0 / B[bi]) / Math.log(B[bi + 1] / B[bi]), 0, 1);
+        for (var q = 0; q < B.length; q++) {
+          var w = q === bi ? Math.cos(bt * Math.PI / 2) : q === bi + 1 ? Math.sin(bt * Math.PI / 2) : 0, bd = N.bands[q];
+          set(bd.g.gain, w * 1.6, 0.05);
+          if (w > 0.001 || bd.src.playbackRate.value !== 1) set(bd.src.playbackRate, clamp(r0 / bd.rpm, 0.3, 1.6), 0.05);
+        }
+        set(N.gSyn.gain, 0, 0.3);
       }
-      set(N.lp.frequency, 260 + rpm * 0.16 + thr * (500 + rpm * 0.18), 0.08);
+      set(N.lp.frequency, 380 + rpm * 0.2 + thr * (600 + rpm * 0.22), 0.08);
       set(N.eng.gain, on ? run * (0.1 + thr * 0.1 + rpm / 6000 * 0.05) : 0, 0.08);
       set(N.ibp.frequency, 250 + rpm * 0.12); set(N.ig.gain, on ? run * thr * (0.015 + rpm / 6000 * 0.04) : 0, 0.1);
       var v = Math.abs(car.vx);

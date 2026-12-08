@@ -453,7 +453,12 @@
     for (var kind2 = 0; kind2 < 4; kind2++) {
       var arr = L[kind2], cnt2 = arr.length / 5;
       if (!cnt2) continue;
-      var im = new THREE.InstancedMesh(shareGeo(geos[kind2], x0 + size / 2, arr[1], z0 + size / 2, size * 0.75 + 40), treeMat, cnt2);
+      /* v11: the culling sphere spans every tree's height. It used to sit at the first tree's height, so on a far
+         hillside (a big tile can rise hundreds of metres) whole forests were culled while still on screen and
+         popped back in as the view turned */
+      var ty0 = 1e9, ty1 = -1e9;
+      for (q = 0; q < cnt2; q++) { ty0 = Math.min(ty0, arr[q * 5 + 1]); ty1 = Math.max(ty1, arr[q * 5 + 1]); }
+      var im = new THREE.InstancedMesh(shareGeo(geos[kind2], x0 + size / 2, (ty0 + ty1) / 2 + 10, z0 + size / 2, Math.hypot(size * 0.72, (ty1 - ty0) / 2 + 30) + 30), treeMat, cnt2);
       for (q = 0; q < cnt2; q++) {
         var s2 = arr[q * 5 + 3];
         qtmp.setFromAxisAngle(yAxis, arr[q * 5 + 4]);
