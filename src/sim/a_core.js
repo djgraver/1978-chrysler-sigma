@@ -439,7 +439,11 @@
         var f = sstep(m, m + B, d);
         /* junction discs are road surface too */
         var jv = i === ES[e] ? EA[e] : i + 1 === ES[e + 1] - 1 ? EB[e] : -1;
-        if (jv >= 0) { var dj = Math.hypot(x - VX[jv], z - VZ[jv]); if (dj < VR[jv] + 0.6 && VH[jv] - 0.08 < coreH) coreH = VH[jv] - 0.08; }
+        if (jv >= 0) {
+          var dj = Math.hypot(x - VX[jv], z - VZ[jv]), JJ = JN && JN[jv];
+          if (JJ) { if (dj < JJ.r + 0.6) { var jh = jHeight(JJ, x, z); if (jh !== jh && dj < VR[jv] + 0.6) jh = JJ.h; if (jh === jh && jh - 0.08 < coreH) coreH = jh - 0.08; } }
+          else if (dj < VR[jv] + 0.6 && VH[jv] - 0.08 < coreH) coreH = VH[jv] - 0.08;
+        }
         /* only the carriageway itself forces the land down (v7 did this across the whole graded platform,
            which dropped the land beside a road to the level of any lower road nearby and left gaps) */
         if (d < hw + 0.3 && hr < coreH) coreH = hr;
@@ -486,8 +490,9 @@
         if (d > hw + 0.25) {
           /* footpath: a kerb's height above the road, except where the footpath stops short of a junction */
           if (ESW[e] && !PB[i] && d < hw + SWW + 0.1) {
-            var jx = PX[i] + dx * t, jz = PZ[i] + dz * t;
-            if (Math.hypot(jx - VX[EA[e]], jz - VZ[EA[e]]) > VTRIM[EA[e]] && Math.hypot(jx - VX[EB[e]], jz - VZ[EB[e]]) > VTRIM[EB[e]]) {
+            /* v12: footpaths stop where the kerb starts to curve round a junction corner, side by side */
+            var sdp = (x - PX[i]) * PNX[i] + (z - PZ[i]) * PNZ[i] > 0 ? 0 : 1, along = PL[i] + (PL[i + 1] - PL[i]) * t;
+            if (along > TRIM[e * 4 + sdp] && PL[ES[e + 1] - 1] - along > TRIM[e * 4 + 2 + sdp]) {
               var fh = refY === null ? 0 : Math.abs(h + KERB - refY), sf = d + Math.max(0, fh - 1.2) * 6;
               if (sf < fpS) { fpS = sf; fpH = h + KERB; fdh = fh; }
             }
@@ -499,6 +504,10 @@
         if (s < bestS) { bestS = s; bh = h; be = e; bdh = dh; }
       }
     }
+    /* v12: a junction's own surface (out to its kerb returns) and its corner footpaths */
+    var js = junctionAt(x, z, refY);
+    if (js === 1) { G.onRoad = true; G.e = be >= 0 ? be : JN[JQ.v].legs[0].e; G.surf = 0; return JQ.h + 0.03; }
+    if (js === 2 && !(be >= 0 && bdh < 5)) { G.onRoad = false; G.e = -1; G.surf = 1; return JQ.h; }
     if (be >= 0 && bdh < 5) { G.onRoad = true; G.e = be; G.surf = 0; return bh + 0.03; }
     G.onRoad = false; G.e = -1;
     if (fpS < 1e9 && fdh < 5) { G.surf = 1; return fpH; }
@@ -551,6 +560,23 @@
       var want = (f & 32) || (u >= 40 && cl >= 2 && !(f & (2 | 4 | 8)) && !(cl <= 3 && (f & 1) && u < 90));
       if (f & 64) want = false;
       ESW[e] = want ? 1 : 0;
+    }
+    /* v12: a street keeps its footpaths from block to block. A block whose neighbours along the same street
+       (by name, at both ends where it has them) both have footpaths gets them too, and one between two blocks
+       without loses its own, unless the map says otherwise for that block */
+    for (var pass = 0; pass < 4; pass++) {
+      var flips = [];
+      for (e = 0; e < NE; e++) {
+        if (!ENM[e] || (EF[e] & (2 | 4 | 8))) continue;
+        var votes = 0, n = 0;
+        [EA[e], EB[e]].forEach(function (v) {
+          for (var q = VAS[v]; q < VAS[v + 1]; q++) { var g = VAI[q] >> 1; if (g !== e && ENM[g] === ENM[e] && !(EF[g] & (2 | 4 | 8))) { votes += ESW[g]; n++; } }
+        });
+        if (n >= 2 && votes === n && !ESW[e] && !(EF[e] & 64)) flips.push(e);
+        else if (n >= 2 && votes === 0 && ESW[e] && !(EF[e] & 32)) flips.push(e);
+      }
+      flips.forEach(function (g) { ESW[g] = 1 - ESW[g]; });
+      if (!flips.length) break;
     }
   }
   function urbanAt(x, z) { return URB[clamp(((z + HALF) / 256) | 0, 0, 239) * 240 + clamp(((x + HALF) / 256) | 0, 0, 239)]; }

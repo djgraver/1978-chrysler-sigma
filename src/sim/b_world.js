@@ -152,21 +152,28 @@
     normal: 'if (bAmt > 0.0) normal = bumpN(normal, bT, bB, bG.x, bG.y);',
     pre: 'gl_FragColor.rgb += winLit * vec3(1.0, 0.72, 0.4) * 1.5 * uNight;'
   });
+  /* v12: five strips across the texture, 200 px each: 0 edge lines both sides, 1 kerbs both sides (no edge lines),
+     2 a solid line on the first side only, 3 on the second side only (where another carriageway runs alongside),
+     4 plain. All but the plain strip carry a broken centre line. */
   var roadTex = (function () {
-    var c = document.createElement('canvas'); c.width = 512; c.height = 256;
+    var c = document.createElement('canvas'); c.width = 1024; c.height = 256;
     var g = c.getContext('2d');
-    g.fillStyle = '#4a4b4c'; g.fillRect(0, 0, 512, 256);
-    for (var i = 0; i < 6000; i++) {
+    g.fillStyle = '#4a4b4c'; g.fillRect(0, 0, 1024, 256);
+    for (var i = 0; i < 12000; i++) {
       var s = Math.random(); g.fillStyle = s < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.04)';
-      g.fillRect(Math.random() * 512, Math.random() * 256, 2, 2);
+      g.fillRect(Math.random() * 1024, Math.random() * 256, 2, 2);
     }
-    /* wheel tracks: slightly darker, polished bands where tyres run */
-    var tr = g.createLinearGradient(0, 0, 256, 0);
-    tr.addColorStop(0, 'rgba(0,0,0,0)'); tr.addColorStop(0.2, 'rgba(0,0,0,0.07)'); tr.addColorStop(0.3, 'rgba(0,0,0,0)'); tr.addColorStop(0.7, 'rgba(0,0,0,0)'); tr.addColorStop(0.8, 'rgba(0,0,0,0.07)'); tr.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = tr; g.fillRect(0, 0, 256, 256); g.save(); g.translate(256, 0); g.scale(0.5, 1); g.fillRect(0, 0, 256, 256); g.restore();
-    g.fillStyle = '#e8e5da';
-    g.fillRect(8, 0, 4, 256); g.fillRect(244, 0, 4, 256); g.fillRect(126, 0, 4, 80);
-    g.fillRect(318, 0, 4, 80);
+    for (var k = 0; k < 5; k++) {
+      var x0 = k * 200;
+      /* wheel tracks: slightly darker, polished bands where tyres run */
+      var tr = g.createLinearGradient(x0, 0, x0 + 200, 0);
+      tr.addColorStop(0, 'rgba(0,0,0,0)'); tr.addColorStop(0.2, 'rgba(0,0,0,0.07)'); tr.addColorStop(0.3, 'rgba(0,0,0,0)'); tr.addColorStop(0.7, 'rgba(0,0,0,0)'); tr.addColorStop(0.8, 'rgba(0,0,0,0.07)'); tr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = tr; g.fillRect(x0, 0, 200, 256);
+      g.fillStyle = '#e8e5da';
+      if (k === 0 || k === 2) g.fillRect(x0 + 7, 0, 4, 256);
+      if (k === 0 || k === 3) g.fillRect(x0 + 189, 0, 4, 256);
+      if (k < 4) g.fillRect(x0 + 98, 0, 4, 80);
+    }
     var t = new THREE.CanvasTexture(c);
     t.encoding = THREE.sRGBEncoding; t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
     return t;
@@ -340,6 +347,7 @@
     function disc(v) {
       if (stampV[v] === id || !inside(VX[v], VZ[v])) return;
       stampV[v] = id;
+      if (JN && JN[v] && L === 2) { junctionMesh(v); return; }
       var r = VR[v] * wide + 0.3, b = pos.length / 3, y = VH[v] + lift + 0.026;
       pos.push(VX[v], y, VZ[v]); uv.push(0.88, 0.5);
       /* the junction follows the slope of the roads that meet there instead of lying flat */
@@ -371,6 +379,32 @@
       for (var q = 0; q < 4; q++) { bn.push(nx / l, ny / l, nz / l); bc.push(col.r, col.g, col.b); }
       if (flip) bi.push(b, b + 2, b + 1, b, b + 3, b + 2); else bi.push(b, b + 1, b + 2, b, b + 2, b + 3);
     }
+    /* v12: a junction's surface out to its kerb returns, and the kerb and footpath round each corner */
+    function junctionMesh(v) {
+      var J = JN[v], P = J.poly, b = pos.length / 3, yl = lift + 0.026, n = P.length / 2, q;
+      pos.push(J.cx, J.h + yl, J.cz); uv.push(0.88, 0.5);
+      for (q = 0; q < n; q++) { pos.push(P[q * 2], J.ph[q] + yl, P[q * 2 + 1]); uv.push(0.88, 0.5); }
+      for (q = 0; q < n; q++) idx.push(b, b + 1 + (q + 1) % n, b + 1 + q);
+      if (!hi && L === 2) { /* the kerbs are small: the low-detail tiles still draw them, they are cheap */ }
+      J.corners.forEach(function (C) {
+        if (!C.sw) return;
+        /* no footpath where the corner is really another road (a median, a slip lane) */
+        var am = C.a0 + C.da / 2, mr = C.R - SWW * 0.5;
+        if (onCarriageway(C.ox + Math.cos(am) * mr, C.oz + Math.sin(am) * mr, -1, 0.1)) return;
+        var steps = Math.max(3, Math.ceil(Math.abs(C.da) / 0.15)), rk = C.R, rt = C.R - 0.3, rb = Math.max(0.3, C.R - SWW);
+        for (var st = 0; st < steps; st++) {
+          var a0 = C.a0 + C.da * st / steps, a1 = C.a0 + C.da * (st + 1) / steps, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+          function pt(r, c, s2) { return [C.ox + c * r, C.oz + s2 * r]; }
+          var K0 = pt(rk, c0, s0), K1 = pt(rk, c1, s1), T0 = pt(rt, c0, s0), T1 = pt(rt, c1, s1), B0 = pt(rb, c0, s0), B1 = pt(rb, c1, s1);
+          var h0 = C.hA + (C.hB - C.hA) * st / steps, h1 = C.hA + (C.hB - C.hA) * (st + 1) / steps, g0 = h0, g1 = h1;
+          var mx2 = (K0[0] + K1[0]) / 2 - C.ox, mz2 = (K0[1] + K1[1]) / 2 - C.oz;   /* outward from the corner centre = toward the road */
+          quad(K0[0], h0 - 0.05, K0[1], K1[0], h1 - 0.05, K1[1], K1[0], h1 + KERB, K1[1], K0[0], h0 + KERB, K0[1], cKerb, mx2, mz2);           /* kerb face */
+          quad(K0[0], h0 + KERB, K0[1], K1[0], h1 + KERB, K1[1], T1[0], h1 + KERB, T1[1], T0[0], h0 + KERB, T0[1], cKerb);                 /* kerb top */
+          quad(T0[0], h0 + KERB, T0[1], T1[0], h1 + KERB, T1[1], B1[0], g1 + KERB, B1[1], B0[0], g0 + KERB, B0[1], st % 2 ? cPath : cPathD); /* footpath */
+          if (rb > 0.35) quad(B0[0], g0 + KERB, B0[1], B1[0], g1 + KERB, B1[1], B1[0], g1 - 0.5, B1[1], B0[0], g0 - 0.5, B0[1], cPathD, -mx2, -mz2);  /* back edge */
+        }
+      });
+    }
     for (var cz = cz0; cz <= cz1; cz++) for (var cx = cx0; cx <= cx1; cx++) {
       var c = cz * GN + cx;
       for (var k = CS[c], ke = CS[c + 1]; k < ke; k++) {
@@ -383,18 +417,33 @@
         if (!inside(mx, mz)) continue;
         var hw = EW[e] * 0.5 * wide, sw = L === 2 && ESW[e] && !PB[i] && !PB[i + 1];
         var lined = ECL[e] <= 4 && !(EF[e] & 24);
-        var u0 = lined ? (sw ? 0.505 : 0.004) : 0.76, u1 = lined ? (sw ? 0.745 : 0.496) : 0.99;
-        var b = pos.length / 3, layer = (8 - Math.min(ECL[e], 8)) * 0.0025;   /* bigger roads sit a hair above smaller ones, so overlaps never flicker */
-        for (var s = 0; s < 2; s++) {
-          var p = i + s, y = PH[p] + lift + layer;
-          pos.push(PX[p] + PNX[p] * hw, y, PZ[p] + PNZ[p] * hw, PX[p] - PNX[p] * hw, y, PZ[p] - PNZ[p] * hw);
-          uv.push(u0, PL[p] / 12, u1, PL[p] / 12);
+        /* v12: the road stops where a junction's own surface takes over (no lines across the junction, no seams) */
+        var eLen = PL[ES[e + 1] - 1], r0 = L === 2 && TRIMM ? TRIMM[e * 2] : 0, r1 = L === 2 && TRIMM ? eLen - TRIMM[e * 2 + 1] : eLen;
+        var g0 = clamp((r0 - PL[i]) / ((PL[i + 1] - PL[i]) || 1), 0, 1), g1 = clamp((r1 - PL[i]) / ((PL[i + 1] - PL[i]) || 1), 0, 1);
+        /* v12: where another carriageway runs right alongside (a divided road with no gap) that side gets a solid line,
+           not a kerb or a verge, and the two surfaces overlap a hand's width so no crack shows between them */
+        var abutP = false, abutM = false;
+        if (L === 2 && PL[i] > r0 + 3 && PL[i + 1] < r1 - 3) {
+          abutP = onCarriageway(mx + PNX[i] * (hw + 0.7), mz + PNZ[i] * (hw + 0.7), e, 0.05);
+          abutM = onCarriageway(mx - PNX[i] * (hw + 0.7), mz - PNZ[i] * (hw + 0.7), e, 0.05);
         }
-        idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        var reg = lined ? (sw ? (abutP && abutM ? 0 : abutP ? 2 : abutM ? 3 : 1) : 0) : 4;
+        var u0 = (reg * 200 + 2) / 1024, u1 = ((reg + 1) * 200 - 2) / 1024, hwP = hw + (abutP ? 0.12 : 0), hwM = hw + (abutM ? 0.12 : 0);
+        var b = pos.length / 3, layer = (8 - Math.min(ECL[e], 8)) * 0.0025 + (e % 5) * 0.0005;   /* bigger roads sit a hair above smaller ones, so overlaps never flicker */
+        if (g1 - g0 > 0.001) {
+          for (var s = 0; s < 2; s++) {
+            var gf = s ? g1 : g0, rx = PX[i] + (PX[i + 1] - PX[i]) * gf, rz = PZ[i] + (PZ[i + 1] - PZ[i]) * gf, rnx = PNX[i] + (PNX[i + 1] - PNX[i]) * gf, rnz = PNZ[i] + (PNZ[i + 1] - PNZ[i]) * gf;
+            var rl = PL[i] + (PL[i + 1] - PL[i]) * gf, y = PH[i] + (PH[i + 1] - PH[i]) * gf + lift + layer;
+            pos.push(rx + rnx * hwP, y, rz + rnz * hwP, rx - rnx * hwM, y, rz - rnz * hwM);
+            uv.push(u0, rl / 12, u1, rl / 12);
+          }
+          idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+        }
         /* a gravel verge folds down and out from each edge, so the road never shows a gap above the land beside it */
         if (!(PB[i] || PB[i + 1])) {
           var vw = L === 2 && hi ? 1.2 : 2.5, vd = L === 2 && hi ? 1.0 : 2.2;
           for (var vs = 1; vs >= -1; vs -= 2) {
+            if (vs > 0 ? abutP : abutM) continue;
             var ex0 = PX[i] + PNX[i] * hw * vs, ez0 = PZ[i] + PNZ[i] * hw * vs, ex1 = PX[i + 1] + PNX[i + 1] * hw * vs, ez1 = PZ[i + 1] + PNZ[i + 1] * hw * vs;
             var fx0 = ex0 + PNX[i] * vw * vs, fz0 = ez0 + PNZ[i] * vw * vs, fx1 = ex1 + PNX[i + 1] * vw * vs, fz1 = ez1 + PNZ[i + 1] * vw * vs;
             quad(ex0, PH[i] + lift - 0.01, ez0, ex1, PH[i + 1] + lift - 0.01, ez1, fx1, PH[i + 1] + lift - vd, fz1, fx0, PH[i] + lift - vd, fz0, cVerge);
@@ -404,16 +453,24 @@
         if (PB[i] || PB[i + 1]) { bridgeBits(i, hw, bp, bc, bn, bi); continue; }
         var dA = Math.hypot(mx - VX[EA[e]], mz - VZ[EA[e]]), dB = Math.hypot(mx - VX[EB[e]], mz - VZ[EB[e]]);
         var nearJ = dA < VTRIM[EA[e]] || dB < VTRIM[EB[e]];
-        if (sw && !nearJ) {
+        if (sw) {
           for (var side = 1; side >= -1; side -= 2) {
             var om = hw + SWW * 0.5;
             /* no footpath in a median: skip this side if another road runs right alongside */
             if (onCarriageway(mx + PNX[i] * om * side, mz + PNZ[i] * om * side, e, 0.2) || onCarriageway(mx + PNX[i] * (hw + SWW + 1.2) * side, mz + PNZ[i] * (hw + SWW + 1.2) * side, e, 0.3)) continue;
-            var o0 = hw, o1 = hw + SWW, y0 = PH[i], y1 = PH[i + 1];
-            var ax = PX[i] + PNX[i] * side * o0, az = PZ[i] + PNZ[i] * side * o0, bx = PX[i + 1] + PNX[i + 1] * side * o0, bz = PZ[i + 1] + PNZ[i + 1] * side * o0;
-            var axo = PX[i] + PNX[i] * side * o1, azo = PZ[i] + PNZ[i] * side * o1, bxo = PX[i + 1] + PNX[i + 1] * side * o1, bzo = PZ[i + 1] + PNZ[i + 1] * side * o1;
+            /* v12: clip the footpath to where the kerb starts to turn round each junction corner, this side only */
+            var sk = side > 0 ? 0 : 1, eL = PL[ES[e + 1] - 1], s0c = TRIM[e * 4 + sk], s1c = eL - TRIM[e * 4 + 2 + sk];
+            if (VAS[EA[e] + 1] - VAS[EA[e]] >= 3 && !JN[EA[e]]) s0c = Math.max(s0c, VTRIM[EA[e]]);
+            if (VAS[EB[e] + 1] - VAS[EB[e]] >= 3 && !JN[EB[e]]) s1c = Math.min(s1c, eL - VTRIM[EB[e]]);
+            var f0 = clamp((s0c - PL[i]) / ((PL[i + 1] - PL[i]) || 1), 0, 1), f1 = clamp((s1c - PL[i]) / ((PL[i + 1] - PL[i]) || 1), 0, 1);
+            if (f1 - f0 < 0.02) continue;
+            var cxa = PX[i] + (PX[i + 1] - PX[i]) * f0, cza = PZ[i] + (PZ[i + 1] - PZ[i]) * f0, cxb = PX[i] + (PX[i + 1] - PX[i]) * f1, czb = PZ[i] + (PZ[i + 1] - PZ[i]) * f1;
+            var nxa = PNX[i] + (PNX[i + 1] - PNX[i]) * f0, nza = PNZ[i] + (PNZ[i + 1] - PNZ[i]) * f0, nxb = PNX[i] + (PNX[i + 1] - PNX[i]) * f1, nzb = PNZ[i] + (PNZ[i + 1] - PNZ[i]) * f1;
+            var o0 = hw, o1 = hw + SWW, y0 = PH[i] + (PH[i + 1] - PH[i]) * f0, y1 = PH[i] + (PH[i + 1] - PH[i]) * f1;
+            var ax = cxa + nxa * side * o0, az = cza + nza * side * o0, bx = cxb + nxb * side * o0, bz = czb + nzb * side * o0;
+            var axo = cxa + nxa * side * o1, azo = cza + nza * side * o1, bxo = cxb + nxb * side * o1, bzo = czb + nzb * side * o1;
             quad(ax, y0 - 0.05, az, bx, y1 - 0.05, bz, bx, y1 + KERB, bz, ax, y0 + KERB, az, cKerb, -PNX[i] * side, -PNZ[i] * side);  /* kerb face */
-            var ak = ax + PNX[i] * side * 0.3, akz = az + PNZ[i] * side * 0.3, bk = bx + PNX[i + 1] * side * 0.3, bkz = bz + PNZ[i + 1] * side * 0.3;
+            var ak = ax + nxa * side * 0.3, akz = az + nza * side * 0.3, bk = bx + nxb * side * 0.3, bkz = bz + nzb * side * 0.3;
             quad(ax, y0 + KERB, az, bx, y1 + KERB, bz, bk, y1 + KERB, bkz, ak, y0 + KERB, akz, cKerb);              /* kerb top */
             var jn = ((PL[i] / 1.6) | 0) % 2 ? cPath : cPathD;
             quad(ak, y0 + KERB, akz, bk, y1 + KERB, bkz, bxo, y1 + KERB, bzo, axo, y0 + KERB, azo, jn);             /* footpath */
