@@ -565,7 +565,8 @@
     uniforms: { uNight: LIT.uNight, uScale: { value: 400 } },
     vertexShader: 'attribute vec3 color; attribute float size; varying vec3 vC; uniform float uScale; uniform float uNight;\n' +
       'void main(){ vC = color * uNight; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = clamp(size * uScale / -mv.z, 1.5, 90.0) * step(0.01, uNight); }',
-    fragmentShader: 'varying vec3 vC; void main(){ vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; float a = exp(-r * 5.0) + 0.5 * exp(-r * 1.3); gl_FragColor = vec4(vC * a, 1.0); }',
+    /* v12: a round glow that fades all the way to nothing before the edge of its sprite (v11's halo was cut off square) */
+    fragmentShader: 'varying vec3 vC; void main(){ vec2 d = gl_PointCoord - 0.5; float r2 = dot(d, d) * 4.0; if (r2 > 1.0) discard; float a = (exp(-r2 * 16.0) + 0.3 * exp(-r2 * 4.5)) * (1.0 - smoothstep(0.45, 1.0, r2)); gl_FragColor = vec4(vC * a, 1.0); }',
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
   });
   function mergeGeos(list) {

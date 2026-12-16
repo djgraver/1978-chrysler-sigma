@@ -402,233 +402,11 @@
      ========================================================== */
   var PAL70 = ['#c9a227', '#6b7f3a', '#c4561d', '#5a3a24', '#e8dcb8', '#7fa7c9', '#eeeae0', '#d4a81c', '#6e1f24', '#2f4d36', '#a32b23', '#c2ad86', '#2f6e6a', '#4d3a5c', '#9cb43c', '#3c4f7a', '#b98a5a', '#d9d2c0', '#7a2f1c', '#e07a2a'].map(C);
   var PAL80 = ['#b9bcbe', '#7d1d22', '#1f2c44', '#eeeeea', '#3a3d40', '#8a6a4a', '#4a5a3a', '#c8bfa8', '#9aa6b2', '#5c1f2a', '#24412e', '#d8d4cc'].map(C);
-  var TYPES = [
-    { name: 'large sedan', L: 4.86, W: 1.88, H: 1.38, wb: 2.82, fo: 0.98, tr: 0.33, belt: 0.93, hoodF: 0.80, hoodR: 0.9, deckH: 0.94, deckR: 0.88, xWs: 1.62, ws: 0.62, roof: 1.25, rw: 0.55, tail: 'notch', roofW: 0.8, lamps: 'rect4', bumper: 'chrome', tails: 'wide', era: 70, vinyl: 0.25, w: 10 },
-    { name: 'large wagon', L: 4.98, W: 1.88, H: 1.42, wb: 2.82, fo: 0.98, tr: 0.33, belt: 0.93, hoodF: 0.80, hoodR: 0.9, deckH: 0.94, deckR: 0.92, xWs: 1.62, ws: 0.62, roof: 2.35, rw: 0.18, tail: 'wagon', roofW: 0.82, lamps: 'rect4', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 8 },
-    { name: 'utility', L: 4.95, W: 1.88, H: 1.4, wb: 2.9, fo: 0.98, tr: 0.33, belt: 0.95, hoodF: 0.82, hoodR: 0.92, deckH: 1.0, deckR: 1.0, xWs: 1.62, ws: 0.6, roof: 0.85, rw: 0.08, tail: 'ute', roofW: 0.82, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 6 },
-    { name: 'panel van', L: 4.98, W: 1.88, H: 1.45, wb: 2.9, fo: 0.98, tr: 0.33, belt: 0.95, hoodF: 0.8, hoodR: 0.9, deckH: 0.95, deckR: 0.95, xWs: 1.62, ws: 0.62, roof: 2.42, rw: 0.12, tail: 'van', roofW: 0.84, lamps: 'round4', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 5 },
-    { name: 'mid sedan', L: 4.45, W: 1.72, H: 1.36, wb: 2.6, fo: 0.88, tr: 0.31, belt: 0.9, hoodF: 0.78, hoodR: 0.88, deckH: 0.92, deckR: 0.86, xWs: 1.45, ws: 0.6, roof: 1.2, rw: 0.5, tail: 'notch', roofW: 0.8, lamps: 'round4', bumper: 'chrome', tails: 'wide', era: 70, vinyl: 0.2, w: 10 },
-    { name: 'coupe', L: 4.55, W: 1.74, H: 1.3, wb: 2.6, fo: 0.9, tr: 0.31, belt: 0.88, hoodF: 0.76, hoodR: 0.86, deckH: 0.88, deckR: 0.84, xWs: 1.55, ws: 0.68, roof: 0.75, rw: 1.2, tail: 'fast', roofW: 0.78, lamps: 'round2', bumper: 'chrome', tails: 'wide', era: 70, vinyl: 0.3, w: 5 },
-    { name: 'small hatch', L: 3.95, W: 1.62, H: 1.36, wb: 2.4, fo: 0.72, tr: 0.29, belt: 0.88, hoodF: 0.76, hoodR: 0.86, deckH: 0.9, deckR: 0.86, xWs: 1.15, ws: 0.58, roof: 1.25, rw: 0.62, tail: 'hatch', roofW: 0.8, lamps: 'rect2', bumper: 'chrome', tails: 'vert', era: 78, vinyl: 0, w: 10 },
-    { name: 'compact sedan', L: 4.15, W: 1.62, H: 1.37, wb: 2.42, fo: 0.78, tr: 0.29, belt: 0.88, hoodF: 0.76, hoodR: 0.86, deckH: 0.9, deckR: 0.86, xWs: 1.3, ws: 0.56, roof: 1.12, rw: 0.45, tail: 'notch', roofW: 0.8, lamps: 'round2', bumper: 'chrome', tails: 'wide', era: 70, vinyl: 0.15, w: 9 },
-    { name: 'mini', L: 3.05, W: 1.41, H: 1.35, wb: 2.04, fo: 0.45, tr: 0.26, belt: 0.86, hoodF: 0.8, hoodR: 0.86, deckH: 0.86, deckR: 0.84, xWs: 0.68, ws: 0.35, roof: 1.45, rw: 0.3, tail: 'notch', roofW: 0.84, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 4 },
-    { name: 'eighties sedan', L: 4.62, W: 1.72, H: 1.38, wb: 2.67, fo: 0.92, tr: 0.31, belt: 0.92, hoodF: 0.74, hoodR: 0.9, deckH: 0.98, deckR: 0.96, xWs: 1.5, ws: 0.72, roof: 1.15, rw: 0.55, tail: 'notch', roofW: 0.8, lamps: 'rect2', bumper: 'black', tails: 'wide', era: 82, vinyl: 0, w: 8 },
-    { name: 'people mover', L: 4.4, W: 1.7, H: 1.92, wb: 2.4, fo: 0.4, tr: 0.3, belt: 1.12, hoodF: 1.05, hoodR: 1.12, deckH: 1.12, deckR: 1.1, xWs: 0.45, ws: 0.45, roof: 3.25, rw: 0.15, tail: 'wagon', roofW: 0.9, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 4, flatNose: true },
-    { name: 'four-wheel drive', L: 4.6, W: 1.8, H: 1.86, wb: 2.7, fo: 0.8, tr: 0.38, belt: 1.18, hoodF: 1.08, hoodR: 1.16, deckH: 1.18, deckR: 1.16, xWs: 1.45, ws: 0.4, roof: 2.45, rw: 0.08, tail: 'wagon', roofW: 0.9, lamps: 'round2', bumper: 'black', tails: 'vert', era: 78, vinyl: 0, w: 4, sill: 0.55, spare: true },
-    { name: 'taxi', base: 0, taxi: true, w: 3 },
-    { name: 'delivery truck', truck: true, L: 6.6, W: 2.2, w: 3 },
-    { name: 'city bus', bus: true, L: 11.2, W: 2.48, w: 2 }
-  ];
-  TYPES.forEach(function (T) { if (T.base !== undefined) { var B = TYPES[T.base]; for (var k in B) if (T[k] === undefined && k !== 'w' && k !== 'name') T[k] = B[k]; } });
-  var cGlass = C('#0d1216'), cChrome = C('#d9dcde'), cTyre = C('#141414'), cRubber = C('#1b1b1b'), cHead = C('#f1eed8'), cTail = C('#8e1212'), cAmber = C('#d07a10'), cUnder = C('#151515'), cGrille = C('#121212'), cPlate = C('#eeeee6'), cVinyl = C('#1c1a18');
-  /* one builder for all the lofted bodies */
-  function buildEraCar(T) {
-    var P = [], Cc = [], Pt = [], RM = [], GL = [];
-    function tri(a, b, c, col, paintM, rough, metal, glow) {
-      P.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-      for (var q = 0; q < 3; q++) { Cc.push(col.r, col.g, col.b); Pt.push(paintM); RM.push(rough, metal); GL.push(glow || 0); }
-    }
-    function quad(a, b, c, d, col, pm, ro, me, gl) { tri(a, b, c, col, pm, ro, me, gl); tri(a, c, d, col, pm, ro, me, gl); }
-    function addGeo(g, col, pm, ro, me, gl, mtx) {
-      g = g.index ? g.toNonIndexed() : g; if (mtx) g.applyMatrix4(mtx);
-      var p = g.getAttribute('position').array;
-      for (var i = 0; i < p.length; i += 9) tri([p[i], p[i + 1], p[i + 2]], [p[i + 3], p[i + 4], p[i + 5]], [p[i + 6], p[i + 7], p[i + 8]], col, pm, ro, me, gl);
-    }
-    var mtx = new THREE.Matrix4();
-    var L = T.L, Wd = T.W, hw = Wd / 2, sill = T.sill || 0.32, belt = T.belt, H = T.H, xF = L / 2, xR = -L / 2;
-    var xA = xF - T.xWs, xAt = xA - T.ws, xC = xAt - T.roof, xCb = xC - T.rw;
-    if (T.tail === 'ute') { xC = xAt - T.roof; xCb = xC - 0.08; }
-    var xB = (xAt + xC) / 2 + (T.tail === 'fast' ? 0.35 : 0.05);
-    var vinyl = hash(T.L * 100 | 0, 3, 3) < (T.vinyl || 0) * 2;
-    function topY(x) {
-      if (x >= xA) { var t = (x - xA) / (xF - xA); return T.hoodR + (T.hoodF - T.hoodR) * t - 0.03 * t * t; }
-      if (x <= xCb) {
-        if (T.tail === 'wagon' || T.tail === 'van') return belt;
-        var t2 = (xCb - x) / Math.max(0.01, xCb - xR); return T.deckH + (T.deckR - T.deckH) * t2;
-      }
-      return belt;
-    }
-    function inGlass(x) { return x <= xA && x >= xCb; }
-    function glassTop(x) {
-      if (!inGlass(x)) return null;
-      if (x > xAt) return belt + (H - belt) * (xA - x) / (xA - xAt);
-      if (x < xC) return belt + (H - belt) * (x - xCb) / Math.max(0.01, xC - xCb);
-      return H - 0.02 * Math.pow((x - (xAt + xC) / 2) / ((xAt - xC) / 2 + 0.01), 2);
-    }
-    function plan(x) {
-      var nr = T.flatNose ? 0.12 : 0.32, f = clamp((x - (xF - nr)) / nr, 0, 1), r = clamp(((xR + 0.28) - x) / 0.28, 0, 1);
-      return 1 - 0.1 * f * f - 0.07 * r * r;
-    }
-    /* the ring at station x: [z, y, kind] from the bottom centre round to the top centre (right half) */
-    function ring(x) {
-      var k = plan(x), gt = glassTop(x), top = topY(x), z = hw * k, rz = hw * T.roofW;
-      var r = [[0, sill - 0.06], [z - 0.1, sill - 0.04], [z - 0.012, sill + 0.06], [z, sill + 0.24], [z + 0.008, sill + 0.3], [z, sill + 0.36], [z - 0.01, top - 0.06], [z - 0.035, top]];
-      if (gt !== null) {
-        var gz = rz + (z - 0.07 - rz) * 0.0;
-        r.push([z - 0.07, top + 0.004]); r.push([rz, gt]); r.push([rz - 0.08, gt + 0.03]); r.push([0, gt + 0.045]);
-      } else {
-        r.push([z * 0.78, top + 0.018]); r.push([z * 0.55, top + 0.026]); r.push([z * 0.3, top + 0.032]); r.push([0, top + 0.035]);
-      }
-      return r;
-    }
-    var NS = 70, xs = [];
-    for (var i = 0; i <= NS; i++) xs.push(xR + (xF - xR) * i / NS);
-    [xA, xAt, xC, xCb, xB - 0.05, xB + 0.05, xAt + 0.06, xC - 0.06].forEach(function (v) { if (v > xR && v < xF) xs.push(v); });
-    xs.sort(function (a, b) { return a - b; });
-    var rings = xs.map(ring), nP = rings[0].length;
-    function kindOf(x, j) {
-      /* j is the band index (between ring point j and j+1) */
-      var g = inGlass(x), van = T.tail === 'van';
-      if (j === 0) return 'under';
-      if (j === 3 && T.era >= 78) return 'rub';
-      if (j === 3 && T.era < 78 && T.bumper === 'chrome') return 'chromeStrip';
-      if (j === 7 && g && T.era < 78) return 'chromeStrip';
-      if (j === 8 && g) {
-        if (x > xAt + 0.06 || x < xC - 0.06 && T.tail !== 'wagon' && T.tail !== 'ute' && !van || (x < xC - 0.06 && false)) return 'paint';
-        if (Math.abs(x - xB) < 0.05) return 'paint';
-        if (van && x < xB) return 'paint';
-        if (T.tail === 'ute' && x < xC) return 'paint';
-        return 'glass';
-      }
-      if ((j === 10) && g && (x > xAt || x < xC)) {
-        if (T.tail === 'ute' || (T.tail === 'van' && x < xC)) return 'paint';
-        return 'glass';
-      }
-      if (j === 9 && g && (x > xAt || x < xC) && T.tail !== 'ute') return 'paint';
-      if ((j === 9 || j === 10) && g && x <= xAt && x >= xC && vinyl) return 'vinyl';
-      if (T.tail === 'ute' && !g && x < xCb && j >= 7) return 'tray';
-      return 'paint';
-    }
-    function cls(kind) {
-      switch (kind) {
-        case 'glass': return [cGlass, 0, 0.05, 0, 0];
-        case 'under': return [cUnder, 0, 0.9, 0, 0];
-        case 'rub': return [cRubber, 0, 0.8, 0, 0];
-        case 'chromeStrip': return [cChrome, 0, 0.15, 1, 0];
-        case 'vinyl': return [cVinyl, 0, 0.75, 0, 0];
-        case 'tray': return [C('#262626'), 0, 0.9, 0, 0];
-        default: return [new THREE.Color(1, 1, 1), 1, 0.33, 0.1, 0];
-      }
-    }
-    for (var s = 0; s < xs.length - 1; s++) {
-      var x0 = xs[s], x1 = xs[s + 1], R0 = rings[s], R1 = rings[s + 1], xm = (x0 + x1) / 2;
-      for (var j = 0; j < nP - 1; j++) {
-        var k = cls(kindOf(xm, j));
-        for (var sd = -1; sd <= 1; sd += 2) {
-          var a = [x0, R0[j][1], sd * R0[j][0]], b = [x1, R1[j][1], sd * R1[j][0]], c = [x1, R1[j + 1][1], sd * R1[j + 1][0]], d = [x0, R0[j + 1][1], sd * R0[j + 1][0]];
-          if (sd > 0) quad(a, b, c, d, k[0], k[1], k[2], k[3], k[4]); else quad(a, d, c, b, k[0], k[1], k[2], k[3], k[4]);
-        }
-      }
-    }
-    /* close the nose and tail */
-    [[0, -1], [xs.length - 1, 1]].forEach(function (e) {
-      var R = rings[e[0]], x = xs[e[0]], k = cls('paint');
-      for (var j = 0; j < nP - 1; j++) {
-        var a = [x, R[j][1], -R[j][0]], b = [x, R[j][1], R[j][0]], c = [x, R[j + 1][1], R[j + 1][0]], d = [x, R[j + 1][1], -R[j + 1][0]];
-        /* v9: the caps were wound to face inward, so the back of every car was see-through. Face them outward. */
-        if (e[1] > 0) quad(a, d, c, b, k[0], k[1], k[2], k[3], 0); else quad(a, b, c, d, k[0], k[1], k[2], k[3], 0);
-      }
-    });
-    /* wheels, wheel arches */
-    var tr = T.tr, axF = xF - T.fo, axR = axF - T.wb;
-    [axF, axR].forEach(function (ax) {
-      [1, -1].forEach(function (sd) {
-        var arch = new THREE.CircleGeometry(tr + 0.07, 18); arch.rotateY(sd > 0 ? 0 : Math.PI);
-        addGeo(arch, cUnder, 0, 0.9, 0, 0, mtx.makeTranslation(ax, tr, sd * (hw * plan(ax) + 0.004)));
-        var tyre = new THREE.CylinderGeometry(tr, tr, 0.2, 16, 1); tyre.rotateX(Math.PI / 2);
-        addGeo(tyre, cTyre, 0, 0.85, 0, 0, mtx.makeTranslation(ax, tr, sd * (hw - 0.12)));
-        var hub = new THREE.CylinderGeometry(tr * 0.62, tr * 0.66, 0.04, 14); hub.rotateX(Math.PI / 2);
-        var steel = T.era < 75 && hash(T.L * 10 | 0, sd, 7) < 0.3;
-        addGeo(hub, steel ? C('#8f9294') : cChrome, 0, steel ? 0.5 : 0.18, steel ? 0.3 : 1, 0, mtx.makeTranslation(ax, tr, sd * (hw - 0.012)));
-      });
-    });
-    /* bumpers, grille, lamps, plates */
-    var bY = sill + 0.13, bH = T.bumper === 'chrome' ? 0.13 : 0.19, bC = T.bumper === 'chrome' ? cChrome : cRubber, bRo = T.bumper === 'chrome' ? 0.14 : 0.7, bMe = T.bumper === 'chrome' ? 1 : 0;
-    [xF + 0.04, xR - 0.04].forEach(function (bx) {
-      addGeo(new THREE.BoxGeometry(0.12, bH, Wd + 0.02), bC, 0, bRo, bMe, 0, mtx.makeTranslation(bx, bY, 0));
-    });
-    var fy = Math.min(T.hoodF - 0.13, sill + 0.42), fz = hw * plan(xF) - 0.2;
-    addGeo(new THREE.BoxGeometry(0.02, 0.2, fz * 2 - 0.26), cGrille, 0, 0.6, 0, 0, mtx.makeTranslation(xF + 0.003, fy, 0));
-    if (T.era < 78) for (var gb = 0; gb < 3; gb++) addGeo(new THREE.BoxGeometry(0.01, 0.012, fz * 2 - 0.26), cChrome, 0, 0.15, 1, 0, mtx.makeTranslation(xF + 0.014, fy - 0.07 + gb * 0.07, 0));
-    [1, -1].forEach(function (sd) {
-      var lamps = T.lamps === 'round4' || T.lamps === 'rect4' ? [fz, fz - 0.21] : [fz - 0.04];
-      lamps.forEach(function (lz) {
-        var lg = T.lamps.indexOf('rect') === 0 ? new THREE.PlaneGeometry(lamps.length > 1 ? 0.19 : 0.26, 0.14) : new THREE.CircleGeometry(lamps.length > 1 ? 0.075 : 0.088, 14);
-        lg.rotateY(Math.PI / 2);
-        addGeo(lg.clone(), cChrome, 0, 0.15, 1, 0, mtx.makeScale(1, 1.25, 1.25).premultiply(new THREE.Matrix4().makeTranslation(xF + 0.006, fy, sd * lz)));
-        addGeo(lg, cHead, 0, 0.1, 0, 1, mtx.makeTranslation(xF + 0.012, fy, sd * lz));
-      });
-      var ind = new THREE.PlaneGeometry(0.12, 0.05); ind.rotateY(Math.PI / 2);
-      addGeo(ind, cAmber, 0, 0.3, 0, 3, mtx.makeTranslation(xF + 0.05, bY - 0.1, sd * (fz - 0.05)));
-      var ty = T.tail === 'wagon' || T.tail === 'van' ? sill + 0.5 : T.deckR - 0.15;
-      var tl = T.tails === 'wide' ? new THREE.PlaneGeometry(0.5, 0.13) : new THREE.PlaneGeometry(0.16, 0.3);
-      tl.rotateY(-Math.PI / 2);
-      addGeo(tl, cTail, 0, 0.25, 0, 2, mtx.makeTranslation(xR - 0.006, ty, sd * (hw * plan(xR) - (T.tails === 'wide' ? 0.3 : 0.12))));
-      var mir = new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10); mir.rotateZ(Math.PI / 2);
-      if (sd > 0 || T.era >= 78) addGeo(mir, T.era >= 78 ? cRubber : cChrome, 0, 0.2, T.era >= 78 ? 0 : 1, 0, mtx.makeTranslation(xA - 0.12, belt + 0.08, sd * (hw + 0.07)));
-      var hdl = new THREE.BoxGeometry(0.16, 0.025, 0.02);
-      addGeo(hdl, cChrome, 0, 0.15, 1, 0, mtx.makeTranslation(xB + 0.35, belt - 0.07, sd * (hw * plan(xB) + 0.005)));
-    });
-    var pl = new THREE.PlaneGeometry(0.37, 0.12); pl.rotateY(Math.PI / 2);
-    addGeo(pl.clone(), cPlate, 0, 0.6, 0, 0, mtx.makeTranslation(xF + 0.11, bY, 0));
-    pl.rotateY(Math.PI); addGeo(pl, cPlate, 0, 0.6, 0, 0, mtx.makeTranslation(xR - 0.11, bY + (T.tail === 'wagon' ? 0.25 : 0.22), 0));
-    if (T.spare) { var sp = new THREE.CylinderGeometry(0.36, 0.36, 0.22, 14); sp.rotateZ(Math.PI / 2); addGeo(sp, cTyre, 0, 0.85, 0, 0, mtx.makeTranslation(xR - 0.14, sill + 0.65, 0)); }
-    if (T.taxi) {
-      addGeo(new THREE.BoxGeometry(0.42, 0.16, 0.2), C('#f2d34a'), 0, 0.4, 0, 3, mtx.makeTranslation((xAt + xC) / 2, H + 0.1, 0));
-    }
-    T.lamps3 = { fx: xF + 0.05, rx: xR - 0.05, y: fy, ty: T.tail === 'wagon' || T.tail === 'van' ? sill + 0.5 : T.deckR - 0.15, w: fz - 0.04 };
-    return finishGeo(P, Cc, Pt, RM, GL);
-  }
-  function finishGeo(P, Cc, Pt, RM, GL) {
-    var g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
-    g.setAttribute('aPaint', new THREE.Float32BufferAttribute(Pt, 1));
-    g.setAttribute('aRM', new THREE.Float32BufferAttribute(RM, 2));
-    g.setAttribute('glow', new THREE.Float32BufferAttribute(GL, 1));
-    g.computeVertexNormals();
-    return g;
-  }
-  /* boxy vehicles: the bus and the truck, built from boxes and a few panels */
-  function buildBoxVehicle(T) {
-    var P = [], Cc = [], Pt = [], RM = [], GL = [], mtx = new THREE.Matrix4();
-    function addGeo(g, col, pm, ro, me, gl, m) {
-      g = g.index ? g.toNonIndexed() : g; if (m) g.applyMatrix4(m);
-      var p = g.getAttribute('position').array;
-      for (var i = 0; i < p.length; i++) P.push(p[i]);
-      for (i = 0; i < p.length / 3; i++) { Cc.push(col.r, col.g, col.b); Pt.push(pm); RM.push(ro, me); GL.push(gl || 0); }
-    }
-    var L = T.L, Wd = T.W, white = new THREE.Color(1, 1, 1);
-    if (T.bus) {
-      addGeo(new THREE.BoxGeometry(L, 1.25, Wd), white, 1, 0.35, 0.1, 0, mtx.makeTranslation(0, 0.95, 0));
-      addGeo(new THREE.BoxGeometry(L - 0.1, 0.95, Wd - 0.02), cGlass, 0, 0.06, 0, 0, mtx.makeTranslation(-0.05, 2.05, 0));
-      addGeo(new THREE.BoxGeometry(L, 0.32, Wd), C('#e9e4d4'), 0, 0.4, 0, 0, mtx.makeTranslation(0, 2.68, 0));
-      addGeo(new THREE.BoxGeometry(L - 0.4, 0.06, Wd - 0.3), C('#cfcac0'), 0, 0.6, 0, 0, mtx.makeTranslation(0, 2.87, 0));
-      for (var k = 0; k < 9; k++) addGeo(new THREE.BoxGeometry(0.1, 0.92, Wd + 0.01), C('#e9e4d4'), 0, 0.4, 0, 0, mtx.makeTranslation(-L / 2 + 1.2 + k * 1.15, 2.05, 0));
-      addGeo(new THREE.BoxGeometry(0.4, 0.3, 1.6), C('#101010'), 0, 0.5, 0, 0, mtx.makeTranslation(L / 2 - 0.15, 2.55, 0));
-      [[L / 2 - 2.3, 0.5], [-L / 2 + 2.6, 0.5]].forEach(function (a) { [1, -1].forEach(function (sd) { var t = new THREE.CylinderGeometry(a[1], a[1], 0.3, 16); t.rotateX(Math.PI / 2); addGeo(t, cTyre, 0, 0.85, 0, 0, mtx.makeTranslation(a[0], a[1], sd * (Wd / 2 - 0.18))); }); });
-      T.lamps3 = { fx: L / 2 + 0.03, rx: -L / 2 - 0.03, y: 0.55, ty: 0.9, w: Wd / 2 - 0.25 };
-      T.tr = 0.5;
-    } else {
-      addGeo(new THREE.BoxGeometry(1.8, 1.25, Wd), white, 1, 0.35, 0.1, 0, mtx.makeTranslation(L / 2 - 0.9, 1.15, 0));
-      addGeo(new THREE.BoxGeometry(1.4, 0.75, Wd - 0.06), cGlass, 0, 0.05, 0, 0, mtx.makeTranslation(L / 2 - 0.85, 2.1, 0));
-      addGeo(new THREE.BoxGeometry(1.75, 0.12, Wd), white, 1, 0.35, 0.1, 0, mtx.makeTranslation(L / 2 - 0.95, 2.52, 0));
-      addGeo(new THREE.BoxGeometry(L - 2.0, 2.4, Wd + 0.05), C('#dedbd2'), 0, 0.5, 0.2, 0, mtx.makeTranslation(-1.0, 1.95, 0));
-      addGeo(new THREE.BoxGeometry(L, 0.25, 0.9), cUnder, 0, 0.9, 0, 0, mtx.makeTranslation(0, 0.55, 0));
-      [[L / 2 - 1.0, 0.45], [-L / 2 + 1.5, 0.45]].forEach(function (a) { [1, -1].forEach(function (sd) { var t = new THREE.CylinderGeometry(a[1], a[1], 0.28, 16); t.rotateX(Math.PI / 2); addGeo(t, cTyre, 0, 0.85, 0, 0, mtx.makeTranslation(a[0], a[1], sd * (Wd / 2 - 0.2))); }); });
-      T.lamps3 = { fx: L / 2 + 0.03, rx: -L / 2 - 0.03, y: 0.85, ty: 0.85, w: Wd / 2 - 0.25 };
-      T.tr = 0.45;
-    }
-    [1, -1].forEach(function (sd) {
-      var hl = new THREE.CircleGeometry(0.11, 12); hl.rotateY(Math.PI / 2); addGeo(hl, cHead, 0, 0.1, 0, 1, mtx.makeTranslation(L / 2 + 0.02, T.lamps3.y, sd * T.lamps3.w));
-      var tl = new THREE.PlaneGeometry(0.2, 0.28); tl.rotateY(-Math.PI / 2); addGeo(tl, cTail, 0, 0.3, 0, 2, mtx.makeTranslation(-L / 2 - 0.03, T.lamps3.ty, sd * T.lamps3.w));
-    });
-    return finishGeo(P, Cc, Pt, RM, GL);
-  }
-  var carMat = litMaterial(std({ vertexColors: true, roughness: 0.4, metalness: 0.1, envMapIntensity: 1.1 }), {
+  /* v12: the vehicle types and their bodies are built in d0_models.js (buildTrafficModel) */
+  var carMat = litMaterial(std({ vertexColors: true, roughness: 0.4, metalness: 0.1, envMapIntensity: 1.1, side: THREE.DoubleSide }), {
     key: 'eracar', vhead: 'attribute float glow; attribute float aPaint; attribute vec2 aRM; varying float vGlow; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM;',
     fhead: 'varying float vGlow; varying vec2 vRM;\n',
-    color: 'diffuseColor.rgb *= 1.0 - 0.1 * uWet;',
+    color: 'diffuseColor.rgb *= 1.0 - 0.1 * uWet; if (!gl_FrontFacing) diffuseColor.rgb *= 0.12;',
     rough: 'roughnessFactor = vRM.x; metalnessFactor = vRM.y;',
     pre: 'gl_FragColor.rgb += (vGlow > 0.5 && vGlow < 1.5 ? vec3(1.0, 0.9, 0.7) * 3.0 : vGlow > 1.5 && vGlow < 2.5 ? vec3(1.6, 0.05, 0.03) : vGlow > 2.5 ? vec3(1.2, 0.6, 0.05) * 0.8 : vec3(0.0)) * uNight;'
   });
@@ -643,15 +421,22 @@
     };
   })();
   var TRAFFIC = 140, others = [], typeMeshes = [], typeW = [];
+  /* glass: tinted, a little see-through, and glossy enough to pick up the sky */
+  var carGlassMat = litMaterial(std({ color: C('#2a3a42'), roughness: 0.04, metalness: 0.3, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.6 }), { key: 'carglass' });
   TYPES.forEach(function (T, ti) {
-    var geo = T.bus || T.truck ? buildBoxVehicle(T) : buildEraCar(T);
+    /* two levels of detail: the full body near the camera, a lighter one further off */
+    var geoF = buildTrafficModel(T, true), geo = buildTrafficModel(T, false);
     T.lamps = T.lamps3;
     var maxN = T.bus ? 6 : T.truck ? 8 : 24;
-    var im = new THREE.InstancedMesh(geo, carMat, maxN);
-    for (var q = 0; q < maxN; q++) im.setColorAt(q, (T.era >= 78 ? PAL80 : PAL70)[q % (T.era >= 78 ? PAL80.length : PAL70.length)]);
-    im.count = 0; im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true;
-    scene.add(im);
-    typeMeshes.push({ T: T, paint: im, max: maxN, used: 0 });
+    function inst(g, mat, n, shadow) {
+      var m = new THREE.InstancedMesh(g, mat, n);
+      if (mat === carMat) for (var q = 0; q < n; q++) m.setColorAt(q, PAL70[0]);
+      m.count = 0; m.frustumCulled = false; m.castShadow = shadow; m.receiveShadow = shadow && mat === carMat;
+      if (mat !== carMat) m.renderOrder = 3;
+      scene.add(m); return m;
+    }
+    typeMeshes.push({ T: T, paint: inst(geo.body, carMat, maxN, true), glass: inst(geo.glass, carGlassMat, maxN, false),
+                      paintF: inst(geoF.body, carMat, maxN, false), glassF: inst(geoF.glass, carGlassMat, maxN, false), max: maxN, used: 0, usedF: 0 });
     typeW.push(T.w);
   });
   function pickType(rnd) {
@@ -667,11 +452,12 @@
   }
   for (var oi = 0; oi < TRAFFIC; oi++) {
     var tix = pickType(hash(oi, 77, 1));
-    others.push({ type: tix, i: -1, t: 0, dir: 1, v: 0, lane: hash(oi, 9, 2) > 0.5 ? 1 : -1, k: 0.72 + 0.28 * hash(oi, 5, 5), x: 0, z: 0, y: 0, h: 0, pitch: 0,
+    others.push({ type: tix, i: -1, t: 0, dir: 1, v: 0, lane: hash(oi, 9, 2) > 0.5 ? 1 : -1, book: -1, nx: -1, nxV: -1, fromV: -1, wait: 0, ghost: 0, stuck: 0, k: 0.72 + 0.28 * hash(oi, 5, 5), x: 0, z: 0, y: 0, h: 0, pitch: 0,
                   col: vehColour(TYPES[tix], (oi * 7 + 3) | 0), braking: false, stun: 0, bob: hash(oi, 3, 9) * 6 });
   }
   function allowed(o, e) { var T = TYPES[o.type]; return !(ECL[e] > 6 || (T.bus && ECL[e] > 3) || (T.truck && ECL[e] > 5)); }
   function spawnOther(o, near) {
+    release(o);
     for (var tries = 0; tries < 24; tries++) {
       var a = Math.random() * Math.PI * 2, r = (near ? 30 : 170) + Math.random() * (near ? 260 : 230);
       var cx = ((car.x + Math.cos(a) * r + HALF) / GC) | 0, cz = ((car.z + Math.sin(a) * r + HALF) / GC) | 0;
@@ -682,13 +468,24 @@
       if (!allowed(o, e)) continue;
       if (ECL[e] >= 6 && Math.random() < 0.6) continue;   /* most traffic keeps to the through roads */
       if (Math.hypot(PX[i] - car.x, PZ[i] - car.z) < 35) continue;
-      o.i = i; o.t = 0; o.dir = (EF[e] & 1) ? 1 : (Math.random() < 0.5 ? 1 : -1); o.v = ESP[e] / 3.6 * o.k * 0.7; o.stun = 0;
-      o.h = Math.atan2(-(PZ[i + 1] - PZ[i]) * o.dir, (PX[i + 1] - PX[i]) * o.dir);
+      var dir = (EF[e] & 1) ? 1 : (Math.random() < 0.5 ? 1 : -1), si = o.i, st = o.t, sdr = o.dir;
+      o.i = i; o.t = 0; o.dir = dir; placeOther(o, e);
+      /* v12: never appear on top of another car, or within a car length of one */
+      var clear = true, T = TYPES[o.type];
+      for (var k = 0; k < others.length && clear; k++) {
+        var p = others[k];
+        if (p === o || p.i < 0) continue;
+        if (Math.hypot(p.x - o.nxp, p.z - o.nzp) < (T.L + TYPES[p.type].L) / 2 + 6) clear = false;
+      }
+      if (!clear) { o.i = si; o.t = st; o.dir = sdr; continue; }
+      o.v = ESP[e] / 3.6 * o.k * 0.7; o.stun = 0; o.book = -1; o.nx = -1; o.nxV = -1; o.fromV = -1; o.wait = 0; o.ghost = 0; o.stuck = 0;
+      o.h = o.hy; o.x = o.nxp; o.z = o.nzp; o.y = PH[i];
       return;
     }
     o.i = -1;
   }
-  function nextEdge(o, v, from) {
+  /* v12: where a car goes next is chosen as it nears the end of a road, so a junction can be booked for that one movement */
+  function pickNext(o, v, from) {
     var opts = [], i;
     for (i = VAS[v]; i < VAS[v + 1]; i++) {
       var f = VAI[i] >> 1, end = VAI[i] & 1;
@@ -698,42 +495,118 @@
       if (!allowed(o, f) && Math.random() < 0.85 && VAS[v + 1] - VAS[v] > 2) continue;
       opts.push(VAI[i]);
     }
-    if (!opts.length) return false;
-    var pick = opts[(Math.random() * opts.length) | 0], f2 = pick >> 1;
+    return opts.length ? opts[(Math.random() * opts.length) | 0] : -1;
+  }
+  function nextEdge(o, v, from) {
+    var pick = o.nx >= 0 && o.nxV === v ? o.nx : pickNext(o, v, from);
+    o.nx = -1; o.nxV = -1;
+    if (pick < 0) return false;
+    var f2 = pick >> 1;
     if (pick & 1) { o.i = ES[f2 + 1] - 2; o.t = PL[o.i + 1] - PL[o.i]; o.dir = -1; } else { o.i = ES[f2]; o.t = 0; o.dir = 1; }
+    o.fromV = v;
     return true;
   }
+  /* ---------- junction booking ----------
+     A car about to cross a junction books its movement: the line from where it enters (on its own side of the road)
+     to where it leaves. It may go only if no car already in the junction has a movement that crosses or merges with
+     it. Cars coming from the same road follow each other in; opposing cars going straight pass side by side. */
+  var JBOOK = new Map();
+  function laneEnd(e, atEnd, outward, o) {
+    /* a point at the rim of the junction on the left-hand side of the road, for a car leaving (outward) or arriving */
+    var w = EW[e], v = atEnd ? EB[e] : EA[e], p0 = atEnd ? ES[e + 1] - 1 : ES[e], p1 = atEnd ? p0 - 1 : p0 + 1;
+    var dx = PX[p1] - PX[p0], dz = PZ[p1] - PZ[p0], l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;   /* pointing away from the junction */
+    var r = Math.min(VR[v] + 1, PL[ES[e + 1] - 1] * 0.45), sx = outward ? dx : -dx, sz = outward ? dz : -dz;   /* direction of travel */
+    var off = (EF[e] & 1) ? (w >= 7 ? o.lane * w / 4 : 0) : w / 4;
+    return [PX[p0] + dx * r + sz * off, PZ[p0] + dz * r - sx * off, sx, sz];
+  }
+  function segX(a, b, c, d) {
+    function cr(o, p, q) { return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]); }
+    var d1 = cr(c, d, a), d2 = cr(c, d, b), d3 = cr(a, b, c), d4 = cr(a, b, d);
+    return d1 * d2 < 0 && d3 * d4 < 0;
+  }
+  function segD(a, b, c, d) {
+    function pd(p, a, b) { var dx = b[0] - a[0], dz = b[1] - a[1], t = clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1); return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t); }
+    return segX(a, b, c, d) ? 0 : Math.min(pd(a, c, d), pd(b, c, d), pd(c, a, b), pd(d, a, b));
+  }
+  function conflicts(m1, m2) {
+    if (m1.inKey === m2.inKey) return false;            /* same road in: they queue */
+    if (m1.out === m2.out) return true;                 /* both heading into the same road */
+    return segD(m1.a, m1.b, m2.a, m2.b) < 2.4;
+  }
+  function tryBook(o, v, e, atEnd) {
+    if (VAS[v + 1] - VAS[v] < 3) return true;           /* a bend, not a junction */
+    if (o.book === v) return true;
+    if (o.nx < 0 || o.nxV !== v) { o.nx = pickNext(o, v, e); o.nxV = v; }
+    if (o.nx < 0) return true;
+    var oe = o.nx >> 1, oEnd = o.nx & 1, A = laneEnd(e, atEnd, false, o), B = laneEnd(oe, oEnd === 1, true, o);
+    var mv = { car: o, inKey: e * 2 + (atEnd ? 1 : 0), out: oe, a: [A[0], A[1]], b: [B[0], B[1]] };
+    var list = JBOOK.get(v) || [];
+    if (o.wait < 9) for (var k = 0; k < list.length; k++) if (list[k].car !== o && conflicts(mv, list[k])) return false;
+    list.push(mv); JBOOK.set(v, list); o.book = v;
+    return true;
+  }
+  function release(o) {
+    if (o.book < 0) return;
+    var list = JBOOK.get(o.book);
+    if (list) { for (var k = list.length - 1; k >= 0; k--) if (list[k].car === o) list.splice(k, 1); if (!list.length) JBOOK.delete(o.book); }
+    o.book = -1;
+  }
+  /* oriented-box overlap of two traffic cars, grown by a small safety margin */
+  function boxHit(ax, az, ah, al, aw, bx, bz, bh, bl, bw) {
+    return satBoxes(ax, az, ah, al / 2 + 0.35, aw / 2 + 0.15, bx, bz, bh, bl / 2 + 0.35, bw / 2 + 0.15) !== null;
+  }
   var simTime = 0, trafficCount = 90;
+  function placeOther(o, e) {
+    var sl = PL[o.i + 1] - PL[o.i] || 1, w = EW[e];
+    var t = clamp(o.t / sl, 0, 1), dx = (PX[o.i + 1] - PX[o.i]) / sl * o.dir, dz = (PZ[o.i + 1] - PZ[o.i]) / sl * o.dir;
+    /* two-way roads: keep left, at least far enough over that opposing cars pass clear of each other */
+    var off = (EF[e] & 1) ? (w >= 7 ? o.lane * w / 4 : 0) : Math.max(w / 4, 1.25);
+    o.nxp = PX[o.i] + (PX[o.i + 1] - PX[o.i]) * t + dz * off; o.nzp = PZ[o.i] + (PZ[o.i + 1] - PZ[o.i]) * t - dx * off;
+    o.hy = Math.atan2(-dz, dx); o.tt = t; o.sl = sl;
+  }
   function stepTraffic(dt) {
     var q, o;
     for (q = 0; q < others.length; q++) {
       o = others[q];
-      if (q >= Math.round(trafficCount * lifeMul)) { o.i = -1; continue; }
-      if (o.i < 0 || Math.hypot(o.x - car.x, o.z - car.z) > 440) { spawnOther(o, false); if (o.i < 0) continue; }
+      if (q >= Math.round(trafficCount * lifeMul)) { release(o); o.i = -1; continue; }
+      if (o.i < 0 || Math.hypot(o.x - car.x, o.z - car.z) > 440) { release(o); spawnOther(o, false); if (o.i < 0) continue; }
       var e = PE[o.i], a = ES[e], b = ES[e + 1] - 1, sl, T = TYPES[o.type];
       var toEnd = o.dir > 0 ? PL[b] - PL[o.i] - o.t : PL[o.i] + o.t, target = ESP[e] / 3.6 * o.k * (T.bus || T.truck ? 0.85 : 1);
       if (toEnd < 16) target = Math.min(target, 5 + toEnd * 0.4);
-      var vEnd = o.dir > 0 ? EB[e] : EA[e], sig = SIGV.get(vEnd);
+      var vEnd = o.dir > 0 ? EB[e] : EA[e], sig = SIGV.get(vEnd), red = false;
       if (sig) {
         var grp = sig.groupOf.get(e * 2 + (o.dir > 0 ? 1 : 0));
         if (grp !== undefined) {
           var stt = sigState(sig, grp, simTime), stopAt = toEnd - (VR[vEnd] + 5);
-          if (stt === 0 || (stt === 1 && stopAt > 6)) { if (stopAt > -1) target = Math.min(target, Math.max(0, stopAt) * 0.45); }
+          if (stt === 0 || (stt === 1 && stopAt > 6)) { red = true; if (stopAt > -1) target = Math.min(target, Math.max(0, stopAt) * 0.45); }
         }
       }
+      /* book the junction ahead once close to it; wait at its edge if the way through is not clear */
+      var hold = VR[vEnd] + 2.5 + T.L / 2;
+      if (!red && toEnd < hold + 9 && o.book !== vEnd) {
+        if (!tryBook(o, vEnd, e, o.dir > 0)) { target = Math.min(target, Math.max(0, toEnd - hold) * 0.6); o.wait += dt; }
+        else o.wait = 0;
+      }
+      /* let go of the junction behind once the whole car is clear of it */
+      if (o.book >= 0 && o.book !== vEnd && o.fromV === o.book) {
+        var gone = o.dir > 0 ? PL[o.i] + o.t - PL[a] : PL[b] - PL[o.i] - o.t;
+        if (gone > VR[o.book] + T.L + 1) release(o);
+      } else if (o.book >= 0 && o.book !== vEnd && o.fromV !== o.book) release(o);
       var fxo = Math.cos(o.h), fzo = -Math.sin(o.h), myL = T.L;
       function follow(px, pz, pv, ph, pl) {
         var dxp = px - o.x, dzp = pz - o.z, ahead = dxp * fxo + dzp * fzo, side = Math.abs(dxp * fzo - dzp * fxo);
-        if (ahead > 0 && ahead < 26 && side < 2.3) {
+        if (ahead > 0 && ahead < 30 && side < 2.4) {
           var along = Math.max(0, pv * (fxo * Math.cos(ph) - fzo * Math.sin(ph))), gap = ahead - (myL + pl) / 2 - 2.5;
           target = Math.min(target, along + Math.max(0, gap) * 0.55);
         }
       }
       follow(car.x, car.z, car.vx, car.h, 4.3);
-      for (var k2 = 0; k2 < others.length; k2++) if (k2 !== q && others[k2].i >= 0) { var p = others[k2]; if (Math.abs(p.x - o.x) < 26 && Math.abs(p.z - o.z) < 26) follow(p.x, p.z, p.v, p.h, TYPES[p.type].L); }
+      for (var k2 = 0; k2 < others.length; k2++) if (k2 !== q && others[k2].i >= 0) { var p = others[k2]; if (Math.abs(p.x - o.x) < 30 && Math.abs(p.z - o.z) < 30) follow(p.x, p.z, p.v, p.h, TYPES[p.type].L); }
       if (o.stun > 0) { o.stun -= dt; target = 0; }
       o.braking = target < o.v - 0.4;
       o.v += clamp(Math.max(0, target) - o.v, -6.5 * dt, (T.bus || T.truck ? 1.2 : 2.0) * dt);
+      /* move along the road, but only if that leaves the car clear of every car in front of it */
+      var si = o.i, st = o.t, sd = o.dir, sfv = o.fromV;
       o.t += o.dir * o.v * dt;
       var ok = true, guard = 0;
       while (ok && guard++ < 8) {
@@ -743,36 +616,58 @@
         else break;
         e = PE[o.i]; a = ES[e]; b = ES[e + 1] - 1;
       }
-      if (!ok) { spawnOther(o, false); continue; }
+      if (!ok) { release(o); spawnOther(o, false); continue; }
+      placeOther(o, e);
+      var nh = o.h + Math.atan2(Math.sin(o.hy - o.h), Math.cos(o.hy - o.h)) * Math.min(1, dt * 6), blocked = false;
+      if (o.ghost > 0) o.ghost -= dt;
+      else for (k2 = 0; k2 < others.length && !blocked; k2++) {
+        if (k2 === q) continue;
+        p = others[k2];
+        if (p.i < 0 || Math.abs(p.x - o.nxp) > 14 || Math.abs(p.z - o.nzp) > 14) continue;
+        var P2 = TYPES[p.type];
+        if (!boxHit(o.nxp, o.nzp, nh, myL, T.W, p.x, p.z, p.h, P2.L, P2.W)) continue;
+        /* only the car behind gives way: the other car's centre is ahead of this one's */
+        if ((p.x - o.x) * Math.cos(nh) - (p.z - o.z) * Math.sin(nh) > -0.5) {
+          blocked = true;
+          /* each in front of the other (bad road shapes can do this): nobody can give way, so ease through sooner */
+          if ((o.x - p.x) * Math.cos(p.h) - (o.z - p.z) * Math.sin(p.h) > -0.5) o.stuck = (o.stuck || 0) + dt * 3;
+        }
+      }
+      if (blocked) {
+        o.i = si; o.t = st; o.dir = sd; o.fromV = sfv; o.v = 0; o.stuck = (o.stuck || 0) + dt;
+        e = PE[o.i];
+        /* a car stuck for long out of sight is moved elsewhere; in sight it eases through rather than freeze forever */
+        if (o.stuck > 7) { if (Math.hypot(o.x - car.x, o.z - car.z) > 90) { release(o); spawnOther(o, false); continue; } o.ghost = 2.5; o.stuck = 0; }
+      } else {
+        o.stuck = 0; o.x = o.nxp; o.z = o.nzp; o.h = nh;
+      }
       sl = PL[o.i + 1] - PL[o.i] || 1;
-      var t = clamp(o.t / sl, 0, 1), dx = (PX[o.i + 1] - PX[o.i]) / sl * o.dir, dz = (PZ[o.i + 1] - PZ[o.i]) / sl * o.dir;
-      var w = EW[e], off = (EF[e] & 1) ? (w >= 7 ? o.lane * w / 4 : 0) : w / 4;
-      o.x = PX[o.i] + (PX[o.i + 1] - PX[o.i]) * t + dz * off; o.z = PZ[o.i] + (PZ[o.i + 1] - PZ[o.i]) * t - dx * off;
-      var hy = Math.atan2(-dz, dx), dh = Math.atan2(Math.sin(hy - o.h), Math.cos(hy - o.h));
-      o.h += dh * Math.min(1, dt * 6);
+      var t = clamp(o.t / sl, 0, 1);
       o.y = PH[o.i] + (PH[o.i + 1] - PH[o.i]) * t + 0.02;
       var pt = Math.atan2((PH[o.i + 1] - PH[o.i]) * o.dir, sl) + clamp(-(target - o.v) * 0.004, -0.02, 0.02);
       o.pitch += (pt - o.pitch) * Math.min(1, dt * 5);
     }
-    typeMeshes.forEach(function (tm) { tm.used = 0; });
+    typeMeshes.forEach(function (tm) { tm.used = 0; tm.usedF = 0; });
     var nb = 0;
     for (q = 0; q < others.length; q++) {
       o = others[q];
       if (o.i < 0) continue;
-      var tmz = typeMeshes[o.type];
-      if (tmz.used >= tmz.max) continue;
+      var tmz = typeMeshes[o.type], near = Math.hypot(o.x - camera.position.x, o.z - camera.position.z) < 75;
+      if (near ? tmz.used >= tmz.max : tmz.usedF >= tmz.max) continue;
       o.bob += dt * (1 + o.v * 0.4);
       qtmp.setFromEuler(eTmp.set(Math.sin(o.bob * 1.7) * 0.004 * Math.min(1, o.v / 5), o.h, o.pitch, 'YZX'));
       mtmp.compose(vtmp.set(o.x, o.y + Math.sin(o.bob * 2.3) * 0.006, o.z), qtmp, stmp);
-      tmz.paint.setMatrixAt(tmz.used, mtmp);
-      tmz.paint.setColorAt(tmz.used, o.col);
-      o.slot = tmz.used; tmz.used++;
+      if (near) { tmz.paint.setMatrixAt(tmz.used, mtmp); tmz.glass.setMatrixAt(tmz.used, mtmp); tmz.paint.setColorAt(tmz.used, o.col); o.slot = tmz.used; tmz.used++; }
+      else { tmz.paintF.setMatrixAt(tmz.usedF, mtmp); tmz.glassF.setMatrixAt(tmz.usedF, mtmp); tmz.paintF.setColorAt(tmz.usedF, o.col); o.slot = tmz.usedF; tmz.usedF++; }
       blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7);
     }
     typeMeshes.forEach(function (tm) {
-      tm.paint.count = tm.used;
-      tm.paint.instanceMatrix.needsUpdate = true;
+      tm.paint.count = tm.used; tm.paint.instanceMatrix.needsUpdate = true;
+      tm.glass.count = tm.used; tm.glass.instanceMatrix.needsUpdate = true;
       if (tm.paint.instanceColor) tm.paint.instanceColor.needsUpdate = true;
+      tm.paintF.count = tm.usedF; tm.paintF.instanceMatrix.needsUpdate = true;
+      tm.glassF.count = tm.usedF; tm.glassF.instanceMatrix.needsUpdate = true;
+      if (tm.paintF.instanceColor) tm.paintF.instanceColor.needsUpdate = true;
     });
     blobUsed.cars = nb;
   }
@@ -820,7 +715,8 @@
           var lx = -s * Lm.w * sd, lz = -c * Lm.w * sd;
           put(o.x + c * Lm.fx + lx, o.y + Lm.y, o.z - s * Lm.fx + lz, 1.0, 0.86, 0.6, 1.3);
           var br = o.braking ? 1.0 : 0.45;
-          put(o.x + c * Lm.rx + lx, o.y + Lm.ty, o.z - s * Lm.rx + lz, br, 0.04, 0.02, o.braking ? 1.1 : 0.7);
+          var rlx = -s * (Lm.w2 || Lm.w) * sd, rlz = -c * (Lm.w2 || Lm.w) * sd;
+          put(o.x + c * Lm.rx + rlx, o.y + Lm.ty, o.z - s * Lm.rx + rlz, br, 0.04, 0.02, o.braking ? 1.1 : 0.7);
         }
       }
       carG.updateMatrixWorld();

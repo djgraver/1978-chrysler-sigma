@@ -2237,7 +2237,8 @@
     uniforms: { uNight: LIT.uNight, uScale: { value: 400 } },
     vertexShader: 'attribute vec3 color; attribute float size; varying vec3 vC; uniform float uScale; uniform float uNight;\n' +
       'void main(){ vC = color * uNight; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = clamp(size * uScale / -mv.z, 1.5, 90.0) * step(0.01, uNight); }',
-    fragmentShader: 'varying vec3 vC; void main(){ vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; float a = exp(-r * 5.0) + 0.5 * exp(-r * 1.3); gl_FragColor = vec4(vC * a, 1.0); }',
+    /* v12: a round glow that fades all the way to nothing before the edge of its sprite (v11's halo was cut off square) */
+    fragmentShader: 'varying vec3 vC; void main(){ vec2 d = gl_PointCoord - 0.5; float r2 = dot(d, d) * 4.0; if (r2 > 1.0) discard; float a = (exp(-r2 * 16.0) + 0.3 * exp(-r2 * 4.5)) * (1.0 - smoothstep(0.45, 1.0, r2)); gl_FragColor = vec4(vC * a, 1.0); }',
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
   });
   function mergeGeos(list) {
@@ -2887,6 +2888,490 @@
       });
     });
   }
+  /* ==========================================================
+     v12 TRAFFIC MODELS
+     Every other vehicle on the road is built here from a page of numbers. The body is lofted from cross-sections
+     taken every few centimetres along its length. Each section is a lower body (sill, a slightly bulged flank,
+     a rounded shoulder) and a top surface found from three crossing surfaces, the way a real glasshouse is
+     drawn: the roof, a raked windscreen and a rear glass, cut by side glass that leans in (tumblehome). Wheel
+     arches are real openings, windows come from where those surfaces meet, and lamps, grille, bumpers, mirrors,
+     handles, plates and a dim interior are added as parts. Paint takes each car's own colour per instance.
+     ========================================================== */
+  function mSmin(a, b, k) { var h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; }
+  /* a smooth curve through [x, y] points (monotone cubic, so it never overshoots) */
+  function mCurve(pts) {
+    pts = pts.slice().sort(function (a, b) { return a[0] - b[0]; });
+    var n = pts.length, d = [], m = [], i;
+    for (i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / ((pts[i + 1][0] - pts[i][0]) || 1e-6));
+    m.push(d[0]);
+    for (i = 1; i < n - 1; i++) m.push(d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2);
+    m.push(d[n - 2]);
+    for (i = 0; i < n - 1; i++) {
+      if (d[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+      var a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+      if (s > 9) { var t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+    }
+    return function (x) {
+      if (x <= pts[0][0]) return pts[0][1];
+      if (x >= pts[n - 1][0]) return pts[n - 1][1];
+      var k = 0; while (x > pts[k + 1][0]) k++;
+      var h = pts[k + 1][0] - pts[k][0], t = (x - pts[k][0]) / h, t2 = t * t, t3 = t2 * t;
+      return (2 * t3 - 3 * t2 + 1) * pts[k][1] + (t3 - 2 * t2 + t) * h * m[k] + (-2 * t3 + 3 * t2) * pts[k + 1][1] + (t3 - t2) * h * m[k + 1];
+    };
+  }
+  var MC = {
+    glass: C('#1d2a30'), under: C('#141414'), well: C('#0b0b0b'), rub: C('#1a1a1a'), chrome: C('#dfe3e6'), tyre: C('#161616'), side: C('#202020'),
+    head: C('#fbf7e6'), headRim: C('#b9bdc0'), tail: C('#a3120f'), tailD: C('#5e0907'), amber: C('#e08a14'), rev: C('#e9e7df'), grille: C('#0e0e0e'),
+    plate: C('#f1efe4'), plateY: C('#e9cf52'), inner: C('#2a2724'), steel: C('#9aa0a4'), black: C('#0f0f0f'), tray: C('#2b2a28'), sign: C('#f2d34a')
+  };
+  function buildTrafficModel(T, coarse) {
+    var QS = coarse ? 4 : 2.3;
+    var P = [], Cc = [], Pt = [], RM = [], GL = [], GP = [];
+    var mtx = new THREE.Matrix4(), tmpM = new THREE.Matrix4();
+    function tri(a, b, c, col, pm, ro, me, gl) {
+      P.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      for (var q = 0; q < 3; q++) { Cc.push(col.r, col.g, col.b); Pt.push(pm); RM.push(ro, me); GL.push(gl || 0); }
+    }
+    function quad(a, b, c, d, k) {
+      if (k.glass) { GP.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]); return; }
+      tri(a, b, c, k.c, k.pm, k.ro, k.me, k.gl); tri(a, c, d, k.c, k.pm, k.ro, k.me, k.gl);
+    }
+    function addGeo(g, k, m) {
+      g = g.index ? g.toNonIndexed() : g; if (m) g.applyMatrix4(m);
+      var p = g.getAttribute('position').array;
+      for (var i = 0; i < p.length; i += 9) {
+        if (k.glass) { for (var j = 0; j < 9; j++) GP.push(p[i + j]); continue; }
+        tri([p[i], p[i + 1], p[i + 2]], [p[i + 3], p[i + 4], p[i + 5]], [p[i + 6], p[i + 7], p[i + 8]], k.c, k.pm, k.ro, k.me, k.gl);
+      }
+    }
+    function at(x, y, z) { return mtx.makeTranslation(x, y, z); }
+    var K = {
+      paint: { c: new THREE.Color(1, 1, 1), pm: 1, ro: 0.3, me: 0.12 },
+      inner: { c: C('#3a3632'), pm: 0.55, ro: 0.85, me: 0 },
+      under: { c: MC.under, pm: 0, ro: 0.95, me: 0 }, well: { c: MC.well, pm: 0, ro: 1, me: 0 },
+      chrome: { c: MC.chrome, pm: 0, ro: 0.12, me: 1 }, rub: { c: MC.rub, pm: 0, ro: 0.75, me: 0 }, black: { c: MC.black, pm: 0, ro: 0.5, me: 0 },
+      glass: { glass: true }, tyre: { c: MC.tyre, pm: 0, ro: 0.9, me: 0 }, wall: { c: C('#232323'), pm: 0, ro: 0.85, me: 0 },
+      steel: { c: MC.steel, pm: 0, ro: 0.45, me: 0.6 }, grille: { c: MC.grille, pm: 0, ro: 0.6, me: 0.2 },
+      head: { c: MC.head, pm: 0, ro: 0.08, me: 0, gl: 1 }, tail: { c: MC.tail, pm: 0, ro: 0.2, me: 0, gl: 2 }, tailD: { c: MC.tailD, pm: 0, ro: 0.2, me: 0, gl: 2 },
+      amber: { c: MC.amber, pm: 0, ro: 0.2, me: 0, gl: 3 }, rev: { c: MC.rev, pm: 0, ro: 0.15, me: 0 }, plate: { c: T.era >= 80 ? MC.plate : MC.plate, pm: 0, ro: 0.6, me: 0 },
+      vinyl: { c: C('#1d1b19'), pm: 0, ro: 0.8, me: 0 }, tray: { c: MC.tray, pm: 0, ro: 0.9, me: 0 }, sign: { c: MC.sign, pm: 0, ro: 0.4, me: 0, gl: 3 }, trimB: { c: C('#2a2a2a'), pm: 0, ro: 0.6, me: 0 }
+    };
+    var chromeEra = T.era < 78, frameK = chromeEra ? K.chrome : K.black;
+
+    /* ---------- the numbers that shape this body ---------- */
+    var L = T.L, W = T.W, hw0 = W / 2, H = T.H, xF = L / 2, xR = -L / 2;
+    var tr = T.tr, axF = xF - T.fo, axR = axF - T.wb, sill = T.sill || 0.3;
+    var xA = xF - T.xWs, xAt = xA - T.ws, xC = xAt - T.roof, xCb = xC - T.rw;
+    var xB = T.xB !== undefined ? xA - T.xB : (xAt + xC) / 2 + 0.06;
+    var rN = T.flatNose ? 0.1 : (T.rN || 0.3), rT = T.rT || 0.24;
+    /* plan: half width along the car, rounded at the four corners */
+    function hwAt(x) {
+      var f = clamp((x - (xF - rN)) / rN, 0, 1), r = clamp(((xR + rT) - x) / rT, 0, 1);
+      return hw0 * (1 - 0.09 * f * f - 0.07 * r * r) * (T.flatNose ? 1 : 1 - 0.012 * Math.abs(x / L));
+    }
+    /* bottom line: the sill, sweeping up under the overhangs to the valances */
+    function yBot(x) {
+      var f = clamp((x - (axF + tr * 0.6)) / Math.max(0.1, xF - axF - tr * 0.6), 0, 1), r = clamp(((axR - tr * 0.6) - x) / Math.max(0.1, axR - tr * 0.6 - xR), 0, 1);
+      return sill + 0.1 * f * f + 0.13 * r * r;
+    }
+    /* shoulder line: nose, scuttle, waist, boot and tail */
+    var wagonish = T.tail === 'wagon' || T.tail === 'van' || T.tail === 'hatch';
+    var sp = [[xF, T.hoodF], [xF - 0.12, T.hoodF + 0.03], [(xF + xA) / 2, (T.hoodF + T.hoodR) / 2 + 0.035], [xA, T.hoodR], [xA - 0.05, T.belt + (T.hoodR - T.belt) * 0.85], [xB, T.belt], [xCb + 0.02, T.belt + (T.deckH - T.belt) * 0.9]];
+    if (wagonish) sp.push([xR + 0.1, T.deckR], [xR, T.deckR - 0.01]);
+    else sp.push([xCb - 0.1, T.deckH], [xR + 0.12, T.deckR], [xR, T.deckR - 0.04]);
+    if (T.tail === 'ute') sp = [[xF, T.hoodF], [xF - 0.12, T.hoodF + 0.03], [(xF + xA) / 2, (T.hoodF + T.hoodR) / 2 + 0.035], [xA, T.hoodR], [xA - 0.05, T.belt + (T.hoodR - T.belt) * 0.85], [xB, T.belt], [xR + 0.1, T.belt], [xR, T.belt - 0.02]];
+    var yS = mCurve(sp);
+    var crownA = T.crown !== undefined ? T.crown : 0.045;
+    function deck(x, z) { var t = Math.min(1, Math.abs(z) / (hwAt(x) * 0.95)); return yS(x) + crownA * (1 - Math.pow(t, 2.2)); }
+    /* glasshouse */
+    var zRoof = hw0 * T.roofW, drop = T.drop !== undefined ? T.drop : 0.045;
+    var zG0 = hw0 * 0.93 - (T.ledge || 0.05), TUM = (H - drop - T.belt) / Math.max(0.05, zG0 - zRoof);
+    function zG(x) { return hwAt(x) * 0.93 - (T.ledge || 0.05); }
+    var wsSlope = (H - yS(xA)) / Math.max(0.05, T.ws), rgBase = yS(xCb), rgSlope = (H - rgBase) / Math.max(0.03, T.rw);
+    var bowF = T.bowF !== undefined ? T.bowF : 0.12, bowR = T.bowR !== undefined ? T.bowR : 0.1;
+    function roofY(x, z) { var m = (xAt + xC) / 2, hl = Math.max(0.3, (xAt - xC) / 2); return H - drop * Math.pow(Math.abs(z) / zRoof, 2.3) - 0.025 * Math.pow((x - m) / hl, 2); }
+    function wsY(x, z) { return yS(xA) + (xA - bowF * Math.pow(z / zG0, 2) - x) * wsSlope; }
+    function rgY(x, z) { return rgBase + (x - (xCb + bowR * Math.pow(z / zG0, 2))) * rgSlope; }
+    var kS = T.kS || 0.06;
+    function capParts(x, z) { var r = roofY(x, z), w = wsY(x, z), g = rgY(x, z); return [r, w, g]; }
+    function cap(x, z) { var c = capParts(x, z); return mSmin(mSmin(c[0], c[1], kS), c[2], kS); }
+    function sidePl(x, z) { return yS(x) + (zG(x) - Math.abs(z)) * TUM; }
+    function topY(x, z) { return Math.max(deck(x, z), Math.min(cap(x, z), sidePl(x, z))); }
+    function zRail(x) {
+      var z0 = 0, z1 = zG(x);
+      if (cap(x, z1 * 0.5) <= deck(x, z1 * 0.5) + 0.002) return z1;
+      for (var k = 0; k < 30; k++) { var zm = (z0 + z1) / 2; if (cap(x, zm) < sidePl(x, zm)) z0 = zm; else z1 = zm; }
+      return (z0 + z1) / 2;
+    }
+    /* flank: the side bulges a little below the waist and tucks in at the sill */
+    var LEV = [0, 0.04, 0.12, 0.26, 0.42, 0.52, 0.555, 0.66, 0.8, 0.92, 0.975, 1];
+    var BUL = [0.935, 0.965, 0.988, 0.998, 1.0, 1.0, 1.0, 0.998, 0.992, 0.978, 0.962, 0.945];
+    if (coarse) { LEV = [0, 0.12, 0.42, 0.52, 0.555, 0.8, 0.94, 1]; BUL = [0.935, 0.988, 1.0, 1.0, 1.0, 0.992, 0.97, 0.945]; }
+    var trimLev = T.trim === 'mid' ? LEV.indexOf(0.52) : T.trim === 'low' ? LEV.indexOf(0.12) : -1;
+    function archY(x) {
+      var best = -1;
+      [axF, axR].forEach(function (ax) { var r = tr + 0.075, dx = x - ax; if (Math.abs(dx) < r) best = Math.max(best, tr + Math.sqrt(r * r - dx * dx)); });
+      return best;
+    }
+    var doorX = [];
+    if (!T.bus && !T.van2 && !coarse) {
+      doorX.push(xA - 0.06);
+      if (T.doors === 4) doorX.push(xB - 0.02, xB + 0.02, xC + (T.tail === 'wagon' ? -0.1 : 0.12));
+      else doorX.push(xB + 0.25);
+    }
+    function ring(x) {
+      var hw = hwAt(x), yb = yBot(x), ys = yS(x), ay = archY(x), r = [], i;
+      var ub = Math.max(yb, ay > 0 ? ay : yb);
+      r.push([0, yb + 0.03]); r.push([hw * 0.93 - 0.22, yb]); r.push([hw * 0.93 - 0.22, ub]); r.push([hw * 0.92, ub]);
+      for (i = 0; i < LEV.length; i++) {
+        var y = yb + (ys - yb) * LEV[i];
+        if (ay > 0 && y < ay) y = ay;
+        r.push([hw * BUL[i], y]);
+      }
+      var zs = hw * BUL[LEV.length - 1], zg = zG(x), zr = zRail(x), y0 = topY(x, zg);
+      var gl = Math.max(0, zg - zr), tops;
+      if (coarse) tops = [zs - 0.025, zg, zg - gl * 0.15, zg - gl * 0.8, zr, zr * 0.6, zr * 0.25, 0];
+      else tops = [zs - 0.025, zg, zg - gl * 0.12, zg - gl * 0.4, zg - gl * 0.8, zr, zr * 0.88, zr * 0.66, zr * 0.4, zr * 0.16, 0];
+      for (i = 0; i < tops.length; i++) r.push([tops[i], topY(x, tops[i])]);
+      return r;
+    }
+    var NS = 4 + LEV.length;   /* index of the first top point */
+    /* stations: dense where the shape or the colour changes */
+    var xs = [], step = 0.06 * QS, i, j;
+    for (var xx = xR; xx < xF; xx += step) xs.push(xx);
+    xs.push(xF);
+    function addDense(a, b, s) { for (var v = a; v <= b; v += s) if (v > xR && v < xF) xs.push(v); }
+    [axF, axR].forEach(function (ax) { var r = tr + 0.075; addDense(ax - r - 0.01, ax + r + 0.01, 0.02 * QS); xs.push(ax - r + 0.0005, ax + r - 0.0005); });
+    addDense(xA - 0.12, xA + 0.05, 0.015 * QS); addDense(xAt - 0.1, xAt + 0.08, 0.015 * QS); addDense(xC - 0.06, xC + 0.06, 0.02 * QS);
+    addDense(xF - rN - 0.02, xF, 0.02 * QS); addDense(xR, xR + rT + 0.02, 0.02 * QS);
+    doorX.forEach(function (d) { xs.push(d - 0.007, d + 0.007); });
+    var pillars = (T.pillars || []).slice();
+    if (T.doors === 4 || T.doors === 2 && T.bPillar) pillars.push(xB);
+    pillars.forEach(function (px) { xs.push(px - 0.045, px + 0.045); if (!coarse) addDense(px - 0.06, px + 0.06, 0.02); });
+    xs = xs.filter(function (v) { return v >= xR && v <= xF; }).sort(function (a, b) { return a - b; });
+    xs = xs.filter(function (v, k) { return k === 0 || v - xs[k - 1] > (coarse ? 0.006 : 0.003); });
+    var rings = xs.map(ring), nP = rings[0].length;
+    /* ---------- what each face is: paint, glass, frame, trim ---------- */
+    var sideWinFrom = T.sideWin ? T.sideWin[0] : xF, sideWinTo = T.sideWin ? T.sideWin[1] : xR;
+    function glassMargin(x, y, z) {
+      /* positive inside a window by about that many metres, negative outside it */
+      var az = Math.abs(z), d = deck(x, az), c = capParts(x, az), cp = cap(x, az), sp = sidePl(x, az);
+      if (y < d + 0.01) return -1;
+      var m;
+      if (sp < cp - 0.004) {
+        /* on the side glass: inside the opening between belt and roof rail, between the pillars */
+        m = Math.min(y - (yS(x) + 0.04), (cp - y) - 0.05);
+        if (x > sideWinFrom || x < sideWinTo) m = Math.min(m, -0.2);
+        for (var k = 0; k < pillars.length; k++) m = Math.min(m, Math.abs(x - pillars[k]) - 0.045);
+        if (T.tail === 'van' && x < xB - 0.05) m = -1;
+        return m;
+      }
+      var zr = zRail(x);
+      if (c[1] <= c[0] && c[1] <= c[2] + 0.001 && x > (xAt + xC) / 2) {
+        /* windscreen */
+        return Math.min(zr - az - 0.07, (c[0] - y) - 0.035, y - (yS(xA) + 0.03));
+      }
+      if (c[2] <= c[0] && x < (xAt + xC) / 2) {
+        if (T.tail === 'van' || T.tail === 'ute' && T.rw < 0.1 && false) return -1;
+        return Math.min(zr - az - 0.07, (c[0] - y) - 0.035, y - (yS(xCb) + 0.035));
+      }
+      return -1;
+    }
+    var vinyl = T.vinyl && (T.vinylOn !== false);
+    function faceKind(xm, j, a, b, c, d) {
+      var cx = (a[0] + b[0] + c[0] + d[0]) / 4, cy = (a[1] + b[1] + c[1] + d[1]) / 4, cz = (a[2] + b[2] + c[2] + d[2]) / 4;
+      if (j < 3) return j === 1 ? K.well : K.under;
+      if (j < NS - 1) {
+        var lv = j - 3;   /* band between level lv-1 and lv */
+        if (lv === 0) return K.under;
+        if (cy < archY(xm) + 0.01) return K.well;
+        if (trimLev >= 0 && lv === trimLev + 1) return T.era >= 78 ? K.trimB : K.chrome;
+        for (var q = 0; q < doorX.length; q++) if (Math.abs(xm - doorX[q]) < 0.007 && lv >= 2) return K.black;
+        if (T.tail === 'ute' && xm < xB - 0.2 && lv >= LEV.length - 1) return K.paint;
+        return K.paint;
+      }
+      /* top surface */
+      var m = glassMargin(cx, cy, cz);
+      if (m > 0) return K.glass;
+      if (m > -0.022 && cy > yS(cx) + 0.012) return frameK;
+      if (T.tail === 'ute' && cx < xC - 0.06 && cx > xR + 0.04 && j >= NS) return K.vinyl;   /* a flat tonneau cover over the tray */
+      if (vinyl && cy > H - 0.08 && cx < xAt - 0.02 && cx > xC - 0.1) return K.vinyl;
+      return K.paint;
+    }
+    for (var s = 0; s < xs.length - 1; s++) {
+      var R0 = rings[s], R1 = rings[s + 1], x0 = xs[s], x1 = xs[s + 1], xm = (x0 + x1) / 2;
+      for (j = 0; j < nP - 1; j++) {
+        var a = [x0, R0[j][1], R0[j][0]], b = [x1, R1[j][1], R1[j][0]], c = [x1, R1[j + 1][1], R1[j + 1][0]], d = [x0, R0[j + 1][1], R0[j + 1][0]];
+        var k = faceKind(xm, j, a, b, c, d);
+        quad(a, b, c, d, k);
+        quad([a[0], a[1], -a[2]], [d[0], d[1], -d[2]], [c[0], c[1], -c[2]], [b[0], b[1], -b[2]], k);
+      }
+    }
+    /* nose and tail: close the last sections (outward) */
+    [[0, -1], [xs.length - 1, 1]].forEach(function (E) {
+      var R = rings[E[0]], x = xs[E[0]];
+      for (j = 0; j < nP - 1; j++) {
+        var a = [x, R[j][1], -R[j][0]], b = [x, R[j][1], R[j][0]], c = [x, R[j + 1][1], R[j + 1][0]], d = [x, R[j + 1][1], -R[j + 1][0]];
+        var k = j < 3 ? K.under : (R[j][1] > yS(x) - 0.01 && R[j + 1][1] > yS(x) + 0.05 && E[1] < 0 && (T.tail === 'wagon' || T.tail === 'hatch')) ? K.glass : K.paint;
+        if (E[1] > 0) quad(a, d, c, b, k); else quad(a, b, c, d, k);
+      }
+    });
+    /* wheel wells: a dark tub inside each arch, so nothing is seen through */
+    [axF, axR].forEach(function (ax) {
+      [1, -1].forEach(function (sd) {
+        var g = new THREE.CylinderGeometry(tr + 0.07, tr + 0.07, 0.3, 20, 1, true, 0, Math.PI); g.rotateX(Math.PI / 2); g.rotateZ(Math.PI / 2);
+        addGeo(g, K.well, at(ax, tr, sd * (hwAt(ax) * 0.93 - 0.17)));
+      });
+    });
+    /* ---------- wheels ---------- */
+    var tw = T.tyreW || (W > 2 ? 0.26 : 0.19);
+    function wheel(ax, sd) {
+      var prof = [], q;
+      var tq = coarse ? 3 : 6; for (q = 0; q <= tq; q++) { var a = -Math.PI / 2 + q * Math.PI / tq; prof.push(new THREE.Vector2(tr - 0.055 + Math.cos(a) * 0.055, Math.sin(a) * tw / 2)); }
+      var tyre = new THREE.LatheGeometry(prof.map(function (p) { return new THREE.Vector2(p.x, p.y); }), coarse ? 12 : 18);
+      /* lathe spins round y: turn it so the axle runs across the car */
+      tyre.rotateX(Math.PI / 2);
+      var zc = sd * (hwAt(ax) * 0.93 - tw / 2 - 0.02);
+      addGeo(tyre, K.tyre, at(ax, tr, zc));
+      var face = new THREE.CircleGeometry(tr - 0.05, coarse ? 12 : 18); if (sd < 0) face.rotateY(Math.PI);
+      addGeo(face, K.wall, at(ax, tr, zc + sd * (tw / 2 - 0.004)));
+      var hubR = tr * (T.hub || 0.66), styleSteel = T.steelWheels;
+      var cap = [[0, 0.03], [hubR * 0.25, 0.028], [hubR * 0.7, 0.018], [hubR * 0.92, 0.008], [hubR, 0]];
+      var hub = new THREE.LatheGeometry((coarse ? [cap[0], cap[2], cap[4]] : cap).map(function (p) { return new THREE.Vector2(p[0], p[1]); }), coarse ? 12 : 18);
+      hub.rotateX(sd > 0 ? Math.PI / 2 : -Math.PI / 2);
+      addGeo(hub, styleSteel ? K.steel : K.chrome, at(ax, tr, zc + sd * (tw / 2 - 0.002)));
+      if (styleSteel && !coarse) addGeo(new THREE.CylinderGeometry(hubR * 0.4, hubR * 0.4, 0.012, 14).rotateX(Math.PI / 2), K.chrome, at(ax, tr, zc + sd * (tw / 2 + 0.03)));
+    }
+    [axF, axR].forEach(function (ax) { wheel(ax, 1); wheel(ax, -1); });
+    var axles = T.axles || [];
+    axles.forEach(function (ax) { wheel(ax, 1); wheel(ax, -1); });
+
+    /* ---------- nose ---------- */
+    var hN = hwAt(xF), yNb = yBot(xF), yNt = yS(xF);
+    var bumpY = T.bumpY !== undefined ? T.bumpY : yNb + 0.1, bumpH = T.bumper === 'chrome' ? 0.11 : 0.17, bumpK = T.bumper === 'chrome' ? K.chrome : K.rub;
+    function bumper(xEnd, dir, y) {
+      /* a bar across the end that wraps round the corners */
+      var pts = [], q, r = (dir > 0 ? rN : rT) + 0.05, zw = hwAt(xEnd - dir * 0.3) + 0.02, xo = xEnd + dir * 0.045;
+      for (q = 0; q <= 6; q++) { var a = q / 6 * Math.PI / 2; pts.push([xo - dir * r * (1 - Math.cos(a)), -(zw - r + Math.sin(a) * r)]); }
+      pts.reverse(); pts.unshift([pts[0][0] - dir * 0.1, pts[0][1]]);
+      var full = pts.concat(pts.slice().reverse().map(function (p) { return [p[0], -p[1]]; }));
+      var d = 0.075, prev = null;
+      for (q = 0; q < full.length - 1; q++) {
+        var p0 = full[q], p1 = full[q + 1], tx = p1[0] - p0[0], tz = p1[1] - p0[1], l = Math.hypot(tx, tz) || 1, nx = tz / l * dir, nz = -tx / l * dir;
+        var o0 = [p0[0] - nx * d, p0[1] - nz * d], o1 = [p1[0] - nx * d, p1[1] - nz * d];
+        var yb = y - bumpH / 2, yt = y + bumpH / 2;
+        var A = [p0[0], yb, p0[1]], B = [p1[0], yb, p1[1]], Cq = [p1[0], yt, p1[1]], D = [p0[0], yt, p0[1]];
+        if (dir > 0) quad(A, D, Cq, B, bumpK); else quad(A, B, Cq, D, bumpK);
+        var At = [o0[0], yt, o0[1]], Bt = [o1[0], yt, o1[1]];
+        if (dir > 0) quad(D, At, Bt, Cq, bumpK); else quad(D, Cq, Bt, At, bumpK);
+        var Ab = [o0[0], yb, o0[1]], Bb = [o1[0], yb, o1[1]];
+        if (dir > 0) quad(A, B, Bb, Ab, bumpK); else quad(A, Ab, Bb, B, bumpK);
+      }
+      if (T.bumper === 'chrome') {
+        /* rubber-faced overriders */
+        [1, -1].forEach(function (sg) { addGeo(new THREE.BoxGeometry(0.06, bumpH + 0.04, 0.07), K.rub, at(xo + dir * 0.012, y, sg * zw * 0.45)); });
+      }
+    }
+    var lampK = T.lamps || 'round2', twin = lampK.indexOf('4') > 0, rect = lampK.indexOf('rect') === 0;
+    var faceTop = yNt - 0.04, faceBot = bumpY + bumpH / 2 + 0.015, lampY = T.lampY !== undefined ? T.lampY : (faceTop + faceBot) / 2;
+    var grW = hN - (T.flatNose ? 0.12 : rN * 0.6) - 0.02;
+    /* grille: a dark recess filled with fine bars */
+    var gH = Math.max(0.1, faceTop - faceBot - 0.02), gy = (faceTop + faceBot) / 2;
+    if (!T.bus && !T.rearEngine) {
+      addGeo(new THREE.BoxGeometry(0.03, gH, grW * 2), K.grille, at(xF - 0.005, gy, 0));
+      var bars = T.era < 78 ? Math.round(gH / 0.03) : Math.round(gH / 0.045);
+      for (var gb = 1; gb < bars; gb++) addGeo(new THREE.BoxGeometry(0.012, 0.007, grW * 2 - 0.02), T.era < 78 ? K.chrome : K.grille, at(xF + 0.012, faceBot + 0.01 + gb * (gH / bars), 0));
+      if (T.era < 78) addGeo(new THREE.BoxGeometry(0.016, gH + 0.02, 0.012), K.chrome, at(xF + 0.014, gy, 0));
+      /* chrome surround */
+      [[gy + gH / 2 + 0.008, 0.012], [gy - gH / 2 - 0.008, 0.012]].forEach(function (b2) { addGeo(new THREE.BoxGeometry(0.014, b2[1], grW * 2 + 0.02), frameK, at(xF + 0.006, b2[0], 0)); });
+    }
+    /* headlamps */
+    var lampsZ = [], lampR = rect ? 0 : (twin ? 0.072 : 0.09);
+    var lamp0 = grW - (twin ? 0.09 : 0.11);
+    if (T.lampZ) lamp0 = T.lampZ;
+    if (twin) lampsZ = [lamp0, lamp0 - 0.18]; else lampsZ = [lamp0];
+    var LAMPS = { fx: xF + 0.03, rx: xR - 0.03, y: lampY, ty: 0, w: lamp0, list: lampsZ };
+    [1, -1].forEach(function (sd) {
+      lampsZ.forEach(function (lz) {
+        var cz = sd * lz;
+        if (rect) {
+          var rw = twin ? 0.17 : 0.24, rh = 0.135;
+          var sh = new THREE.Shape(), rr = 0.025, hx = rw / 2, hy = rh / 2;
+          sh.moveTo(-hx + rr, -hy); sh.lineTo(hx - rr, -hy); sh.quadraticCurveTo(hx, -hy, hx, -hy + rr); sh.lineTo(hx, hy - rr); sh.quadraticCurveTo(hx, hy, hx - rr, hy);
+          sh.lineTo(-hx + rr, hy); sh.quadraticCurveTo(-hx, hy, -hx, hy - rr); sh.lineTo(-hx, -hy + rr); sh.quadraticCurveTo(-hx, -hy, -hx + rr, -hy);
+          var rim = new THREE.ShapeGeometry(sh, 4); rim.scale(1.14, 1.2, 1); rim.rotateY(Math.PI / 2);
+          addGeo(rim, frameK, at(xF + 0.016, lampY, cz));
+          var lens = new THREE.ShapeGeometry(sh, 4); lens.rotateY(Math.PI / 2);
+          addGeo(lens, K.head, at(xF + 0.022, lampY, cz));
+          addGeo(new THREE.BoxGeometry(0.004, 0.005, rw * 0.9), K.headRim || K.chrome, at(xF + 0.025, lampY, cz));
+        } else {
+          var bez = new THREE.RingGeometry(lampR - 0.004, lampR + 0.018, 22); bez.rotateY(Math.PI / 2);
+          addGeo(bez, K.chrome, at(xF + 0.018, lampY, cz));
+          var dome = [[0, 0.016], [lampR * 0.5, 0.013], [lampR * 0.85, 0.007], [lampR, 0]];
+          var lg = new THREE.LatheGeometry(dome.map(function (p) { return new THREE.Vector2(p[0], p[1]); }), 22); lg.rotateZ(-Math.PI / 2);
+          addGeo(lg, K.head, at(xF + 0.012, lampY, cz));
+          var ret = new THREE.RingGeometry(lampR * 0.18, lampR * 0.26, 14); ret.rotateY(Math.PI / 2);
+          addGeo(ret, K.chrome, at(xF + 0.03, lampY, cz));
+        }
+      });
+      /* indicators below the lamps, wrapping slightly round the corner */
+      var ind = new THREE.BoxGeometry(0.03, 0.05, 0.11);
+      addGeo(ind, K.amber, at(xF - 0.002, faceBot - 0.03 + (T.indUp ? 0.12 : 0), sd * (hN - 0.1)));
+      addGeo(new THREE.BoxGeometry(0.06, 0.035, 0.01), K.amber, at(xF - rN * 0.5, yBot(xF - rN * 0.5) + 0.32, sd * (hwAt(xF - rN * 0.5) + 0.004)));
+    });
+    bumper(xF, 1, bumpY);
+    /* front plate */
+    addGeo(new THREE.BoxGeometry(0.012, 0.11, 0.36), K.plate, at(xF + 0.13, bumpY - 0.005, 0));
+
+    /* ---------- tail ---------- */
+    var yTt = yS(xR), yTb = yBot(xR), tBump = T.rBumpY !== undefined ? T.rBumpY : yTb + 0.1;
+    var tlTop = (wagonish ? Math.min(yTt - 0.05, tBump + 0.5) : yTt - 0.05), tlH = T.tails === 'vert' ? 0.28 : 0.13, tlY = tlTop - tlH / 2;
+    if (T.tails !== 'vert' && wagonish) { tlH = 0.16; tlY = tBump + bumpH / 2 + 0.14; }
+    LAMPS.ty = tlY;
+    var hT = hwAt(xR);
+    [1, -1].forEach(function (sd) {
+      if (T.tails === 'vert') {
+        var tw2 = 0.15, tz = sd * (hT - tw2 / 2 - 0.035);
+        addGeo(new THREE.BoxGeometry(0.02, tlH + 0.02, tw2 + 0.02), frameK, at(xR - 0.002, tlY, tz));
+        addGeo(new THREE.BoxGeometry(0.02, tlH * 0.55, tw2), K.tail, at(xR - 0.008, tlY + tlH * 0.2, tz));
+        addGeo(new THREE.BoxGeometry(0.02, tlH * 0.22, tw2), K.amber, at(xR - 0.008, tlY - tlH * 0.22, tz));
+        addGeo(new THREE.BoxGeometry(0.02, tlH * 0.14, tw2), K.rev, at(xR - 0.008, tlY - tlH * 0.42, tz));
+        LAMPS.w2 = Math.abs(tz);
+      } else {
+        var w2 = Math.min(0.55, hT * 0.62), tz2 = sd * (hT - w2 / 2 - 0.03);
+        addGeo(new THREE.BoxGeometry(0.02, tlH + 0.022, w2 + 0.02), frameK, at(xR - 0.002, tlY, tz2));
+        addGeo(new THREE.BoxGeometry(0.02, tlH, w2 * 0.56), K.tail, at(xR - 0.008, tlY, sd * (hT - 0.03 - w2 * 0.28)));
+        addGeo(new THREE.BoxGeometry(0.02, tlH, w2 * 0.24), K.amber, at(xR - 0.008, tlY, sd * (hT - 0.03 - w2 * 0.68)));
+        addGeo(new THREE.BoxGeometry(0.02, tlH, w2 * 0.18), K.rev, at(xR - 0.008, tlY, sd * (hT - 0.03 - w2 * 0.9)));
+        LAMPS.w2 = hT - 0.03 - w2 * 0.28;
+      }
+    });
+    bumper(xR, -1, tBump);
+    var plY = wagonish ? tBump + bumpH / 2 + 0.1 : tlY;
+    addGeo(new THREE.BoxGeometry(0.012, 0.13, 0.37), K.plate, at(xR - 0.01, plY, 0));
+    if (T.tail === 'notch' || T.tail === 'fast') addGeo(new THREE.BoxGeometry(0.006, 0.006, hT * 1.6), K.black, at(xR + 0.02, yTt - 0.012, 0));
+    if (T.spare) { var spr = new THREE.CylinderGeometry(0.34, 0.34, 0.22, 18); spr.rotateZ(Math.PI / 2); addGeo(spr, K.tyre, at(xR - 0.13, (yTb + yTt) / 2 + 0.1, 0)); addGeo(new THREE.CylinderGeometry(0.2, 0.2, 0.01, 14).rotateZ(Math.PI / 2), K.paint, at(xR - 0.245, (yTb + yTt) / 2 + 0.1, 0)); }
+
+    /* ---------- small parts ---------- */
+    [1, -1].forEach(function (sd) {
+      /* door mirror on a stalk */
+      if (sd > 0 || T.era >= 78) {
+        var mx = xA - 0.14, my = T.belt + 0.07, mz = sd * (zG(mx) + 0.12);
+        addGeo(new THREE.BoxGeometry(0.035, 0.012, 0.1).translate(0, -0.03, -sd * 0.06), T.era >= 78 ? K.black : K.chrome, at(mx, my, mz));
+        var mh = new THREE.SphereGeometry(0.06, 12, 8); mh.scale(0.55, 0.75, 1);
+        addGeo(mh, T.era >= 78 ? K.black : K.chrome, at(mx, my, mz));
+      }
+      /* handles */
+      var hs = T.doors === 4 ? [xB - 0.2, xC + 0.25] : [xB + 0.12];
+      if (T.tail === 'ute' || T.tail === 'van') hs = [xB - 0.2];
+      if (!T.bus) hs.forEach(function (hx) { addGeo(new THREE.BoxGeometry(0.15, 0.022, 0.018), K.chrome, at(hx, T.belt - 0.08, sd * (hwAt(hx) * BUL[9] + 0.004))); });
+      /* drip rail along the roof edge (70s) */
+      if (chromeEra && !T.bus && !coarse) {
+        for (var q = 0; q < 14; q++) {
+          var xa = xAt - 0.02 - q * (xAt - xC + 0.02) / 14, xb2 = xa - (xAt - xC + 0.02) / 14, za = zRail(xa) - 0.01, zb = zRail(xb2) - 0.01;
+          var ya = topY(xa, za) + 0.004, yb2 = topY(xb2, zb) + 0.004;
+          quad([xa, ya, sd * za], [xb2, yb2, sd * zb], [xb2, yb2 + 0.012, sd * (zb + 0.004)], [xa, ya + 0.012, sd * (za + 0.004)], K.chrome);
+          quad([xa, ya + 0.012, sd * (za + 0.004)], [xb2, yb2 + 0.012, sd * (zb + 0.004)], [xb2, yb2, sd * zb], [xa, ya, sd * za], K.chrome);
+        }
+      }
+    });
+    /* fuel cap, aerial, wipers */
+    if (!T.bus) {
+      addGeo(new THREE.CylinderGeometry(0.003, 0.004, 0.8, 4), K.chrome, at(xA + 0.3, yS(xA + 0.3) + 0.4, -(hwAt(xA + 0.3) - 0.12)));
+      [0.25, -0.2].forEach(function (zw) {
+        var wl = new THREE.BoxGeometry(0.012, 0.008, 0.42); wl.rotateY(0.15);
+        addGeo(wl, K.black, at(xA - 0.06, yS(xA) + 0.06, zw));
+      });
+    }
+    /* ---------- the inside: seats and dash in a dark shade of the body colour ---------- */
+    if (!T.bus && !coarse) {
+      var fy = sill + 0.12, iw = zG0 * 2 - 0.2;
+      addGeo(new THREE.BoxGeometry(0.3, 0.18, iw), K.inner, at(xA - 0.15, T.belt - 0.06, 0));   /* dash */
+      var seatX = T.flatNose ? xA - 0.55 : xA - 0.75;
+      function backH(x) { return Math.max(0.2, Math.min(0.58, topY(x, 0.3) - 0.1 - (fy + 0.36))); }
+      [1, -1].forEach(function (sd) {
+        addGeo(new THREE.BoxGeometry(0.5, 0.14, 0.5), K.inner, at(seatX + 0.05, fy + 0.3, sd * 0.3));
+        var bh = backH(seatX - 0.25), back = new THREE.BoxGeometry(0.12, bh, 0.5); back.rotateZ(-0.18);
+        addGeo(back, K.inner, at(seatX - 0.22, fy + 0.36 + bh / 2, sd * 0.3));
+      });
+      var wh = new THREE.TorusGeometry(0.18, 0.016, 6, 18); wh.rotateY(Math.PI / 2); wh.rotateZ(0.45);
+      addGeo(wh, K.black, at(xA - 0.42, T.belt + 0.08, 0.36));
+      if (T.doors === 4 || T.tail === 'wagon' || T.tail === 'fast' || T.tail === 'notch' || T.tail === 'hatch') {
+        if (xC - xR > 0.6 && T.tail !== 'ute' && T.tail !== 'van') {
+          addGeo(new THREE.BoxGeometry(0.5, 0.14, iw - 0.1), K.inner, at(xB - 0.55, fy + 0.3, 0));
+          var rbh = backH(xB - 0.9), rb = new THREE.BoxGeometry(0.12, rbh, iw - 0.1); rb.rotateZ(-0.22);
+          addGeo(rb, K.inner, at(xB - 0.85, fy + 0.36 + rbh / 2, 0));
+        }
+      }
+      addGeo(new THREE.BoxGeometry(Math.max(0.2, xA - xCb - 0.3), 0.02, iw), K.inner, at((xA + xCb) / 2, fy + 0.12, 0));   /* floor */
+    }
+    /* ---------- body style extras ---------- */
+    if (T.tail === 'ute') {
+      /* the tray: floor, inner walls and a tailgate line */
+      var tx0 = xC - 0.04, tx1 = xR + 0.03, ty = T.belt, tf = sill + 0.45, tz = zG0 + 0.02;
+      addGeo(new THREE.BoxGeometry(tx0 - tx1, 0.02, tz * 2), K.tray, at((tx0 + tx1) / 2, tf, 0));
+      [1, -1].forEach(function (sd) { addGeo(new THREE.BoxGeometry(tx0 - tx1, ty - tf, 0.02), K.tray, at((tx0 + tx1) / 2, (ty + tf) / 2, sd * tz)); });
+      addGeo(new THREE.BoxGeometry(0.02, ty - tf, tz * 2), K.tray, at(tx1 + 0.01, (ty + tf) / 2, 0));
+      addGeo(new THREE.BoxGeometry(0.02, ty - tf, tz * 2), K.tray, at(tx0 - 0.01, (ty + tf) / 2, 0));
+      addGeo(new THREE.BoxGeometry(0.03, 0.4, 1.1), K.black, at(xC - 0.06, ty + 0.2, 0));
+    }
+    if (T.taxi) {
+      addGeo(new THREE.BoxGeometry(0.36, 0.14, 0.2), K.sign, at((xAt + xC) / 2, H + 0.07, 0));
+      addGeo(new THREE.BoxGeometry(0.38, 0.02, 0.22), K.black, at((xAt + xC) / 2, H + 0.005, 0));
+    }
+    if (T.bus) {
+      /* destination blind over the windscreen and a door outline */
+      addGeo(new THREE.BoxGeometry(0.02, 0.22, 1.5), K.black, at(xF + 0.003, H - 0.22, 0));
+      addGeo(new THREE.BoxGeometry(0.022, 0.15, 1.3), K.sign, at(xF + 0.006, H - 0.22, 0));
+      [xF - 0.55, xF - 1.45].forEach(function (dx) { addGeo(new THREE.BoxGeometry(0.02, 2.1, 0.02), K.black, at(dx, sill + 1.1, hwAt(dx) + 0.003)); });
+      addGeo(new THREE.BoxGeometry(0.9, 0.02, 0.02), K.black, at(xF - 1.0, sill + 2.15, hwAt(xF - 1.0) + 0.003));
+    }
+    if (T.truck) {
+      /* the box behind the cab */
+      var bx0 = xC - 0.12, bx1 = xR + 0.02, bw = W + 0.06, bh0 = sill + 0.55, bh1 = T.boxH;
+      addGeo(new THREE.BoxGeometry(bx0 - bx1, bh1 - bh0, bw), { c: C('#e2dfd6'), pm: 0, ro: 0.55, me: 0.15 }, at((bx0 + bx1) / 2, (bh0 + bh1) / 2, 0));
+      for (var rbi = 0; rbi < 9; rbi++) { var rx2 = bx1 + 0.1 + rbi * (bx0 - bx1 - 0.2) / 8; [1, -1].forEach(function (sd) { addGeo(new THREE.BoxGeometry(0.04, bh1 - bh0 - 0.1, 0.01), { c: C('#c9c6bd'), pm: 0, ro: 0.5, me: 0.3 }, at(rx2, (bh0 + bh1) / 2, sd * (bw / 2 + 0.005))); }); }
+      addGeo(new THREE.BoxGeometry(bx0 - bx1, 0.14, bw + 0.02), K.paint, at((bx0 + bx1) / 2, bh0 + 0.07, 0));
+      addGeo(new THREE.BoxGeometry(0.02, bh1 - bh0 - 0.12, bw - 0.1), { c: C('#bdb9ae'), pm: 0, ro: 0.5, me: 0.3 }, at(bx1 - 0.011, (bh0 + bh1) / 2, 0));
+      addGeo(new THREE.BoxGeometry(L - 1.0, 0.18, 0.9), K.under, at(-0.3, sill + 0.25, 0));
+    }
+    if (T.van2) {
+      /* panel van: a small round porthole in the back panel, as the surf vans had */
+      [1, -1].forEach(function (sd) { var pg = new THREE.CircleGeometry(0.13, 18); pg.rotateY(sd > 0 ? 0 : Math.PI); addGeo(pg, K.glass, at(xB - 1.15, T.belt - 0.2, sd * (hwAt(xB - 1.15) * 0.999 + 0.004))); var pr = new THREE.RingGeometry(0.13, 0.155, 18); pr.rotateY(sd > 0 ? 0 : Math.PI); addGeo(pr, K.chrome, at(xB - 1.15, T.belt - 0.2, sd * (hwAt(xB - 1.15) * 0.999 + 0.006))); });
+    }
+    T.lamps3 = LAMPS;
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
+    g.setAttribute('aPaint', new THREE.Float32BufferAttribute(Pt, 1));
+    g.setAttribute('aRM', new THREE.Float32BufferAttribute(RM, 2));
+    g.setAttribute('glow', new THREE.Float32BufferAttribute(GL, 1));
+    g.computeVertexNormals();
+    var gg = new THREE.BufferGeometry();
+    gg.setAttribute('position', new THREE.Float32BufferAttribute(GP, 3));
+    gg.computeVertexNormals();
+    return { body: g, glass: gg };
+  }
+  /* the cars of the day: generic shapes of the 1970s and the first years of the 80s, not any one maker's */
+  var TYPES = [
+    { name: 'large sedan', L: 4.85, W: 1.88, H: 1.37, wb: 2.82, fo: 0.98, tr: 0.34, sill: 0.3, belt: 0.92, hoodF: 0.8, hoodR: 0.9, deckH: 0.95, deckR: 0.9, xWs: 1.72, ws: 0.68, roof: 1.18, rw: 0.55, xB: 1.0, tail: 'notch', roofW: 0.8, lamps: 'round4', bumper: 'chrome', tails: 'wide', era: 74, vinyl: true, doors: 4, trim: 'mid', w: 10 },
+    { name: 'large wagon', L: 4.98, W: 1.88, H: 1.42, wb: 2.82, fo: 0.98, tr: 0.34, sill: 0.3, belt: 0.93, hoodF: 0.8, hoodR: 0.9, deckH: 0.95, deckR: 0.95, xWs: 1.72, ws: 0.68, roof: 2.27, rw: 0.2, xB: 1.0, tail: 'wagon', roofW: 0.82, lamps: 'rect2', bumper: 'chrome', tails: 'vert', era: 76, doors: 4, trim: 'mid', pillars: [-1.35], bowR: 0.03, w: 8 },
+    { name: 'utility', L: 4.95, W: 1.88, H: 1.42, wb: 2.9, fo: 0.98, tr: 0.34, sill: 0.33, belt: 0.95, hoodF: 0.82, hoodR: 0.92, deckH: 0.95, deckR: 0.95, xWs: 1.72, ws: 0.62, roof: 0.82, rw: 0.06, xB: 1.0, tail: 'ute', roofW: 0.84, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 72, doors: 2, bowR: 0, steelWheels: true, w: 6 },
+    { name: 'panel van', L: 4.98, W: 1.88, H: 1.46, wb: 2.9, fo: 0.98, tr: 0.35, sill: 0.33, belt: 0.95, hoodF: 0.8, hoodR: 0.9, deckH: 0.95, deckR: 0.95, xWs: 1.72, ws: 0.66, roof: 2.35, rw: 0.18, xB: 1.0, tail: 'van', roofW: 0.84, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 75, doors: 2, van2: true, bowR: 0.02, w: 5 },
+    { name: 'mid sedan', L: 4.45, W: 1.72, H: 1.35, wb: 2.6, fo: 0.88, tr: 0.32, sill: 0.29, belt: 0.88, hoodF: 0.76, hoodR: 0.86, deckH: 0.91, deckR: 0.86, xWs: 1.5, ws: 0.65, roof: 1.12, rw: 0.5, xB: 0.95, tail: 'notch', roofW: 0.8, lamps: 'round2', bumper: 'chrome', tails: 'wide', era: 74, vinyl: true, doors: 4, trim: 'low', w: 10 },
+    { name: 'coupe', L: 4.55, W: 1.76, H: 1.28, wb: 2.62, fo: 0.9, tr: 0.33, sill: 0.28, belt: 0.86, hoodF: 0.74, hoodR: 0.84, deckH: 0.88, deckR: 0.84, xWs: 1.65, ws: 0.72, roof: 0.62, rw: 1.12, xB: 1.15, tail: 'fast', roofW: 0.78, lamps: 'round4', bumper: 'chrome', tails: 'wide', era: 72, doors: 2, trim: 'mid', bowR: 0.05, w: 5, kS: 0.08 },
+    { name: 'small hatch', L: 3.95, W: 1.62, H: 1.36, wb: 2.4, fo: 0.72, tr: 0.3, sill: 0.28, belt: 0.88, hoodF: 0.74, hoodR: 0.86, deckH: 0.9, deckR: 0.88, xWs: 1.15, ws: 0.62, roof: 1.2, rw: 0.62, xB: 1.05, tail: 'hatch', roofW: 0.8, lamps: 'rect2', bumper: 'chrome', tails: 'vert', era: 79, doors: 2, bowR: 0.03, w: 10 },
+    { name: 'compact sedan', L: 4.15, W: 1.62, H: 1.37, wb: 2.42, fo: 0.78, tr: 0.3, sill: 0.28, belt: 0.88, hoodF: 0.76, hoodR: 0.86, deckH: 0.9, deckR: 0.86, xWs: 1.32, ws: 0.6, roof: 1.08, rw: 0.45, xB: 0.88, tail: 'notch', roofW: 0.8, lamps: 'round2', bumper: 'chrome', tails: 'wide', era: 73, doors: 4, steelWheels: true, w: 9 },
+    { name: 'mini', L: 3.05, W: 1.41, H: 1.35, wb: 2.04, fo: 0.45, tr: 0.26, sill: 0.24, belt: 0.84, hoodF: 0.78, hoodR: 0.84, deckH: 0.84, deckR: 0.82, xWs: 0.7, ws: 0.36, roof: 1.42, rw: 0.28, xB: 0.95, tail: 'notch', roofW: 0.85, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 70, doors: 2, rN: 0.22, rT: 0.18, drop: 0.05, steelWheels: true, w: 4 },
+    { name: 'eighties sedan', L: 4.7, W: 1.72, H: 1.37, wb: 2.67, fo: 0.92, tr: 0.32, sill: 0.3, belt: 0.92, hoodF: 0.72, hoodR: 0.9, deckH: 0.99, deckR: 0.97, xWs: 1.55, ws: 0.78, roof: 1.12, rw: 0.62, xB: 1.02, tail: 'notch', roofW: 0.8, lamps: 'rect2', bumper: 'black', tails: 'wide', era: 82, doors: 4, trim: 'mid', w: 8 },
+    { name: 'people mover', L: 4.4, W: 1.7, H: 1.92, wb: 2.4, fo: 0.42, tr: 0.3, sill: 0.34, belt: 1.12, hoodF: 1.0, hoodR: 1.1, deckH: 1.12, deckR: 1.1, xWs: 0.32, ws: 0.36, roof: 3.2, rw: 0.12, xB: 0.6, tail: 'wagon', roofW: 0.9, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 74, doors: 2, flatNose: true, pillars: [-0.6, -1.5], bowF: 0.02, bowR: 0.0, lampY: 0.75, lampZ: 0.6, indUp: true, steelWheels: true, w: 4 },
+    { name: 'four-wheel drive', L: 4.6, W: 1.8, H: 1.88, wb: 2.7, fo: 0.8, tr: 0.39, sill: 0.52, belt: 1.2, hoodF: 1.1, hoodR: 1.17, deckH: 1.2, deckR: 1.2, xWs: 1.42, ws: 0.32, roof: 2.45, rw: 0.08, xB: 0.95, tail: 'wagon', roofW: 0.93, lamps: 'round2', bumper: 'black', tails: 'vert', era: 78, doors: 4, spare: true, pillars: [-1.2], crown: 0.015, drop: 0.02, bowF: 0.02, bowR: 0, rN: 0.12, rT: 0.1, tyreW: 0.24, steelWheels: true, w: 4 },
+    { name: 'taxi', base: 0, taxi: true, vinyl: false, w: 3 },
+    { name: 'delivery truck', truck: true, L: 6.6, W: 2.2, H: 2.45, wb: 3.6, fo: 1.05, tr: 0.45, sill: 0.62, belt: 1.55, hoodF: 1.5, hoodR: 1.55, deckH: 1.55, deckR: 1.55, xWs: 0.25, ws: 0.18, roof: 1.25, rw: 0.04, xB: 0.95, tail: 'van', roofW: 0.92, lamps: 'round2', bumper: 'black', tails: 'vert', era: 75, doors: 2, flatNose: true, boxH: 3.25, crown: 0.01, drop: 0.03, bowF: 0, bowR: 0, rN: 0.1, rT: 0.06, lampY: 0.95, lampZ: 0.8, tyreW: 0.27, steelWheels: true, hub: 0.55, w: 3 },
+    { name: 'city bus', bus: true, L: 11.2, W: 2.48, H: 3.0, wb: 5.9, fo: 2.25, tr: 0.5, sill: 0.42, belt: 1.32, hoodF: 1.25, hoodR: 1.3, deckH: 1.32, deckR: 1.32, xWs: 0.12, ws: 0.14, roof: 10.85, rw: 0.08, xB: 0.6, tail: 'wagon', roofW: 0.95, lamps: 'round2', bumper: 'black', tails: 'vert', era: 75, doors: 2, flatNose: true, crown: 0.0, drop: 0.08, bowF: 0, bowR: 0, rN: 0.12, rT: 0.1, lampY: 0.68, lampZ: 0.95, tyreW: 0.3, steelWheels: true, hub: 0.5, kS: 0.1, w: 2,
+      pillars: [4.0, 3.0, 2.0, 1.0, 0.0, -1.0, -2.0, -3.0, -4.0], rearEngine: true }
+  ];
+  TYPES.forEach(function (T) { if (T.base !== undefined) { var B = TYPES[T.base]; for (var k in B) if (T[k] === undefined && k !== 'w' && k !== 'name') T[k] = B[k]; } });
 
   /* ==========================================================
      THE SIGMA: VEHICLE DYNAMICS
@@ -3291,233 +3776,11 @@
      ========================================================== */
   var PAL70 = ['#c9a227', '#6b7f3a', '#c4561d', '#5a3a24', '#e8dcb8', '#7fa7c9', '#eeeae0', '#d4a81c', '#6e1f24', '#2f4d36', '#a32b23', '#c2ad86', '#2f6e6a', '#4d3a5c', '#9cb43c', '#3c4f7a', '#b98a5a', '#d9d2c0', '#7a2f1c', '#e07a2a'].map(C);
   var PAL80 = ['#b9bcbe', '#7d1d22', '#1f2c44', '#eeeeea', '#3a3d40', '#8a6a4a', '#4a5a3a', '#c8bfa8', '#9aa6b2', '#5c1f2a', '#24412e', '#d8d4cc'].map(C);
-  var TYPES = [
-    { name: 'large sedan', L: 4.86, W: 1.88, H: 1.38, wb: 2.82, fo: 0.98, tr: 0.33, belt: 0.93, hoodF: 0.80, hoodR: 0.9, deckH: 0.94, deckR: 0.88, xWs: 1.62, ws: 0.62, roof: 1.25, rw: 0.55, tail: 'notch', roofW: 0.8, lamps: 'rect4', bumper: 'chrome', tails: 'wide', era: 70, vinyl: 0.25, w: 10 },
-    { name: 'large wagon', L: 4.98, W: 1.88, H: 1.42, wb: 2.82, fo: 0.98, tr: 0.33, belt: 0.93, hoodF: 0.80, hoodR: 0.9, deckH: 0.94, deckR: 0.92, xWs: 1.62, ws: 0.62, roof: 2.35, rw: 0.18, tail: 'wagon', roofW: 0.82, lamps: 'rect4', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 8 },
-    { name: 'utility', L: 4.95, W: 1.88, H: 1.4, wb: 2.9, fo: 0.98, tr: 0.33, belt: 0.95, hoodF: 0.82, hoodR: 0.92, deckH: 1.0, deckR: 1.0, xWs: 1.62, ws: 0.6, roof: 0.85, rw: 0.08, tail: 'ute', roofW: 0.82, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 6 },
-    { name: 'panel van', L: 4.98, W: 1.88, H: 1.45, wb: 2.9, fo: 0.98, tr: 0.33, belt: 0.95, hoodF: 0.8, hoodR: 0.9, deckH: 0.95, deckR: 0.95, xWs: 1.62, ws: 0.62, roof: 2.42, rw: 0.12, tail: 'van', roofW: 0.84, lamps: 'round4', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 5 },
-    { name: 'mid sedan', L: 4.45, W: 1.72, H: 1.36, wb: 2.6, fo: 0.88, tr: 0.31, belt: 0.9, hoodF: 0.78, hoodR: 0.88, deckH: 0.92, deckR: 0.86, xWs: 1.45, ws: 0.6, roof: 1.2, rw: 0.5, tail: 'notch', roofW: 0.8, lamps: 'round4', bumper: 'chrome', tails: 'wide', era: 70, vinyl: 0.2, w: 10 },
-    { name: 'coupe', L: 4.55, W: 1.74, H: 1.3, wb: 2.6, fo: 0.9, tr: 0.31, belt: 0.88, hoodF: 0.76, hoodR: 0.86, deckH: 0.88, deckR: 0.84, xWs: 1.55, ws: 0.68, roof: 0.75, rw: 1.2, tail: 'fast', roofW: 0.78, lamps: 'round2', bumper: 'chrome', tails: 'wide', era: 70, vinyl: 0.3, w: 5 },
-    { name: 'small hatch', L: 3.95, W: 1.62, H: 1.36, wb: 2.4, fo: 0.72, tr: 0.29, belt: 0.88, hoodF: 0.76, hoodR: 0.86, deckH: 0.9, deckR: 0.86, xWs: 1.15, ws: 0.58, roof: 1.25, rw: 0.62, tail: 'hatch', roofW: 0.8, lamps: 'rect2', bumper: 'chrome', tails: 'vert', era: 78, vinyl: 0, w: 10 },
-    { name: 'compact sedan', L: 4.15, W: 1.62, H: 1.37, wb: 2.42, fo: 0.78, tr: 0.29, belt: 0.88, hoodF: 0.76, hoodR: 0.86, deckH: 0.9, deckR: 0.86, xWs: 1.3, ws: 0.56, roof: 1.12, rw: 0.45, tail: 'notch', roofW: 0.8, lamps: 'round2', bumper: 'chrome', tails: 'wide', era: 70, vinyl: 0.15, w: 9 },
-    { name: 'mini', L: 3.05, W: 1.41, H: 1.35, wb: 2.04, fo: 0.45, tr: 0.26, belt: 0.86, hoodF: 0.8, hoodR: 0.86, deckH: 0.86, deckR: 0.84, xWs: 0.68, ws: 0.35, roof: 1.45, rw: 0.3, tail: 'notch', roofW: 0.84, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 4 },
-    { name: 'eighties sedan', L: 4.62, W: 1.72, H: 1.38, wb: 2.67, fo: 0.92, tr: 0.31, belt: 0.92, hoodF: 0.74, hoodR: 0.9, deckH: 0.98, deckR: 0.96, xWs: 1.5, ws: 0.72, roof: 1.15, rw: 0.55, tail: 'notch', roofW: 0.8, lamps: 'rect2', bumper: 'black', tails: 'wide', era: 82, vinyl: 0, w: 8 },
-    { name: 'people mover', L: 4.4, W: 1.7, H: 1.92, wb: 2.4, fo: 0.4, tr: 0.3, belt: 1.12, hoodF: 1.05, hoodR: 1.12, deckH: 1.12, deckR: 1.1, xWs: 0.45, ws: 0.45, roof: 3.25, rw: 0.15, tail: 'wagon', roofW: 0.9, lamps: 'round2', bumper: 'chrome', tails: 'vert', era: 70, vinyl: 0, w: 4, flatNose: true },
-    { name: 'four-wheel drive', L: 4.6, W: 1.8, H: 1.86, wb: 2.7, fo: 0.8, tr: 0.38, belt: 1.18, hoodF: 1.08, hoodR: 1.16, deckH: 1.18, deckR: 1.16, xWs: 1.45, ws: 0.4, roof: 2.45, rw: 0.08, tail: 'wagon', roofW: 0.9, lamps: 'round2', bumper: 'black', tails: 'vert', era: 78, vinyl: 0, w: 4, sill: 0.55, spare: true },
-    { name: 'taxi', base: 0, taxi: true, w: 3 },
-    { name: 'delivery truck', truck: true, L: 6.6, W: 2.2, w: 3 },
-    { name: 'city bus', bus: true, L: 11.2, W: 2.48, w: 2 }
-  ];
-  TYPES.forEach(function (T) { if (T.base !== undefined) { var B = TYPES[T.base]; for (var k in B) if (T[k] === undefined && k !== 'w' && k !== 'name') T[k] = B[k]; } });
-  var cGlass = C('#0d1216'), cChrome = C('#d9dcde'), cTyre = C('#141414'), cRubber = C('#1b1b1b'), cHead = C('#f1eed8'), cTail = C('#8e1212'), cAmber = C('#d07a10'), cUnder = C('#151515'), cGrille = C('#121212'), cPlate = C('#eeeee6'), cVinyl = C('#1c1a18');
-  /* one builder for all the lofted bodies */
-  function buildEraCar(T) {
-    var P = [], Cc = [], Pt = [], RM = [], GL = [];
-    function tri(a, b, c, col, paintM, rough, metal, glow) {
-      P.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-      for (var q = 0; q < 3; q++) { Cc.push(col.r, col.g, col.b); Pt.push(paintM); RM.push(rough, metal); GL.push(glow || 0); }
-    }
-    function quad(a, b, c, d, col, pm, ro, me, gl) { tri(a, b, c, col, pm, ro, me, gl); tri(a, c, d, col, pm, ro, me, gl); }
-    function addGeo(g, col, pm, ro, me, gl, mtx) {
-      g = g.index ? g.toNonIndexed() : g; if (mtx) g.applyMatrix4(mtx);
-      var p = g.getAttribute('position').array;
-      for (var i = 0; i < p.length; i += 9) tri([p[i], p[i + 1], p[i + 2]], [p[i + 3], p[i + 4], p[i + 5]], [p[i + 6], p[i + 7], p[i + 8]], col, pm, ro, me, gl);
-    }
-    var mtx = new THREE.Matrix4();
-    var L = T.L, Wd = T.W, hw = Wd / 2, sill = T.sill || 0.32, belt = T.belt, H = T.H, xF = L / 2, xR = -L / 2;
-    var xA = xF - T.xWs, xAt = xA - T.ws, xC = xAt - T.roof, xCb = xC - T.rw;
-    if (T.tail === 'ute') { xC = xAt - T.roof; xCb = xC - 0.08; }
-    var xB = (xAt + xC) / 2 + (T.tail === 'fast' ? 0.35 : 0.05);
-    var vinyl = hash(T.L * 100 | 0, 3, 3) < (T.vinyl || 0) * 2;
-    function topY(x) {
-      if (x >= xA) { var t = (x - xA) / (xF - xA); return T.hoodR + (T.hoodF - T.hoodR) * t - 0.03 * t * t; }
-      if (x <= xCb) {
-        if (T.tail === 'wagon' || T.tail === 'van') return belt;
-        var t2 = (xCb - x) / Math.max(0.01, xCb - xR); return T.deckH + (T.deckR - T.deckH) * t2;
-      }
-      return belt;
-    }
-    function inGlass(x) { return x <= xA && x >= xCb; }
-    function glassTop(x) {
-      if (!inGlass(x)) return null;
-      if (x > xAt) return belt + (H - belt) * (xA - x) / (xA - xAt);
-      if (x < xC) return belt + (H - belt) * (x - xCb) / Math.max(0.01, xC - xCb);
-      return H - 0.02 * Math.pow((x - (xAt + xC) / 2) / ((xAt - xC) / 2 + 0.01), 2);
-    }
-    function plan(x) {
-      var nr = T.flatNose ? 0.12 : 0.32, f = clamp((x - (xF - nr)) / nr, 0, 1), r = clamp(((xR + 0.28) - x) / 0.28, 0, 1);
-      return 1 - 0.1 * f * f - 0.07 * r * r;
-    }
-    /* the ring at station x: [z, y, kind] from the bottom centre round to the top centre (right half) */
-    function ring(x) {
-      var k = plan(x), gt = glassTop(x), top = topY(x), z = hw * k, rz = hw * T.roofW;
-      var r = [[0, sill - 0.06], [z - 0.1, sill - 0.04], [z - 0.012, sill + 0.06], [z, sill + 0.24], [z + 0.008, sill + 0.3], [z, sill + 0.36], [z - 0.01, top - 0.06], [z - 0.035, top]];
-      if (gt !== null) {
-        var gz = rz + (z - 0.07 - rz) * 0.0;
-        r.push([z - 0.07, top + 0.004]); r.push([rz, gt]); r.push([rz - 0.08, gt + 0.03]); r.push([0, gt + 0.045]);
-      } else {
-        r.push([z * 0.78, top + 0.018]); r.push([z * 0.55, top + 0.026]); r.push([z * 0.3, top + 0.032]); r.push([0, top + 0.035]);
-      }
-      return r;
-    }
-    var NS = 70, xs = [];
-    for (var i = 0; i <= NS; i++) xs.push(xR + (xF - xR) * i / NS);
-    [xA, xAt, xC, xCb, xB - 0.05, xB + 0.05, xAt + 0.06, xC - 0.06].forEach(function (v) { if (v > xR && v < xF) xs.push(v); });
-    xs.sort(function (a, b) { return a - b; });
-    var rings = xs.map(ring), nP = rings[0].length;
-    function kindOf(x, j) {
-      /* j is the band index (between ring point j and j+1) */
-      var g = inGlass(x), van = T.tail === 'van';
-      if (j === 0) return 'under';
-      if (j === 3 && T.era >= 78) return 'rub';
-      if (j === 3 && T.era < 78 && T.bumper === 'chrome') return 'chromeStrip';
-      if (j === 7 && g && T.era < 78) return 'chromeStrip';
-      if (j === 8 && g) {
-        if (x > xAt + 0.06 || x < xC - 0.06 && T.tail !== 'wagon' && T.tail !== 'ute' && !van || (x < xC - 0.06 && false)) return 'paint';
-        if (Math.abs(x - xB) < 0.05) return 'paint';
-        if (van && x < xB) return 'paint';
-        if (T.tail === 'ute' && x < xC) return 'paint';
-        return 'glass';
-      }
-      if ((j === 10) && g && (x > xAt || x < xC)) {
-        if (T.tail === 'ute' || (T.tail === 'van' && x < xC)) return 'paint';
-        return 'glass';
-      }
-      if (j === 9 && g && (x > xAt || x < xC) && T.tail !== 'ute') return 'paint';
-      if ((j === 9 || j === 10) && g && x <= xAt && x >= xC && vinyl) return 'vinyl';
-      if (T.tail === 'ute' && !g && x < xCb && j >= 7) return 'tray';
-      return 'paint';
-    }
-    function cls(kind) {
-      switch (kind) {
-        case 'glass': return [cGlass, 0, 0.05, 0, 0];
-        case 'under': return [cUnder, 0, 0.9, 0, 0];
-        case 'rub': return [cRubber, 0, 0.8, 0, 0];
-        case 'chromeStrip': return [cChrome, 0, 0.15, 1, 0];
-        case 'vinyl': return [cVinyl, 0, 0.75, 0, 0];
-        case 'tray': return [C('#262626'), 0, 0.9, 0, 0];
-        default: return [new THREE.Color(1, 1, 1), 1, 0.33, 0.1, 0];
-      }
-    }
-    for (var s = 0; s < xs.length - 1; s++) {
-      var x0 = xs[s], x1 = xs[s + 1], R0 = rings[s], R1 = rings[s + 1], xm = (x0 + x1) / 2;
-      for (var j = 0; j < nP - 1; j++) {
-        var k = cls(kindOf(xm, j));
-        for (var sd = -1; sd <= 1; sd += 2) {
-          var a = [x0, R0[j][1], sd * R0[j][0]], b = [x1, R1[j][1], sd * R1[j][0]], c = [x1, R1[j + 1][1], sd * R1[j + 1][0]], d = [x0, R0[j + 1][1], sd * R0[j + 1][0]];
-          if (sd > 0) quad(a, b, c, d, k[0], k[1], k[2], k[3], k[4]); else quad(a, d, c, b, k[0], k[1], k[2], k[3], k[4]);
-        }
-      }
-    }
-    /* close the nose and tail */
-    [[0, -1], [xs.length - 1, 1]].forEach(function (e) {
-      var R = rings[e[0]], x = xs[e[0]], k = cls('paint');
-      for (var j = 0; j < nP - 1; j++) {
-        var a = [x, R[j][1], -R[j][0]], b = [x, R[j][1], R[j][0]], c = [x, R[j + 1][1], R[j + 1][0]], d = [x, R[j + 1][1], -R[j + 1][0]];
-        /* v9: the caps were wound to face inward, so the back of every car was see-through. Face them outward. */
-        if (e[1] > 0) quad(a, d, c, b, k[0], k[1], k[2], k[3], 0); else quad(a, b, c, d, k[0], k[1], k[2], k[3], 0);
-      }
-    });
-    /* wheels, wheel arches */
-    var tr = T.tr, axF = xF - T.fo, axR = axF - T.wb;
-    [axF, axR].forEach(function (ax) {
-      [1, -1].forEach(function (sd) {
-        var arch = new THREE.CircleGeometry(tr + 0.07, 18); arch.rotateY(sd > 0 ? 0 : Math.PI);
-        addGeo(arch, cUnder, 0, 0.9, 0, 0, mtx.makeTranslation(ax, tr, sd * (hw * plan(ax) + 0.004)));
-        var tyre = new THREE.CylinderGeometry(tr, tr, 0.2, 16, 1); tyre.rotateX(Math.PI / 2);
-        addGeo(tyre, cTyre, 0, 0.85, 0, 0, mtx.makeTranslation(ax, tr, sd * (hw - 0.12)));
-        var hub = new THREE.CylinderGeometry(tr * 0.62, tr * 0.66, 0.04, 14); hub.rotateX(Math.PI / 2);
-        var steel = T.era < 75 && hash(T.L * 10 | 0, sd, 7) < 0.3;
-        addGeo(hub, steel ? C('#8f9294') : cChrome, 0, steel ? 0.5 : 0.18, steel ? 0.3 : 1, 0, mtx.makeTranslation(ax, tr, sd * (hw - 0.012)));
-      });
-    });
-    /* bumpers, grille, lamps, plates */
-    var bY = sill + 0.13, bH = T.bumper === 'chrome' ? 0.13 : 0.19, bC = T.bumper === 'chrome' ? cChrome : cRubber, bRo = T.bumper === 'chrome' ? 0.14 : 0.7, bMe = T.bumper === 'chrome' ? 1 : 0;
-    [xF + 0.04, xR - 0.04].forEach(function (bx) {
-      addGeo(new THREE.BoxGeometry(0.12, bH, Wd + 0.02), bC, 0, bRo, bMe, 0, mtx.makeTranslation(bx, bY, 0));
-    });
-    var fy = Math.min(T.hoodF - 0.13, sill + 0.42), fz = hw * plan(xF) - 0.2;
-    addGeo(new THREE.BoxGeometry(0.02, 0.2, fz * 2 - 0.26), cGrille, 0, 0.6, 0, 0, mtx.makeTranslation(xF + 0.003, fy, 0));
-    if (T.era < 78) for (var gb = 0; gb < 3; gb++) addGeo(new THREE.BoxGeometry(0.01, 0.012, fz * 2 - 0.26), cChrome, 0, 0.15, 1, 0, mtx.makeTranslation(xF + 0.014, fy - 0.07 + gb * 0.07, 0));
-    [1, -1].forEach(function (sd) {
-      var lamps = T.lamps === 'round4' || T.lamps === 'rect4' ? [fz, fz - 0.21] : [fz - 0.04];
-      lamps.forEach(function (lz) {
-        var lg = T.lamps.indexOf('rect') === 0 ? new THREE.PlaneGeometry(lamps.length > 1 ? 0.19 : 0.26, 0.14) : new THREE.CircleGeometry(lamps.length > 1 ? 0.075 : 0.088, 14);
-        lg.rotateY(Math.PI / 2);
-        addGeo(lg.clone(), cChrome, 0, 0.15, 1, 0, mtx.makeScale(1, 1.25, 1.25).premultiply(new THREE.Matrix4().makeTranslation(xF + 0.006, fy, sd * lz)));
-        addGeo(lg, cHead, 0, 0.1, 0, 1, mtx.makeTranslation(xF + 0.012, fy, sd * lz));
-      });
-      var ind = new THREE.PlaneGeometry(0.12, 0.05); ind.rotateY(Math.PI / 2);
-      addGeo(ind, cAmber, 0, 0.3, 0, 3, mtx.makeTranslation(xF + 0.05, bY - 0.1, sd * (fz - 0.05)));
-      var ty = T.tail === 'wagon' || T.tail === 'van' ? sill + 0.5 : T.deckR - 0.15;
-      var tl = T.tails === 'wide' ? new THREE.PlaneGeometry(0.5, 0.13) : new THREE.PlaneGeometry(0.16, 0.3);
-      tl.rotateY(-Math.PI / 2);
-      addGeo(tl, cTail, 0, 0.25, 0, 2, mtx.makeTranslation(xR - 0.006, ty, sd * (hw * plan(xR) - (T.tails === 'wide' ? 0.3 : 0.12))));
-      var mir = new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10); mir.rotateZ(Math.PI / 2);
-      if (sd > 0 || T.era >= 78) addGeo(mir, T.era >= 78 ? cRubber : cChrome, 0, 0.2, T.era >= 78 ? 0 : 1, 0, mtx.makeTranslation(xA - 0.12, belt + 0.08, sd * (hw + 0.07)));
-      var hdl = new THREE.BoxGeometry(0.16, 0.025, 0.02);
-      addGeo(hdl, cChrome, 0, 0.15, 1, 0, mtx.makeTranslation(xB + 0.35, belt - 0.07, sd * (hw * plan(xB) + 0.005)));
-    });
-    var pl = new THREE.PlaneGeometry(0.37, 0.12); pl.rotateY(Math.PI / 2);
-    addGeo(pl.clone(), cPlate, 0, 0.6, 0, 0, mtx.makeTranslation(xF + 0.11, bY, 0));
-    pl.rotateY(Math.PI); addGeo(pl, cPlate, 0, 0.6, 0, 0, mtx.makeTranslation(xR - 0.11, bY + (T.tail === 'wagon' ? 0.25 : 0.22), 0));
-    if (T.spare) { var sp = new THREE.CylinderGeometry(0.36, 0.36, 0.22, 14); sp.rotateZ(Math.PI / 2); addGeo(sp, cTyre, 0, 0.85, 0, 0, mtx.makeTranslation(xR - 0.14, sill + 0.65, 0)); }
-    if (T.taxi) {
-      addGeo(new THREE.BoxGeometry(0.42, 0.16, 0.2), C('#f2d34a'), 0, 0.4, 0, 3, mtx.makeTranslation((xAt + xC) / 2, H + 0.1, 0));
-    }
-    T.lamps3 = { fx: xF + 0.05, rx: xR - 0.05, y: fy, ty: T.tail === 'wagon' || T.tail === 'van' ? sill + 0.5 : T.deckR - 0.15, w: fz - 0.04 };
-    return finishGeo(P, Cc, Pt, RM, GL);
-  }
-  function finishGeo(P, Cc, Pt, RM, GL) {
-    var g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
-    g.setAttribute('aPaint', new THREE.Float32BufferAttribute(Pt, 1));
-    g.setAttribute('aRM', new THREE.Float32BufferAttribute(RM, 2));
-    g.setAttribute('glow', new THREE.Float32BufferAttribute(GL, 1));
-    g.computeVertexNormals();
-    return g;
-  }
-  /* boxy vehicles: the bus and the truck, built from boxes and a few panels */
-  function buildBoxVehicle(T) {
-    var P = [], Cc = [], Pt = [], RM = [], GL = [], mtx = new THREE.Matrix4();
-    function addGeo(g, col, pm, ro, me, gl, m) {
-      g = g.index ? g.toNonIndexed() : g; if (m) g.applyMatrix4(m);
-      var p = g.getAttribute('position').array;
-      for (var i = 0; i < p.length; i++) P.push(p[i]);
-      for (i = 0; i < p.length / 3; i++) { Cc.push(col.r, col.g, col.b); Pt.push(pm); RM.push(ro, me); GL.push(gl || 0); }
-    }
-    var L = T.L, Wd = T.W, white = new THREE.Color(1, 1, 1);
-    if (T.bus) {
-      addGeo(new THREE.BoxGeometry(L, 1.25, Wd), white, 1, 0.35, 0.1, 0, mtx.makeTranslation(0, 0.95, 0));
-      addGeo(new THREE.BoxGeometry(L - 0.1, 0.95, Wd - 0.02), cGlass, 0, 0.06, 0, 0, mtx.makeTranslation(-0.05, 2.05, 0));
-      addGeo(new THREE.BoxGeometry(L, 0.32, Wd), C('#e9e4d4'), 0, 0.4, 0, 0, mtx.makeTranslation(0, 2.68, 0));
-      addGeo(new THREE.BoxGeometry(L - 0.4, 0.06, Wd - 0.3), C('#cfcac0'), 0, 0.6, 0, 0, mtx.makeTranslation(0, 2.87, 0));
-      for (var k = 0; k < 9; k++) addGeo(new THREE.BoxGeometry(0.1, 0.92, Wd + 0.01), C('#e9e4d4'), 0, 0.4, 0, 0, mtx.makeTranslation(-L / 2 + 1.2 + k * 1.15, 2.05, 0));
-      addGeo(new THREE.BoxGeometry(0.4, 0.3, 1.6), C('#101010'), 0, 0.5, 0, 0, mtx.makeTranslation(L / 2 - 0.15, 2.55, 0));
-      [[L / 2 - 2.3, 0.5], [-L / 2 + 2.6, 0.5]].forEach(function (a) { [1, -1].forEach(function (sd) { var t = new THREE.CylinderGeometry(a[1], a[1], 0.3, 16); t.rotateX(Math.PI / 2); addGeo(t, cTyre, 0, 0.85, 0, 0, mtx.makeTranslation(a[0], a[1], sd * (Wd / 2 - 0.18))); }); });
-      T.lamps3 = { fx: L / 2 + 0.03, rx: -L / 2 - 0.03, y: 0.55, ty: 0.9, w: Wd / 2 - 0.25 };
-      T.tr = 0.5;
-    } else {
-      addGeo(new THREE.BoxGeometry(1.8, 1.25, Wd), white, 1, 0.35, 0.1, 0, mtx.makeTranslation(L / 2 - 0.9, 1.15, 0));
-      addGeo(new THREE.BoxGeometry(1.4, 0.75, Wd - 0.06), cGlass, 0, 0.05, 0, 0, mtx.makeTranslation(L / 2 - 0.85, 2.1, 0));
-      addGeo(new THREE.BoxGeometry(1.75, 0.12, Wd), white, 1, 0.35, 0.1, 0, mtx.makeTranslation(L / 2 - 0.95, 2.52, 0));
-      addGeo(new THREE.BoxGeometry(L - 2.0, 2.4, Wd + 0.05), C('#dedbd2'), 0, 0.5, 0.2, 0, mtx.makeTranslation(-1.0, 1.95, 0));
-      addGeo(new THREE.BoxGeometry(L, 0.25, 0.9), cUnder, 0, 0.9, 0, 0, mtx.makeTranslation(0, 0.55, 0));
-      [[L / 2 - 1.0, 0.45], [-L / 2 + 1.5, 0.45]].forEach(function (a) { [1, -1].forEach(function (sd) { var t = new THREE.CylinderGeometry(a[1], a[1], 0.28, 16); t.rotateX(Math.PI / 2); addGeo(t, cTyre, 0, 0.85, 0, 0, mtx.makeTranslation(a[0], a[1], sd * (Wd / 2 - 0.2))); }); });
-      T.lamps3 = { fx: L / 2 + 0.03, rx: -L / 2 - 0.03, y: 0.85, ty: 0.85, w: Wd / 2 - 0.25 };
-      T.tr = 0.45;
-    }
-    [1, -1].forEach(function (sd) {
-      var hl = new THREE.CircleGeometry(0.11, 12); hl.rotateY(Math.PI / 2); addGeo(hl, cHead, 0, 0.1, 0, 1, mtx.makeTranslation(L / 2 + 0.02, T.lamps3.y, sd * T.lamps3.w));
-      var tl = new THREE.PlaneGeometry(0.2, 0.28); tl.rotateY(-Math.PI / 2); addGeo(tl, cTail, 0, 0.3, 0, 2, mtx.makeTranslation(-L / 2 - 0.03, T.lamps3.ty, sd * T.lamps3.w));
-    });
-    return finishGeo(P, Cc, Pt, RM, GL);
-  }
-  var carMat = litMaterial(std({ vertexColors: true, roughness: 0.4, metalness: 0.1, envMapIntensity: 1.1 }), {
+  /* v12: the vehicle types and their bodies are built in d0_models.js (buildTrafficModel) */
+  var carMat = litMaterial(std({ vertexColors: true, roughness: 0.4, metalness: 0.1, envMapIntensity: 1.1, side: THREE.DoubleSide }), {
     key: 'eracar', vhead: 'attribute float glow; attribute float aPaint; attribute vec2 aRM; varying float vGlow; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM;',
     fhead: 'varying float vGlow; varying vec2 vRM;\n',
-    color: 'diffuseColor.rgb *= 1.0 - 0.1 * uWet;',
+    color: 'diffuseColor.rgb *= 1.0 - 0.1 * uWet; if (!gl_FrontFacing) diffuseColor.rgb *= 0.12;',
     rough: 'roughnessFactor = vRM.x; metalnessFactor = vRM.y;',
     pre: 'gl_FragColor.rgb += (vGlow > 0.5 && vGlow < 1.5 ? vec3(1.0, 0.9, 0.7) * 3.0 : vGlow > 1.5 && vGlow < 2.5 ? vec3(1.6, 0.05, 0.03) : vGlow > 2.5 ? vec3(1.2, 0.6, 0.05) * 0.8 : vec3(0.0)) * uNight;'
   });
@@ -3532,15 +3795,22 @@
     };
   })();
   var TRAFFIC = 140, others = [], typeMeshes = [], typeW = [];
+  /* glass: tinted, a little see-through, and glossy enough to pick up the sky */
+  var carGlassMat = litMaterial(std({ color: C('#2a3a42'), roughness: 0.04, metalness: 0.3, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.6 }), { key: 'carglass' });
   TYPES.forEach(function (T, ti) {
-    var geo = T.bus || T.truck ? buildBoxVehicle(T) : buildEraCar(T);
+    /* two levels of detail: the full body near the camera, a lighter one further off */
+    var geoF = buildTrafficModel(T, true), geo = buildTrafficModel(T, false);
     T.lamps = T.lamps3;
     var maxN = T.bus ? 6 : T.truck ? 8 : 24;
-    var im = new THREE.InstancedMesh(geo, carMat, maxN);
-    for (var q = 0; q < maxN; q++) im.setColorAt(q, (T.era >= 78 ? PAL80 : PAL70)[q % (T.era >= 78 ? PAL80.length : PAL70.length)]);
-    im.count = 0; im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true;
-    scene.add(im);
-    typeMeshes.push({ T: T, paint: im, max: maxN, used: 0 });
+    function inst(g, mat, n, shadow) {
+      var m = new THREE.InstancedMesh(g, mat, n);
+      if (mat === carMat) for (var q = 0; q < n; q++) m.setColorAt(q, PAL70[0]);
+      m.count = 0; m.frustumCulled = false; m.castShadow = shadow; m.receiveShadow = shadow && mat === carMat;
+      if (mat !== carMat) m.renderOrder = 3;
+      scene.add(m); return m;
+    }
+    typeMeshes.push({ T: T, paint: inst(geo.body, carMat, maxN, true), glass: inst(geo.glass, carGlassMat, maxN, false),
+                      paintF: inst(geoF.body, carMat, maxN, false), glassF: inst(geoF.glass, carGlassMat, maxN, false), max: maxN, used: 0, usedF: 0 });
     typeW.push(T.w);
   });
   function pickType(rnd) {
@@ -3556,11 +3826,12 @@
   }
   for (var oi = 0; oi < TRAFFIC; oi++) {
     var tix = pickType(hash(oi, 77, 1));
-    others.push({ type: tix, i: -1, t: 0, dir: 1, v: 0, lane: hash(oi, 9, 2) > 0.5 ? 1 : -1, k: 0.72 + 0.28 * hash(oi, 5, 5), x: 0, z: 0, y: 0, h: 0, pitch: 0,
+    others.push({ type: tix, i: -1, t: 0, dir: 1, v: 0, lane: hash(oi, 9, 2) > 0.5 ? 1 : -1, book: -1, nx: -1, nxV: -1, fromV: -1, wait: 0, ghost: 0, stuck: 0, k: 0.72 + 0.28 * hash(oi, 5, 5), x: 0, z: 0, y: 0, h: 0, pitch: 0,
                   col: vehColour(TYPES[tix], (oi * 7 + 3) | 0), braking: false, stun: 0, bob: hash(oi, 3, 9) * 6 });
   }
   function allowed(o, e) { var T = TYPES[o.type]; return !(ECL[e] > 6 || (T.bus && ECL[e] > 3) || (T.truck && ECL[e] > 5)); }
   function spawnOther(o, near) {
+    release(o);
     for (var tries = 0; tries < 24; tries++) {
       var a = Math.random() * Math.PI * 2, r = (near ? 30 : 170) + Math.random() * (near ? 260 : 230);
       var cx = ((car.x + Math.cos(a) * r + HALF) / GC) | 0, cz = ((car.z + Math.sin(a) * r + HALF) / GC) | 0;
@@ -3571,13 +3842,24 @@
       if (!allowed(o, e)) continue;
       if (ECL[e] >= 6 && Math.random() < 0.6) continue;   /* most traffic keeps to the through roads */
       if (Math.hypot(PX[i] - car.x, PZ[i] - car.z) < 35) continue;
-      o.i = i; o.t = 0; o.dir = (EF[e] & 1) ? 1 : (Math.random() < 0.5 ? 1 : -1); o.v = ESP[e] / 3.6 * o.k * 0.7; o.stun = 0;
-      o.h = Math.atan2(-(PZ[i + 1] - PZ[i]) * o.dir, (PX[i + 1] - PX[i]) * o.dir);
+      var dir = (EF[e] & 1) ? 1 : (Math.random() < 0.5 ? 1 : -1), si = o.i, st = o.t, sdr = o.dir;
+      o.i = i; o.t = 0; o.dir = dir; placeOther(o, e);
+      /* v12: never appear on top of another car, or within a car length of one */
+      var clear = true, T = TYPES[o.type];
+      for (var k = 0; k < others.length && clear; k++) {
+        var p = others[k];
+        if (p === o || p.i < 0) continue;
+        if (Math.hypot(p.x - o.nxp, p.z - o.nzp) < (T.L + TYPES[p.type].L) / 2 + 6) clear = false;
+      }
+      if (!clear) { o.i = si; o.t = st; o.dir = sdr; continue; }
+      o.v = ESP[e] / 3.6 * o.k * 0.7; o.stun = 0; o.book = -1; o.nx = -1; o.nxV = -1; o.fromV = -1; o.wait = 0; o.ghost = 0; o.stuck = 0;
+      o.h = o.hy; o.x = o.nxp; o.z = o.nzp; o.y = PH[i];
       return;
     }
     o.i = -1;
   }
-  function nextEdge(o, v, from) {
+  /* v12: where a car goes next is chosen as it nears the end of a road, so a junction can be booked for that one movement */
+  function pickNext(o, v, from) {
     var opts = [], i;
     for (i = VAS[v]; i < VAS[v + 1]; i++) {
       var f = VAI[i] >> 1, end = VAI[i] & 1;
@@ -3587,42 +3869,118 @@
       if (!allowed(o, f) && Math.random() < 0.85 && VAS[v + 1] - VAS[v] > 2) continue;
       opts.push(VAI[i]);
     }
-    if (!opts.length) return false;
-    var pick = opts[(Math.random() * opts.length) | 0], f2 = pick >> 1;
+    return opts.length ? opts[(Math.random() * opts.length) | 0] : -1;
+  }
+  function nextEdge(o, v, from) {
+    var pick = o.nx >= 0 && o.nxV === v ? o.nx : pickNext(o, v, from);
+    o.nx = -1; o.nxV = -1;
+    if (pick < 0) return false;
+    var f2 = pick >> 1;
     if (pick & 1) { o.i = ES[f2 + 1] - 2; o.t = PL[o.i + 1] - PL[o.i]; o.dir = -1; } else { o.i = ES[f2]; o.t = 0; o.dir = 1; }
+    o.fromV = v;
     return true;
   }
+  /* ---------- junction booking ----------
+     A car about to cross a junction books its movement: the line from where it enters (on its own side of the road)
+     to where it leaves. It may go only if no car already in the junction has a movement that crosses or merges with
+     it. Cars coming from the same road follow each other in; opposing cars going straight pass side by side. */
+  var JBOOK = new Map();
+  function laneEnd(e, atEnd, outward, o) {
+    /* a point at the rim of the junction on the left-hand side of the road, for a car leaving (outward) or arriving */
+    var w = EW[e], v = atEnd ? EB[e] : EA[e], p0 = atEnd ? ES[e + 1] - 1 : ES[e], p1 = atEnd ? p0 - 1 : p0 + 1;
+    var dx = PX[p1] - PX[p0], dz = PZ[p1] - PZ[p0], l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;   /* pointing away from the junction */
+    var r = Math.min(VR[v] + 1, PL[ES[e + 1] - 1] * 0.45), sx = outward ? dx : -dx, sz = outward ? dz : -dz;   /* direction of travel */
+    var off = (EF[e] & 1) ? (w >= 7 ? o.lane * w / 4 : 0) : w / 4;
+    return [PX[p0] + dx * r + sz * off, PZ[p0] + dz * r - sx * off, sx, sz];
+  }
+  function segX(a, b, c, d) {
+    function cr(o, p, q) { return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]); }
+    var d1 = cr(c, d, a), d2 = cr(c, d, b), d3 = cr(a, b, c), d4 = cr(a, b, d);
+    return d1 * d2 < 0 && d3 * d4 < 0;
+  }
+  function segD(a, b, c, d) {
+    function pd(p, a, b) { var dx = b[0] - a[0], dz = b[1] - a[1], t = clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1), 0, 1); return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t); }
+    return segX(a, b, c, d) ? 0 : Math.min(pd(a, c, d), pd(b, c, d), pd(c, a, b), pd(d, a, b));
+  }
+  function conflicts(m1, m2) {
+    if (m1.inKey === m2.inKey) return false;            /* same road in: they queue */
+    if (m1.out === m2.out) return true;                 /* both heading into the same road */
+    return segD(m1.a, m1.b, m2.a, m2.b) < 2.4;
+  }
+  function tryBook(o, v, e, atEnd) {
+    if (VAS[v + 1] - VAS[v] < 3) return true;           /* a bend, not a junction */
+    if (o.book === v) return true;
+    if (o.nx < 0 || o.nxV !== v) { o.nx = pickNext(o, v, e); o.nxV = v; }
+    if (o.nx < 0) return true;
+    var oe = o.nx >> 1, oEnd = o.nx & 1, A = laneEnd(e, atEnd, false, o), B = laneEnd(oe, oEnd === 1, true, o);
+    var mv = { car: o, inKey: e * 2 + (atEnd ? 1 : 0), out: oe, a: [A[0], A[1]], b: [B[0], B[1]] };
+    var list = JBOOK.get(v) || [];
+    if (o.wait < 9) for (var k = 0; k < list.length; k++) if (list[k].car !== o && conflicts(mv, list[k])) return false;
+    list.push(mv); JBOOK.set(v, list); o.book = v;
+    return true;
+  }
+  function release(o) {
+    if (o.book < 0) return;
+    var list = JBOOK.get(o.book);
+    if (list) { for (var k = list.length - 1; k >= 0; k--) if (list[k].car === o) list.splice(k, 1); if (!list.length) JBOOK.delete(o.book); }
+    o.book = -1;
+  }
+  /* oriented-box overlap of two traffic cars, grown by a small safety margin */
+  function boxHit(ax, az, ah, al, aw, bx, bz, bh, bl, bw) {
+    return satBoxes(ax, az, ah, al / 2 + 0.35, aw / 2 + 0.15, bx, bz, bh, bl / 2 + 0.35, bw / 2 + 0.15) !== null;
+  }
   var simTime = 0, trafficCount = 90;
+  function placeOther(o, e) {
+    var sl = PL[o.i + 1] - PL[o.i] || 1, w = EW[e];
+    var t = clamp(o.t / sl, 0, 1), dx = (PX[o.i + 1] - PX[o.i]) / sl * o.dir, dz = (PZ[o.i + 1] - PZ[o.i]) / sl * o.dir;
+    /* two-way roads: keep left, at least far enough over that opposing cars pass clear of each other */
+    var off = (EF[e] & 1) ? (w >= 7 ? o.lane * w / 4 : 0) : Math.max(w / 4, 1.25);
+    o.nxp = PX[o.i] + (PX[o.i + 1] - PX[o.i]) * t + dz * off; o.nzp = PZ[o.i] + (PZ[o.i + 1] - PZ[o.i]) * t - dx * off;
+    o.hy = Math.atan2(-dz, dx); o.tt = t; o.sl = sl;
+  }
   function stepTraffic(dt) {
     var q, o;
     for (q = 0; q < others.length; q++) {
       o = others[q];
-      if (q >= Math.round(trafficCount * lifeMul)) { o.i = -1; continue; }
-      if (o.i < 0 || Math.hypot(o.x - car.x, o.z - car.z) > 440) { spawnOther(o, false); if (o.i < 0) continue; }
+      if (q >= Math.round(trafficCount * lifeMul)) { release(o); o.i = -1; continue; }
+      if (o.i < 0 || Math.hypot(o.x - car.x, o.z - car.z) > 440) { release(o); spawnOther(o, false); if (o.i < 0) continue; }
       var e = PE[o.i], a = ES[e], b = ES[e + 1] - 1, sl, T = TYPES[o.type];
       var toEnd = o.dir > 0 ? PL[b] - PL[o.i] - o.t : PL[o.i] + o.t, target = ESP[e] / 3.6 * o.k * (T.bus || T.truck ? 0.85 : 1);
       if (toEnd < 16) target = Math.min(target, 5 + toEnd * 0.4);
-      var vEnd = o.dir > 0 ? EB[e] : EA[e], sig = SIGV.get(vEnd);
+      var vEnd = o.dir > 0 ? EB[e] : EA[e], sig = SIGV.get(vEnd), red = false;
       if (sig) {
         var grp = sig.groupOf.get(e * 2 + (o.dir > 0 ? 1 : 0));
         if (grp !== undefined) {
           var stt = sigState(sig, grp, simTime), stopAt = toEnd - (VR[vEnd] + 5);
-          if (stt === 0 || (stt === 1 && stopAt > 6)) { if (stopAt > -1) target = Math.min(target, Math.max(0, stopAt) * 0.45); }
+          if (stt === 0 || (stt === 1 && stopAt > 6)) { red = true; if (stopAt > -1) target = Math.min(target, Math.max(0, stopAt) * 0.45); }
         }
       }
+      /* book the junction ahead once close to it; wait at its edge if the way through is not clear */
+      var hold = VR[vEnd] + 2.5 + T.L / 2;
+      if (!red && toEnd < hold + 9 && o.book !== vEnd) {
+        if (!tryBook(o, vEnd, e, o.dir > 0)) { target = Math.min(target, Math.max(0, toEnd - hold) * 0.6); o.wait += dt; }
+        else o.wait = 0;
+      }
+      /* let go of the junction behind once the whole car is clear of it */
+      if (o.book >= 0 && o.book !== vEnd && o.fromV === o.book) {
+        var gone = o.dir > 0 ? PL[o.i] + o.t - PL[a] : PL[b] - PL[o.i] - o.t;
+        if (gone > VR[o.book] + T.L + 1) release(o);
+      } else if (o.book >= 0 && o.book !== vEnd && o.fromV !== o.book) release(o);
       var fxo = Math.cos(o.h), fzo = -Math.sin(o.h), myL = T.L;
       function follow(px, pz, pv, ph, pl) {
         var dxp = px - o.x, dzp = pz - o.z, ahead = dxp * fxo + dzp * fzo, side = Math.abs(dxp * fzo - dzp * fxo);
-        if (ahead > 0 && ahead < 26 && side < 2.3) {
+        if (ahead > 0 && ahead < 30 && side < 2.4) {
           var along = Math.max(0, pv * (fxo * Math.cos(ph) - fzo * Math.sin(ph))), gap = ahead - (myL + pl) / 2 - 2.5;
           target = Math.min(target, along + Math.max(0, gap) * 0.55);
         }
       }
       follow(car.x, car.z, car.vx, car.h, 4.3);
-      for (var k2 = 0; k2 < others.length; k2++) if (k2 !== q && others[k2].i >= 0) { var p = others[k2]; if (Math.abs(p.x - o.x) < 26 && Math.abs(p.z - o.z) < 26) follow(p.x, p.z, p.v, p.h, TYPES[p.type].L); }
+      for (var k2 = 0; k2 < others.length; k2++) if (k2 !== q && others[k2].i >= 0) { var p = others[k2]; if (Math.abs(p.x - o.x) < 30 && Math.abs(p.z - o.z) < 30) follow(p.x, p.z, p.v, p.h, TYPES[p.type].L); }
       if (o.stun > 0) { o.stun -= dt; target = 0; }
       o.braking = target < o.v - 0.4;
       o.v += clamp(Math.max(0, target) - o.v, -6.5 * dt, (T.bus || T.truck ? 1.2 : 2.0) * dt);
+      /* move along the road, but only if that leaves the car clear of every car in front of it */
+      var si = o.i, st = o.t, sd = o.dir, sfv = o.fromV;
       o.t += o.dir * o.v * dt;
       var ok = true, guard = 0;
       while (ok && guard++ < 8) {
@@ -3632,36 +3990,58 @@
         else break;
         e = PE[o.i]; a = ES[e]; b = ES[e + 1] - 1;
       }
-      if (!ok) { spawnOther(o, false); continue; }
+      if (!ok) { release(o); spawnOther(o, false); continue; }
+      placeOther(o, e);
+      var nh = o.h + Math.atan2(Math.sin(o.hy - o.h), Math.cos(o.hy - o.h)) * Math.min(1, dt * 6), blocked = false;
+      if (o.ghost > 0) o.ghost -= dt;
+      else for (k2 = 0; k2 < others.length && !blocked; k2++) {
+        if (k2 === q) continue;
+        p = others[k2];
+        if (p.i < 0 || Math.abs(p.x - o.nxp) > 14 || Math.abs(p.z - o.nzp) > 14) continue;
+        var P2 = TYPES[p.type];
+        if (!boxHit(o.nxp, o.nzp, nh, myL, T.W, p.x, p.z, p.h, P2.L, P2.W)) continue;
+        /* only the car behind gives way: the other car's centre is ahead of this one's */
+        if ((p.x - o.x) * Math.cos(nh) - (p.z - o.z) * Math.sin(nh) > -0.5) {
+          blocked = true;
+          /* each in front of the other (bad road shapes can do this): nobody can give way, so ease through sooner */
+          if ((o.x - p.x) * Math.cos(p.h) - (o.z - p.z) * Math.sin(p.h) > -0.5) o.stuck = (o.stuck || 0) + dt * 3;
+        }
+      }
+      if (blocked) {
+        o.i = si; o.t = st; o.dir = sd; o.fromV = sfv; o.v = 0; o.stuck = (o.stuck || 0) + dt;
+        e = PE[o.i];
+        /* a car stuck for long out of sight is moved elsewhere; in sight it eases through rather than freeze forever */
+        if (o.stuck > 7) { if (Math.hypot(o.x - car.x, o.z - car.z) > 90) { release(o); spawnOther(o, false); continue; } o.ghost = 2.5; o.stuck = 0; }
+      } else {
+        o.stuck = 0; o.x = o.nxp; o.z = o.nzp; o.h = nh;
+      }
       sl = PL[o.i + 1] - PL[o.i] || 1;
-      var t = clamp(o.t / sl, 0, 1), dx = (PX[o.i + 1] - PX[o.i]) / sl * o.dir, dz = (PZ[o.i + 1] - PZ[o.i]) / sl * o.dir;
-      var w = EW[e], off = (EF[e] & 1) ? (w >= 7 ? o.lane * w / 4 : 0) : w / 4;
-      o.x = PX[o.i] + (PX[o.i + 1] - PX[o.i]) * t + dz * off; o.z = PZ[o.i] + (PZ[o.i + 1] - PZ[o.i]) * t - dx * off;
-      var hy = Math.atan2(-dz, dx), dh = Math.atan2(Math.sin(hy - o.h), Math.cos(hy - o.h));
-      o.h += dh * Math.min(1, dt * 6);
+      var t = clamp(o.t / sl, 0, 1);
       o.y = PH[o.i] + (PH[o.i + 1] - PH[o.i]) * t + 0.02;
       var pt = Math.atan2((PH[o.i + 1] - PH[o.i]) * o.dir, sl) + clamp(-(target - o.v) * 0.004, -0.02, 0.02);
       o.pitch += (pt - o.pitch) * Math.min(1, dt * 5);
     }
-    typeMeshes.forEach(function (tm) { tm.used = 0; });
+    typeMeshes.forEach(function (tm) { tm.used = 0; tm.usedF = 0; });
     var nb = 0;
     for (q = 0; q < others.length; q++) {
       o = others[q];
       if (o.i < 0) continue;
-      var tmz = typeMeshes[o.type];
-      if (tmz.used >= tmz.max) continue;
+      var tmz = typeMeshes[o.type], near = Math.hypot(o.x - camera.position.x, o.z - camera.position.z) < 75;
+      if (near ? tmz.used >= tmz.max : tmz.usedF >= tmz.max) continue;
       o.bob += dt * (1 + o.v * 0.4);
       qtmp.setFromEuler(eTmp.set(Math.sin(o.bob * 1.7) * 0.004 * Math.min(1, o.v / 5), o.h, o.pitch, 'YZX'));
       mtmp.compose(vtmp.set(o.x, o.y + Math.sin(o.bob * 2.3) * 0.006, o.z), qtmp, stmp);
-      tmz.paint.setMatrixAt(tmz.used, mtmp);
-      tmz.paint.setColorAt(tmz.used, o.col);
-      o.slot = tmz.used; tmz.used++;
+      if (near) { tmz.paint.setMatrixAt(tmz.used, mtmp); tmz.glass.setMatrixAt(tmz.used, mtmp); tmz.paint.setColorAt(tmz.used, o.col); o.slot = tmz.used; tmz.used++; }
+      else { tmz.paintF.setMatrixAt(tmz.usedF, mtmp); tmz.glassF.setMatrixAt(tmz.usedF, mtmp); tmz.paintF.setColorAt(tmz.usedF, o.col); o.slot = tmz.usedF; tmz.usedF++; }
       blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7);
     }
     typeMeshes.forEach(function (tm) {
-      tm.paint.count = tm.used;
-      tm.paint.instanceMatrix.needsUpdate = true;
+      tm.paint.count = tm.used; tm.paint.instanceMatrix.needsUpdate = true;
+      tm.glass.count = tm.used; tm.glass.instanceMatrix.needsUpdate = true;
       if (tm.paint.instanceColor) tm.paint.instanceColor.needsUpdate = true;
+      tm.paintF.count = tm.usedF; tm.paintF.instanceMatrix.needsUpdate = true;
+      tm.glassF.count = tm.usedF; tm.glassF.instanceMatrix.needsUpdate = true;
+      if (tm.paintF.instanceColor) tm.paintF.instanceColor.needsUpdate = true;
     });
     blobUsed.cars = nb;
   }
@@ -3709,7 +4089,8 @@
           var lx = -s * Lm.w * sd, lz = -c * Lm.w * sd;
           put(o.x + c * Lm.fx + lx, o.y + Lm.y, o.z - s * Lm.fx + lz, 1.0, 0.86, 0.6, 1.3);
           var br = o.braking ? 1.0 : 0.45;
-          put(o.x + c * Lm.rx + lx, o.y + Lm.ty, o.z - s * Lm.rx + lz, br, 0.04, 0.02, o.braking ? 1.1 : 0.7);
+          var rlx = -s * (Lm.w2 || Lm.w) * sd, rlz = -c * (Lm.w2 || Lm.w) * sd;
+          put(o.x + c * Lm.rx + rlx, o.y + Lm.ty, o.z - s * Lm.rx + rlz, br, 0.04, 0.02, o.braking ? 1.1 : 0.7);
         }
       }
       carG.updateMatrixWorld();
@@ -6044,6 +6425,8 @@
         } }
       return { bumpMeanCm: +(100 * sum / n).toFixed(2), bumpMaxCm: +(100 * mx).toFixed(1), over15cm: big, steeper30pct: steep, n: n };
     }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, finalPass: finalPass, setCam: setCam, cands: groundCands, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); }, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
+    sat: satBoxes, simTraffic: function (n, dt) { for (var k = 0; k < n; k++) { simTime += dt; updateSignals(simTime); stepTraffic(dt); } },
+    trafficOverlaps: function () { var n = 0, list = []; for (var a = 0; a < others.length; a++) for (var b = a + 1; b < others.length; b++) { var A = others[a], B = others[b]; if (A.i < 0 || B.i < 0 || Math.abs(A.x - B.x) > 14 || Math.abs(A.z - B.z) > 14) continue; var TA = TYPES[A.type], TB = TYPES[B.type]; var r = satBoxes(A.x, A.z, A.h, TA.L / 2, TA.W / 2, B.x, B.z, B.h, TB.L / 2, TB.W / 2); if (r && r[0] > 0.05) { n++; if (list.length < 6) list.push([Math.round(A.x), Math.round(A.z), +r[0].toFixed(2), A.ghost > 0 || B.ghost > 0]); } } return { n: n, list: list, active: others.filter(function (o) { return o.i >= 0; }).length, moving: others.filter(function (o) { return o.i >= 0 && o.v > 1; }).length }; },
     sound: Sound, bld: function () { return BLD; }, onRoadArea: onRoadArea, onCw: onCarriageway,
     tH: function (x, z, c) { return padAdjust(x, z, terrainH(x, z, c)); },
     stats: function () { return { edges: NE, points: PX ? PX.length : 0, buildings: BLD ? BLD.N : 0, signals: SIGS.length, chunks: chunks.size, queue: queue.length, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; } };
