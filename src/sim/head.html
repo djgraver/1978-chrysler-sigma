@@ -1,3 +1,5 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
 <title>1978 Chrysler Sigma</title>
 <meta name="claude:search" content="A 3D driving game set in 1970s Hobart, Tasmania, where you drive an orange 1978 Chrysler Sigma through real streets, suburbs and up the mountain. A quiet, sad art game of five errands as the sky turns white and the world winds down, with low-poly buildings, traffic, pedestrians, weather, a synthesised radio and a 70s driver at the wheel.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -118,6 +120,9 @@
   .caption.on { opacity: 1; }
   .caplab { display: block; font: 600 9.5px/1.2 var(--display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--mustard); margin-bottom: 3px; }
   #capTxt { font: italic 15px/1.35 'EB Garamond', Georgia, serif; }
+  #bookTxt { font: 13px/1.4 Inter, system-ui, sans-serif; }
+  .help { pointer-events: none !important; transition: opacity 0.4s; }
+  body.bookheld .help { opacity: 0; }
   @media (max-width: 900px) { .caption { top: auto; bottom: calc(176px + env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 32px); } }
   @media (pointer: coarse) { .caption { top: auto; bottom: calc(250px + env(safe-area-inset-bottom, 0px)); max-width: calc(100vw - 32px); } }
   body.cine .hud, body.cine .gaugebox, body.cine .prompt, body.cine .pads, body.cine .caption { opacity: 0 !important; pointer-events: none !important; transition: opacity 2s; }
@@ -158,6 +163,7 @@
     <div class="qhint" id="qHint"></div>
   </div>
 </div>
+<div class="panel caption" id="bookHint" hidden><span class="caplab">Street directory</span><span id="bookTxt">It is in your left hand. Click it to read it, drag to move it, scroll to bring it closer, click a page to turn it. Click the road to lower it, B to put it down.</span></div>
 <div class="panel caption" id="caption" hidden aria-live="polite"><span class="caplab">From a radio somewhere</span><span id="capTxt"></span></div>
 <div class="scene" id="scene" hidden role="dialog" aria-modal="false" aria-labelledby="sceneHead">
   <div class="bar top"></div><div class="bar bot"></div>
@@ -259,7 +265,7 @@
 </div>
 
 <div class="hud bl">
-  <div class="panel help"><b>W A S D</b> or <b>arrows</b> drive &middot; <b>Space</b> handbrake &middot; <b>C</b> view &middot; <b>R</b> back on road &middot; <b>F</b> fill up at a pump &middot; <b>M</b> radio &middot; <b>N</b> next station &middot; drag to look</div>
+  <div class="panel help"><b>W A S D</b> or <b>arrows</b> drive &middot; <b>Space</b> handbrake &middot; <b>C</b> view &middot; <b>B</b> map book &middot; <b>R</b> back on road &middot; <b>F</b> fill up at a pump &middot; <b>M</b> radio &middot; <b>N</b> next station &middot; drag to look</div>
   <div class="credit">Streets and buildings &copy; OpenStreetMap contributors &middot; Heights: Mapzen terrain tiles &middot; Tree cover and water: Sentinel-2 cloudless by EOX (Copernicus Sentinel data 2016)</div>
 </div>
 

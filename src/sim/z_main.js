@@ -151,6 +151,7 @@
     if (ev.target && /SELECT|INPUT|TEXTAREA/.test(ev.target.tagName)) return;
     keys[ev.code] = true;
     if (ev.code === 'KeyC') setCam(camMode ? 0 : 1);
+    MapBook.key(ev.code);
     if (ev.code === 'KeyR') placeOnRoad(car.x, car.z);
     if (ev.code === 'KeyM') Radio.toggle();
     if (ev.code === 'KeyN') Radio.seek(1);
@@ -161,16 +162,27 @@
   window.addEventListener('keyup', function (ev) { keys[ev.code] = false; });
   window.addEventListener('blur', function () { for (var k in keys) keys[k] = false; });
   window.addEventListener('pointerdown', function () { Sound.wake(); }, true);
-  canvas.addEventListener('pointerdown', function (ev) { orbit.drag = true; orbit.px = ev.clientX; orbit.py = ev.clientY; canvas.setPointerCapture(ev.pointerId); canvas.focus(); });
+  /* v12: in the driver's seat the street directory takes the mouse first; a click on the road puts it down */
+  var downAt = null;
+  canvas.addEventListener('pointerdown', function (ev) {
+    canvas.setPointerCapture(ev.pointerId); canvas.focus();
+    if (camMode === 1 && MapBook.down(ev)) return;
+    orbit.drag = true; orbit.px = ev.clientX; orbit.py = ev.clientY; downAt = [ev.clientX, ev.clientY];
+  });
   canvas.addEventListener('pointermove', function (ev) {
+    if (MapBook.move(ev)) return;
     if (!orbit.drag) return;
     orbit.yaw -= (ev.clientX - orbit.px) * 0.006; orbit.pitch += (ev.clientY - orbit.py) * 0.004;
     orbit.pitch = clamp(orbit.pitch, -0.22, 1.1); if (camMode) orbit.yaw = clamp(orbit.yaw, -1.2, 1.2);
     orbit.px = ev.clientX; orbit.py = ev.clientY; orbit.idle = 0;
   });
-  function endDrag() { orbit.drag = false; orbit.idle = 0; }
+  function endDrag(ev) {
+    if (MapBook.up(ev)) return;
+    if (orbit.drag && downAt && ev && ev.type === 'pointerup' && Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) < 5) MapBook.away();
+    orbit.drag = false; orbit.idle = 0; downAt = null;
+  }
   canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
-  canvas.addEventListener('wheel', function (ev) { camDist = clamp(camDist * (ev.deltaY > 0 ? 1.1 : 0.9), 4.5, 60); ev.preventDefault(); }, { passive: false });
+  canvas.addEventListener('wheel', function (ev) { if (camMode === 1) { MapBook.wheel(ev); ev.preventDefault(); return; } camDist = clamp(camDist * (ev.deltaY > 0 ? 1.1 : 0.9), 4.5, 60); ev.preventDefault(); }, { passive: false });
   [['tl', 'l'], ['tr', 'r'], ['tg', 'g'], ['tb', 'b']].forEach(function (p) {
     var el = $(p[0]);
     function set(v) { return function (ev) { touch[p[1]] = v; el.classList.toggle('on', !!v); ev.preventDefault(); }; }
@@ -376,6 +388,7 @@
     stepPeds(dt);
     finishBlobs();
     Sound.update(dt);
+    MapBook.update(dt);
     stepQuest(dt);
     updateSignals(simTime);
     if (Math.hypot(car.x - lastPlan.x, car.z - lastPlan.z) > 14 || (pending && !queue.length)) { plan(car.x, car.z); pending = false; }
@@ -433,7 +446,7 @@
           if (i > a && PL[i] - PL[i - 1] > 0.5 && Math.abs(PH[i] - PH[i - 1]) / (PL[i] - PL[i - 1]) > 0.3) steep++;
         } }
       return { bumpMeanCm: +(100 * sum / n).toFixed(2), bumpMaxCm: +(100 * mx).toFixed(1), over15cm: big, steeper30pct: steep, n: n };
-    }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, finalPass: finalPass, setCam: setCam, cands: groundCands, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); }, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
+    }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, book: MapBook, finalPass: finalPass, setCam: setCam, cands: groundCands, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); }, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
     jn: function () { return JN; }, roadAudit: function (every) {
       /* v12: checks run over every road. Heights: bumps along a road, steps where a road meets a junction, land showing
          through a road or a footpath. Footpaths: urban streets whose footpaths stop and start between blocks. */

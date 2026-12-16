@@ -202,7 +202,7 @@
       hx.subVectors(Hc, el).normalize(); hz.copy(tangent).addScaledVector(hx, -tangent.dot(hx)).normalize(); hy.crossVectors(hz, hx);
       hm.makeBasis(hx, hy, hz); hand.quaternion.setFromRotationMatrix(hm);
     }
-    var tang = new THREE.Vector3();
+    var tang = new THREE.Vector3(), bkP = new THREE.Vector3(), bkT = new THREE.Vector3();
     var state = { look: 0, glance: 0, glanceT: 3, slump: 0, breath: 0, alive: 1 };
     function update(dt, camMode) {
       state.breath += dt * (state.alive > 0.5 ? 1.6 : 1.6 * state.alive + 0.05);
@@ -226,6 +226,8 @@
         hd.copy(C0).addScaledVector(U, Math.cos(phi) * RIM).addScaledVector(Wv, Math.sin(phi) * RIM);
         tang.copy(U).multiplyScalar(-Math.sin(phi)).addScaledVector(Wv, Math.cos(phi));
         lap.set(0.2, 0.72, Z + sd * 0.09);
+        /* v12: in the driver's seat the left hand holds the street directory */
+        if (sd < 0) { var bw = MapBook.grip(bkP, bkT); if (bw > 0) { hd.lerp(bkP, bw); tang.lerp(bkT, bw).normalize(); } }
         hd.lerp(lap, sl);
         solve(sh, hd, sd, A[1], A[2], A[3], A[4], A[5], tang);
       });

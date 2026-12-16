@@ -165,9 +165,18 @@
       }
       lastImpact = car.impact;
     }
+    /* v12: a page of the street directory turning: a short brush of filtered noise */
+    function page() {
+      if (!ctx || !N.nb || !on) return;
+      var s = ctx.createBufferSource(); s.buffer = N.nb;
+      var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2600 + Math.random() * 1400; f.Q.value = 0.7;
+      var g = ctx.createGain(), t = ctx.currentTime;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.06); g.gain.exponentialRampToValueAtTime(0.05, t + 0.22); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+      s.connect(f); f.connect(g); g.connect(N.master); s.start(t, Math.random() * 1.5); s.stop(t + 0.45);
+    }
     function toggle() { on = !on; if (on && !started) start(); if (ctx && on && ctx.state === 'suspended') ctx.resume(); if (N.master) set(N.master.gain, on ? 0.9 : 0, 0.05); return on; }
     function wake() { if (!started) start(); else if (ctx && ctx.state === 'suspended') ctx.resume(); }
-    return { start: start, update: update, toggle: toggle, wake: wake, isOn: function () { return on; },
+    return { start: start, update: update, toggle: toggle, wake: wake, page: page, isOn: function () { return on; },
              heart: function (bpm, v) { heartBpm = bpm; if (v !== undefined) heartVol = v; }, drone: drone,
              engineMute: function (m) { if (N.master) set(N.master.gain, on ? (m ? 0.35 : 0.9) : 0, 1.5); } };
   })();
