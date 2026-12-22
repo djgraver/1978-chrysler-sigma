@@ -83,7 +83,7 @@
   var WALLMAT = [3, 3, 1, 1, 1, 2, 2, 2, 2, 4, 1, 4, 4, 12, 12, 1, 1, 2];
   var ROOFMAT = [21, 21, 21, 20, 20, 20, 20, 20, 20, 22, 21, 22, 21, 21, 23, 20];
   var cPicket = C('#e9e6dc'), cPaling = C('#8a7b66'), cVerPost = C('#e6e2d6'), cBrickF = C('#9a5a42');
-  function buildBuildings(group, jx, jz, detail) {
+  function* buildBuildings(group, jx, jz, detail) {
     if (!BLD || jx < 0 || jz < 0 || jx >= 240 || jz >= 240) return null;
     var t = jz * 240 + jx, b0 = BLD.TS[t], b1 = BLD.TS[t + 1];
     var ox = -HALF + jx * 256, oz = -HALF + jz * 256, occ = detail === 2 ? new Uint8Array(128 * 128) : null;
@@ -134,8 +134,10 @@
       if (PARKED.size > 400) PARKED.delete(PARKED.keys().next().value);
     }
     function occAt(x, z) { var gx = ((x - ox) / 2) | 0, gz = ((z - oz) / 2) | 0; return x < ox || z < oz || gx > 127 || gz > 127 ? 2 : occ[gz * 128 + gx]; }
+    if (occ) yield;
     var Z0 = [0, 0, 0], wcol = new THREE.Color(), rcol = new THREE.Color();
     for (var b = b0; b < b1; b++) {
+      if (occ && (b - b0) % 6 === 5) yield;
       if (BLD_SKIP.has(b)) continue;
       var n = BLD.BN[b], off = BLD.BO[b], pts = [], i;
       for (i = 0; i < n; i++) pts.push([ox + BLD.V[off + i * 2] / 10, oz + BLD.V[off + i * 2 + 1] / 10]);
@@ -356,6 +358,7 @@
         }
       }
     }
+    if (occ) yield;
     if (P.length) {
       var g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
@@ -468,7 +471,7 @@
     }
   }
   var tcol = new THREE.Color();
-  function buildTrees(group, x0, z0, size, detail, occ, jx, jz) {
+  function* buildTrees(group, x0, z0, size, detail, occ, jx, jz) {
     var L = [[], [], [], []], urb = urbanAt(x0 + size / 2, z0 + size / 2), i, j, q;
     function free(x, z, pad) {
       if (landAt(LW, x, z)) return false;
@@ -501,6 +504,7 @@
         put(mk < 0.5 ? 1 : mk < 0.8 ? 0 : mk < 0.9 ? 2 : 3, mapped[q], mapped[q + 1], 0.8 + hash(q, t, 5) * 0.45);
       }
       for (j = 0; j < 13; j++) for (i = 0; i < 13; i++) {
+        if (i === 0 && j % 3 === 2) yield;
         var cx = x0 + i * 20 + 10, cz = z0 + j * 20 + 10, dd = treeCover(cx, cz), hgt = demH(cx, cz);
         var n = Math.floor(dd * dd * 5.5 + hash(i + jx * 13, j + jz * 13, 1));
         var yard = urb >= 40 && dd < 0.45 && hash(i + jx * 13, j + jz * 13, 2) < 0.42 ? 1 : 0;
@@ -515,6 +519,7 @@
           put(kind, px, pz, s);
         }
       }
+      yield;
       /* street trees in the footpath */
       if (urb >= 40) {
         var gx0 = clamp(((x0 + HALF) / GC) | 0, 0, GN - 1), gz0 = clamp(((z0 + HALF) / GC) | 0, 0, GN - 1), id = ++stampId;

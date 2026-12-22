@@ -55,17 +55,22 @@
     activeSigs.clear();
     chunks.forEach(function (c) { if (c.group && c.group.visible && c.L === 2) (c.group.userData.sigs || []).forEach(function (s) { activeSigs.add(s); }); });
     queue = queue.filter(function (c) { return chunks.get(c.key) === c && frameNo - c.used < 3; });
-    chunks.forEach(function (c) { if (!c.group && queue.indexOf(c) < 0) c.queued = false; });
+    chunks.forEach(function (c) { if (!c.group && !(job && job.c === c) && queue.indexOf(c) < 0) c.queued = false; });
     queue.sort(function (p, q) { return (q.d + (q.L === 2 ? 0 : 150)) - (p.d + (p.L === 2 ? 0 : 150)); });
     lastPlan.x = x; lastPlan.z = z;
   }
+  var job = null;      /* the tile being built, a step at a time */
   function buildSome(ms) {
     var t0 = performance.now(), n = 0;
-    while (queue.length && (n === 0 || performance.now() - t0 < ms)) {
-      var c = queue.pop(); c.queued = false;
-      if (c.group || chunks.get(c.key) !== c) continue;
-      c.group = buildChunk(c.L, c.ix, c.iz, c.hi); c.group.visible = false;
-      world.add(c.group); n++;
+    while ((job || queue.length) && (n === 0 || performance.now() - t0 < ms)) {
+      if (!job) {
+        var c = queue.pop(); c.queued = false;
+        if (c.group || chunks.get(c.key) !== c) continue;
+        job = { c: c, run: buildChunk(c.L, c.ix, c.iz, c.hi) };
+      }
+      if (chunks.get(job.c.key) !== job.c) { job = null; continue; }      /* driven out of range meanwhile */
+      var step = job.run.next(); n++;
+      if (step.done) { job.c.group = step.value; job.c.group.visible = false; world.add(job.c.group); job = null; }
     }
     return n;
   }
@@ -166,7 +171,7 @@
   /* v12: in the driver's seat the street directory takes the mouse first; a click on the road puts it down */
   var downAt = null;
   canvas.addEventListener('pointerdown', function (ev) {
-    canvas.setPointerCapture(ev.pointerId); canvas.focus();
+    canvas.setPointerCapture(ev.pointerId); canvas.focus({ preventScroll: true });
     if (camMode === 1 && MapBook.down(ev)) return;
     orbit.drag = true; orbit.px = ev.clientX; orbit.py = ev.clientY; downAt = [ev.clientX, ev.clientY];
   });
@@ -191,8 +196,8 @@
     el.addEventListener('pointercancel', set(0)); el.addEventListener('pointerleave', set(0));
     el.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
   });
-  $('camBtn').addEventListener('click', function () { setCam(camMode ? 0 : 1); canvas.focus(); });
-  $('resetBtn').addEventListener('click', function () { placeOnRoad(car.x, car.z); canvas.focus(); });
+  $('camBtn').addEventListener('click', function () { setCam(camMode ? 0 : 1); canvas.focus({ preventScroll: true }); });
+  $('resetBtn').addEventListener('click', function () { placeOnRoad(car.x, car.z); canvas.focus({ preventScroll: true }); });
   var LAT0 = -42.8826, LON0 = 147.3290, KN = 6371000 * Math.PI / 180, KX = KN * Math.cos(LAT0 * Math.PI / 180);
   var PLACES = [['Hobart city centre', -42.8826, 147.3290], ['Battery Point', -42.8895, 147.3330], ['Salamanca Place', -42.8868, 147.3315], ['Tasman Bridge', -42.8672, 147.3395],
                 ['kunanyi / Mt Wellington summit', -42.8958, 147.2372], ['The Springs, Pinnacle Road', -42.8975, 147.2615], ['Sandy Bay', -42.9015, 147.3330], ['North Hobart', -42.8700, 147.3170],
@@ -203,7 +208,7 @@
   $('places').addEventListener('change', function () {
     var p = PLACES[+this.value];
     placeOnRoad((p[2] - LON0) * KX, -(p[1] - LAT0) * KN);
-    needWarm = true; canvas.focus();
+    needWarm = true; canvas.focus({ preventScroll: true });
   });
   /* time, weather and film controls */
   function hhmm(h) { var m = Math.round(h * 60) % 1440; return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2); }
@@ -239,7 +244,7 @@
   $('fuelSel').addEventListener('change', function () { fuelFactor = +this.value; });
   $('pedSel').addEventListener('change', function () { pedCount = +this.value; });
   $('shadowSel').addEventListener('change', function () { setShadows(+this.value); film.ao = +this.value > 0; });
-  $('soundBtn').addEventListener('click', function () { var on = Sound.toggle(); this.setAttribute('aria-pressed', String(on)); this.textContent = on ? 'Sound on' : 'Sound off'; canvas.focus(); });
+  $('soundBtn').addEventListener('click', function () { var on = Sound.toggle(); this.setAttribute('aria-pressed', String(on)); this.textContent = on ? 'Sound on' : 'Sound off'; canvas.focus({ preventScroll: true }); });
   $('trafficSel').addEventListener('change', function () { trafficCount = +this.value; });
 
   /* ==========================================================
@@ -373,7 +378,7 @@
     (function go() {
       buildSome(45);
       loadMsg.textContent = 'Building the streets around you… ' + Math.round(100 * (1 - queue.length / Math.max(1, total))) + '%';
-      if (queue.length) setTimeout(go, 0); else { plan(car.x, car.z); done(); }
+      if (queue.length || job) setTimeout(go, 0); else { plan(car.x, car.z); done(); }
     })();
   }
   function frame(now) {
@@ -392,8 +397,8 @@
     MapBook.update(dt);
     stepQuest(dt);
     updateSignals(simTime);
-    if (Math.hypot(car.x - lastPlan.x, car.z - lastPlan.z) > 14 || (pending && !queue.length)) { plan(car.x, car.z); pending = false; }
-    if (queue.length) { buildSome(6); pending = true; }
+    if (Math.hypot(car.x - lastPlan.x, car.z - lastPlan.z) > 14 || (pending && !queue.length && !job)) { plan(car.x, car.z); pending = false; }
+    if (queue.length || job) { buildSome(6); pending = true; }
     stepCamera(dt);
     GRASS.update(false);
     /* a jolt on impact */
@@ -424,7 +429,7 @@
     drawHud(dt);
     renderFrame();
   }
-  window.__sim = { dem: demH, cov: coverAt, where: function () {
+  window.__sim = { step1: function () { return job || queue.length ? buildSome(0) : 0; }, plan: function () { plan(car.x, car.z); }, dem: demH, cov: coverAt, where: function () {
       var near = 0, mid = 0, list = [];
       for (var e = 0; e < NE; e++) { if (EF[e] & 2) continue; var a = ES[e], b = ES[e + 1] - 1, j0 = a, j1 = a;
         for (var i = a; i <= b; i++) {
@@ -448,7 +453,7 @@
           if (i > a && PL[i] - PL[i - 1] > 0.5 && Math.abs(PH[i] - PH[i - 1]) / (PL[i] - PL[i - 1]) > 0.3) steep++;
         } }
       return { bumpMeanCm: +(100 * sum / n).toFixed(2), bumpMaxCm: +(100 * mx).toFixed(1), over15cm: big, steeper30pct: steep, n: n };
-    }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, book: MapBook, finalPass: finalPass, setCam: setCam, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { EA: EA, EB: EB, VGX: VGX, VGZ: VGZ, VJR: VJR, PT: PT, PM: PM, PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); GRASS.reset(); GRASS.update(true); }, grass: GRASS, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
+    }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, book: MapBook, finalPass: finalPass, setCam: setCam, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { EA: EA, EB: EB, VGX: VGX, VGZ: VGZ, VJR: VJR, PT: PT, PM: PM, PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length || job) buildSome(1000); } plan(car.x, car.z); GRASS.reset(); GRASS.update(true); }, grass: GRASS, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
     /* drives both lanes of every road (part k of n) and reports steps, bumps, steep spots and places that are not road */
     roadAudit: function (part, of) {
       var out = { samples: 0, step: 0, bump: 0, steep: 0, off: 0, max: 0, km: 0, bad: [] };
@@ -512,7 +517,7 @@
         others.forEach(function (o) { spawnOther(o, true); });
         loadEl.hidden = true; running = true; last = performance.now();
         setTimeout(titleCard, 900);
-        canvas.focus();
+        canvas.focus({ preventScroll: true });
       });
     })
     .catch(function (err) { loadMsg.textContent = 'Could not load the map data. ' + (err && err.message ? err.message : ''); console.error(err); });

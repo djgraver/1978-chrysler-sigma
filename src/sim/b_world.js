@@ -266,7 +266,7 @@
     var cov = coverAt(x, z);
     /* under the gums the ground is bark, leaf litter and dry tussock, not the dark canopy the satellite sees */
     var tcv = treeCover(x, z); if (tcv > 0.15 && h < 900) tc.lerp(cLitter, sstep(0.15, 0.8, tcv) * 0.7);
-    tc.lerp(cLawn, Math.max(u > 30 ? clamp((u - 30) / 120, 0, 0.45) : 0, clamp(cov * 4.5, 0, 0.55)));
+    tc.lerp(cLawn, Math.max(u > 30 ? clamp((u - 30) / 100, 0, 0.6) : 0, clamp(cov * 8, 0, 0.82)));      /* the satellite sees roofs and concrete in town: the ground between is lawn */
     if (cov > 0.27) tc.lerp(cPave, sstep(0.27, 0.38, cov));      /* the middle of town is paved between the buildings */
     /* kunanyi / Mt Wellington: dark brown and grey dolerite above the forest */
     var n = hash(Math.round(x / 30), Math.round(z / 30), 11), n2 = hash(Math.round(x / 9), Math.round(z / 9), 5);
@@ -286,20 +286,23 @@
      ========================================================== */
   var SIZE = [4096, 1024, 256];
   var stampP = null, stampV = null, stampId = 0;
-  function buildChunk(L, ix, iz, hi) {
+  /* a tile is built in steps (each yield is a place to stop), so the work can be spread over several frames */
+  function* buildChunk(L, ix, iz, hi) {
     var size = SIZE[L], n = L === 2 ? (hi ? 64 : 32) : 16, cell = size / n, x0 = -HALF + ix * size, z0 = -HALF + iz * size;
     var group = new THREE.Group(), m = n + 3, hs = new Float32Array(m * m), i, j;
     var cx0 = clamp(((x0 - 64 + HALF) / GC) | 0, 0, GN - 1), cx1 = clamp(((x0 + size + 64 + HALF) / GC) | 0, 0, GN - 1);
     var cz0 = clamp(((z0 - 64 + HALF) / GC) | 0, 0, GN - 1), cz1 = clamp(((z0 + size + 64 + HALF) / GC) | 0, 0, GN - 1);
     var hasRoad = false;
     if (L === 2) for (j = cz0; j <= cz1 && !hasRoad; j++) for (i = cx0; i <= cx1; i++) if (CS[j * GN + i + 1] > CS[j * GN + i]) { hasRoad = true; break; }
-    for (j = 0; j < m; j++) for (i = 0; i < m; i++) {
+    for (j = 0; j < m; j++) { if (L === 2 && j % 18 === 17) yield; for (i = 0; i < m; i++) {
       var x = x0 + (i - 1) * cell, z = z0 + (j - 1) * cell;
       hs[j * m + i] = L === 2 ? padAdjust(x, z, terrainH(x, z)) : demH(x, z);
-    }
+    } }
     var tk0 = iz * 240 + ix, cut = L === 2 && surfTile(tk0);
-    if (cut) buildGround(group, tk0, x0, z0, hi, hs, m, cell);
+    yield;
+    if (cut) yield* buildGround(group, tk0, x0, z0, hi, hs, m, cell);
     else plainLand();
+    yield;
     function plainLand() {
     var nv = (n + 1) * (n + 1), ns = 4 * (n + 1), pos = new Float32Array((nv + ns) * 3), nor = new Float32Array((nv + ns) * 3), col = new Float32Array((nv + ns) * 3);
     var idx = [], k = 0, skirt = cell * 0.8 + 2;
@@ -337,13 +340,18 @@
     }
     var info = { lamps: [], sigs: [], poles: [] };
     if (L >= 1 && (L === 1 || hasRoad)) buildRoads(group, L, hi, x0, z0, size, cx0, cx1, cz0, cz1, info);
-    if (L === 2) { var occ = buildBuildings(group, ix, iz, 2); buildTrees(group, x0, z0, 256, hi ? 2 : 1, occ, ix, iz); buildSignals(group, x0, z0, info); }
+    if (L === 2) {
+      yield; var occ = yield* buildBuildings(group, ix, iz, 2); yield;
+      yield* buildTrees(group, x0, z0, 256, hi ? 2 : 1, occ, ix, iz); yield;
+      buildSignals(group, x0, z0, info);
+    }
     if (L === 1) {
-      for (j = 0; j < 4; j++) for (i = 0; i < 4; i++) buildBuildings(group, ix * 4 + i, iz * 4 + j, 1);
-      buildTrees(group, x0, z0, 1024, 0, null, 0, 0);
+      for (j = 0; j < 4; j++) for (i = 0; i < 4; i++) { yield* buildBuildings(group, ix * 4 + i, iz * 4 + j, 1); yield; }
+      yield* buildTrees(group, x0, z0, 1024, 0, null, 0, 0);
     }
     if (info.lamps.length) buildLamps(group, info.lamps);
     if (info.poles.length) buildPoles(group, info.poles);
+    yield;
     if (L === 2) { buildStops(group, ix, iz); buildFuel(group, ix, iz, info); }
     group.userData = info;
     return group;

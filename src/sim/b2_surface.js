@@ -58,9 +58,12 @@
     if (L) for (var i = 0; i < L.length; i += 4) if ((L[i + 1] > z) !== (L[i + 3] > z) && x < (L[i + 2] - L[i]) * (z - L[i + 1]) / (L[i + 3] - L[i + 1]) + L[i]) inside = !inside;
     return inside;
   }
+  var lastT = -1, lastTV = null;
   function tileAt(x, z) {
     var ix = ((x + HALF) / 256) | 0, iz = ((z + HALF) / 256) | 0;
-    return ix < 0 || iz < 0 || ix >= 240 || iz >= 240 ? null : surfTile(iz * 240 + ix);
+    if (ix < 0 || iz < 0 || ix >= 240 || iz >= 240) return null;
+    var t = iz * 240 + ix; if (t !== lastT) { lastTV = surfTile(t); lastT = t; }
+    return lastTV;
   }
   /* what lies on the ground at (x,z): ROAD, PATH, ISLE or LAND */
   function codeAt(x, z) {
@@ -84,29 +87,48 @@
      In a junction the blend gives way to the junction's own tilted plane. FL.q is how far (x,z) is outside the nearest
      road and its footpath, FL.o how much of the road alongside has a footpath. */
   var FL = { h: 0, q: 1e9, o: 0, e: -1, d: 1e9 }, FR = 62;
-  var fE = new Int32Array(256), fD = new Float64Array(256), fH = new Float64Array(256), fS = new Float64Array(256), fSlot = null, fStamp = null, fId = 0;
+  var fE = new Int32Array(256), fD = new Float64Array(256), fH = new Float64Array(256), fS = new Float64Array(256), fI = new Int32Array(256), fT = new Float64Array(256), fSlot = null, fStamp = null, fId = 0;
+  /* the pieces of road within reach of each 16 m square, gathered once and kept: the height is asked for all over a tile as it is built */
+  var NSEG = new Map(), nsK = -1, nsV = null;
+  function nearSegs(x, z, deck, R) {
+    var sx = ((x + HALF) / 16) | 0, sz = ((z + HALF) / 16) | 0, key = (sz * 4096 + sx) * 4 + deck;
+    if (key === nsK) return nsV;
+    var V = NSEG.get(key);
+    if (!V) {
+      if (NSEG.size > 9000) NSEG.clear();
+      var mx = (sx + 0.5) * 16 - HALF, mz = (sz + 0.5) * 16 - HALF, RR = R + 11.4, I = [], D = [], id = ++fId;
+      if (!sSeen) sSeen = new Uint32Array(PX.length);
+      var x0 = Math.max(0, ((mx - RR + HALF) / GC) | 0), x1 = Math.min(GN - 1, ((mx + RR + HALF) / GC) | 0), z0 = Math.max(0, ((mz - RR + HALF) / GC) | 0), z1 = Math.min(GN - 1, ((mz + RR + HALF) / GC) | 0);
+      for (var cz = z0; cz <= z1; cz++) for (var cx = x0; cx <= x1; cx++) for (var c = cz * GN + cx, k = CS[c]; k < CS[c + 1]; k++) {
+        var i = CI[k]; if (PB[i] !== deck || sSeen[i] === id) continue; sSeen[i] = id;
+        var ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az, l2 = 1 / (dx * dx + dz * dz || 1), t = clamp(((mx - ax) * dx + (mz - az) * dz) * l2, 0, 1), ex = ax + dx * t - mx, ez = az + dz * t - mz;
+        if (ex * ex + ez * ez < RR * RR) { I.push(i); D.push(ax, az, dx, dz, l2); }
+      }
+      V = { i: new Int32Array(I), d: new Float64Array(D) }; NSEG.set(key, V);
+    }
+    nsK = key; nsV = V; return V;
+  }
+  var sSeen = null;
   function roadField(x, z, deck) {
     if (!fSlot) { fSlot = new Int32Array(NE); fStamp = new Uint32Array(NE); }
     var id = ++fId, n = 0, R = deck ? 24 : FR, R2 = R * R, k, q;
-    var x0 = Math.max(0, ((x - R + HALF) / GC) | 0), x1 = Math.min(GN - 1, ((x + R + HALF) / GC) | 0);
-    var z0 = Math.max(0, ((z - R + HALF) / GC) | 0), z1 = Math.min(GN - 1, ((z + R + HALF) / GC) | 0);
-    for (var cz = z0; cz <= z1; cz++) for (var cx = x0; cx <= x1; cx++) {
-      var c = cz * GN + cx;
-      for (k = CS[c], q = CS[c + 1]; k < q; k++) {
-        var i = CI[k];
-        if (PB[i] !== deck) continue;
-        var ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az, t = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1);
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
-        var ex = ax + dx * t - x, ez = az + dz * t - z, d = ex * ex + ez * ez;
-        if (d >= R2) continue;
-        var e = PE[i], s;
-        if (fStamp[e] !== id) { if (n === 256) continue; fStamp[e] = id; s = fSlot[e] = n++; fE[s] = e; fD[s] = 1e18; }
-        else s = fSlot[e];
-        if (d < fD[s]) { fD[s] = d; fH[s] = hAt(i, t); fS[s] = PNX[i] * -ex + PNZ[i] * -ez;
-          /* past the end of a street its height carries on at the same slope, so streets that meet blend without a dip */
-          if (t === 0 || t === 1) { var al = -(ex * dx + ez * dz), l2 = dx * dx + dz * dz || 1; al = al / Math.sqrt(l2); al = clamp(al, -14, 14); fH[s] += PM[t ? i + 1 : i] * al; }
-          var lm = EW[e] * 0.5 + 3; fH[s] += (PT[i] + (PT[i + 1] - PT[i]) * t) * clamp(fS[s], -lm, lm); }
-      }
+    var P = nearSegs(x, z, deck, R), D = P.d, I = P.i, i, t, e, s, ex, ez, dx, dz;
+    for (k = 0, q = 0; k < I.length; k++, q += 5) {
+      ex = D[q] - x; ez = D[q + 1] - z; dx = D[q + 2]; dz = D[q + 3]; t = -(ex * dx + ez * dz) * D[q + 4];
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      ex += dx * t; ez += dz * t; var d = ex * ex + ez * ez;
+      if (d >= R2) continue;
+      e = PE[I[k]];
+      if (fStamp[e] !== id) { if (n === 256) continue; fStamp[e] = id; s = fSlot[e] = n++; fE[s] = e; fD[s] = 1e18; }
+      else s = fSlot[e];
+      if (d < fD[s]) { fD[s] = d; fI[s] = k; fT[s] = t; }
+    }
+    for (s = 0; s < n; s++) {
+      k = fI[s]; i = I[k]; q = k * 5; t = fT[s]; e = fE[s]; dx = D[q + 2]; dz = D[q + 3]; ex = D[q] + dx * t - x; ez = D[q + 1] + dz * t - z;
+      var h0 = hAt(i, t), sd = PNX[i] * -ex + PNZ[i] * -ez, lm = EW[e] * 0.5 + 3;
+      /* past the end of a street its height carries on at the same slope, so streets that meet blend without a dip */
+      if (t === 0 || t === 1) h0 += PM[t ? i + 1 : i] * clamp(-(ex * dx + ez * dz) * Math.sqrt(D[q + 4]), -14, 14);
+      fS[s] = sd; fH[s] = h0 + (PT[i] + (PT[i + 1] - PT[i]) * t) * clamp(sd, -lm, lm);
     }
     FL.q = 1e9; FL.e = -1; FL.d = 1e9; FL.o = 0; FL.h = 0;
     if (!n) return false;
@@ -262,7 +284,7 @@
 
   /* ---------- everything on the ground of one 256 m tile that has a road ---------- */
   var cKerbT = C('#a9a79f'), cKerbF = C('#8f8d86'), cFoot = C('#8f8c84'), cFoot2 = C('#86837b'), cIsle = C('#96938a'), cAsph = C('#4b4b4c'), cAsph2 = C('#444546'), cAsphOld = C('#56554f'), cGrav = C('#7f7563');
-  function buildGround(group, t, x0, z0, hi, hs, m, cell0) {
+  function* buildGround(group, t, x0, z0, hi, hs, m, cell0) {
     var T = surfTile(t), cell = hi ? 4 : 8, N = 256 / cell, land = new Geo(), road = new Geo(), walk = new Geo(), dec = new Geo(), f, k, i;
     var UP = [0, 1, 0], nn = [0, 1, 0];
     /* normals come from the tile's height grid, so light runs smoothly from road to land */
@@ -280,6 +302,7 @@
         area[gz * N + gx] += Math.abs(A) / 2; parts.push(gx, gz, P.slice());
       });
     });
+    yield;
     var full = cell * cell - 0.02;
     function whole(gx, gz) { return gx >= 0 && gz >= 0 && gx < N && gz < N && area[gz * N + gx] > full; }
     function gridH(ix, iz) { return hs[(iz * cell / cell0 + 1) * m + ix * cell / cell0 + 1]; }
@@ -316,6 +339,7 @@
         geo.i.push(a / 3, v, b / 3, b / 3, v, v + 1);
       }
     }
+    yield;
     /* ---- road ---- */
     function roadCol(g, x, z) { var u = clamp(urbanAt(x, z) / 90, 0, 1); tc.copy(cAsphOld).lerp(cAsph, u); g.c.push(tc.r, tc.g, tc.b); }
     var rv = weld(road, x0, z0, function (x, z) { roadField(x, z, 0); return FL.h; }, roadCol, normalAt);
@@ -327,6 +351,7 @@
       else if (F.c === ISLE) cutFace(F, cell, function (gx, gz, P) { fan(walk, iv, P); });
     });
     skirt(road, 1); skirt(walk, 1);
+    yield;
     /* ---- edges: kerbs and gutters along footpaths and islands, a gravel shoulder along plain road edges ---- */
     function vert(geo, x, y, z, n, col, al) { geo.p.push(x, y, z); geo.n.push(n[0], n[1], n[2]); geo.c.push(col.r, col.g, col.b); if (al !== undefined) geo.c.push(al); return geo.p.length / 3 - 1; }
     /* offsets of a ring to its left (toward its inside for a road-side view), mitred */
@@ -342,7 +367,8 @@
     function area2(P) { var A = 0, n = P.length; for (var q = 0; q < n; q += 2) { var w = (q + 2) % n; A += P[q] * P[w + 1] - P[w] * P[q + 1]; } return A; }
     function border(ax, az, bx, bz) { return ax === bx && (ax === 0 || ax === 256) || az === bz && (az === 0 || az === 256); }
     var jointS = 0;
-    T.faces.forEach(function (F) {
+    for (var fi = 0; fi < T.faces.length; fi++) { edgesOf(T.faces[fi]); if (T.faces[fi].c < LAND && T.faces[fi].rings[0].length > 60) yield; }
+    function edgesOf(F) {
       if (F.c >= LAND) return;
       F.rings.forEach(function (P, ri) {
         var n = P.length / 2, sg = (area2(P) > 0) === (ri === 0) ? 1 : -1, M = mitres(P, sg);     /* M points into the face */
@@ -394,7 +420,8 @@
           if (kerb) jointS += L;
         }
       });
-    });
+    }
+    yield;
     /* two triangles between a pair of edge points; which way round is settled by the wanted normal */
     function dq(geo, a, b, c, d) {
       var p = geo.p, n = geo.n, ux = p[b * 3] - p[a * 3], uy = p[b * 3 + 1] - p[a * 3 + 1], uz = p[b * 3 + 2] - p[a * 3 + 2], vx = p[c * 3] - p[a * 3], vy = p[c * 3 + 1] - p[a * 3 + 1], vz = p[c * 3 + 2] - p[a * 3 + 2];
@@ -428,6 +455,7 @@
         });
       });
     }
+    yield;
     /* footpaths across a bridge: a raised strip along each side of the deck */
     if (T.deck) {
       var seenD = ++stampId, dl = [];

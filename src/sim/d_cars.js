@@ -241,8 +241,10 @@
       car.pitch = clamp(car.pitch, slopeX - 0.12, slopeX + 0.12); car.roll = clamp(car.roll, slopeY - 0.12, slopeY + 0.12);
     }
     /* never sink through the road */
-    var minY = Math.max(car.gnd[0], car.gnd[1], car.gnd[2], car.gnd[3]) + H0 - 0.16;
-    if (car.yb < minY) { car.yb = minY; if (car.vyb < 0) car.vyb = 0; }
+    /* measured at each wheel, on the tilted body: on a steep hill the uphill wheels are well above the middle of the car */
+    var minY = -1e9, gv = car.vx * slopeX;      /* how fast the road itself climbs or drops under the car */
+    for (q = 0; q < 4; q++) minY = Math.max(minY, car.gnd[q] + H0 - 0.16 - car.pitch * CORNER[q][0] - car.roll * CORNER[q][1]);
+    if (car.yb < minY) { car.yb = minY; if (car.vyb < gv) car.vyb = gv; }
     car.v = car.vx;
     var r = Math.hypot(car.x, car.z);
     if (r > RADIUS - 60) { car.x *= (RADIUS - 60) / r; car.z *= (RADIUS - 60) / r; car.vx *= 0.9; }

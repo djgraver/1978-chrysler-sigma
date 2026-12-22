@@ -118,7 +118,7 @@
       var c = cz * GN + cx, n = CS[c + 1] - CS[c];
       if (!n) continue;
       var i = CI[CS[c] + ((Math.random() * n) | 0)], e = PE[i];
-      if (!ESW[e] || PB[i]) continue;
+      if (!ESW[e] || PB[i] || EF[e] & 16) continue;
       if ((pedOnEdge.get(e) || 0) >= Math.max(2, (PL[ES[e + 1] - 1] - PL[ES[e]]) / 14)) continue;
       var u = urbanAt(PX[i], PZ[i]);
       if (Math.random() > 0.12 + 1.6 * u) continue;

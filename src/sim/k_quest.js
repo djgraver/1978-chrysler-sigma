@@ -167,7 +167,7 @@
   function closeScene() {
     var ov = $('scene'); ov.classList.remove('on');
     setTimeout(function () { if (!ov.classList.contains('on')) ov.hidden = true; }, 700);
-    LOCK.on = false; canvas.focus();
+    LOCK.on = false; canvas.focus({ preventScroll: true });
   }
   function arrive() {
     var C = STORY.chapters[Q.ch], L = C.legs[Q.leg];
