@@ -94,7 +94,7 @@
     if (L.fuel) { var ns = nearestStation(car.x, car.z); if (!ns) return null; return { x: ns.st.x, z: ns.st.z, y: ns.st.y, r: Math.max(ns.st.hl, ns.st.hd) + 2, station: ns.st }; }
     var p = llToXZ(L.at[0], L.at[1]); x = p[0]; z = p[1];
     var rp = nearestRoadPoint(x, z, 450, 7);
-    if (rp) { var i = rp.i; x = PX[i] + (PX[i + 1] - PX[i]) * rp.t; z = PZ[i] + (PZ[i + 1] - PZ[i]) * rp.t; return { x: x, z: z, y: PH[i] + (PH[i + 1] - PH[i]) * rp.t, r: 20 }; }
+    if (rp) { var i = rp.i; x = PX[i] + (PX[i + 1] - PX[i]) * rp.t; z = PZ[i] + (PZ[i + 1] - PZ[i]) * rp.t; return { x: x, z: z, y: hAt(i, rp.t), r: 20 }; }
     return { x: x, z: z, y: terrainH(x, z, 4), r: 25 };
   }
 

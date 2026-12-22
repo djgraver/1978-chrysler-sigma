@@ -471,12 +471,12 @@
   var SIGRAW, TREERAW;
   /* v13: roads.txt holds the finished network: smooth centrelines (cm) and their heights (2 cm steps), which sides have a
      footpath, how far each end's kerb returns reach, and the slope of every junction. See tools/roads13.py. */
-  var ETR, VGX, VGZ, VJR;                                  /* per edge end: start of the plain road, metres; per junction: slope, flat radius */
+  var ETR, VGX, VGZ, VJR, VJO, PM, PT;                                  /* per edge end: start of the plain road, metres; per junction: slope, flat radius */
   function parseRoads(buf) {
     var hdr = unpack(buf);
     NE = hdr.E; NV = hdr.V; NAMES = hdr.names;
     EA = hdr.get('A'); EB = hdr.get('B');
-    var X0 = hdr.get('X0'), Z0 = hdr.get('Z0'), DX = hdr.get('DX'), DZ = hdr.get('DZ'), NP = hdr.get('NP'), H0 = hdr.get('H0'), DH = hdr.get('DH'), TM = hdr.get('TM'), GX = hdr.get('GX'), GZ = hdr.get('GZ');
+    var X0 = hdr.get('X0'), Z0 = hdr.get('Z0'), DX = hdr.get('DX'), DZ = hdr.get('DZ'), NP = hdr.get('NP'), H0 = hdr.get('H0'), DH = hdr.get('DH'), TM = hdr.get('TM'), DL = hdr.get('DL'), GX = hdr.get('GX'), GZ = hdr.get('GZ');
     ENM = hdr.get('NM'); EW = new Float32Array(NE); ECL = hdr.get('C'); EF = hdr.get('F'); ESP = hdr.get('S'); ESW = hdr.get('SW');
     SIGRAW = hdr.get('SG'); TREERAW = hdr.get('TR');
     var W = hdr.get('W'), e, j, total = DX.length + NE, i;
@@ -490,10 +490,10 @@
     var p = 0, k = 0;
     for (e = 0; e < NE; e++) {
       EW[e] = W[e] / 10; ES[e] = p;
-      var xc = X0[e], zc = Z0[e], hc = H0[e], len = 0, br = (EF[e] & 2) ? 1 : 0;
+      var xc = X0[e], zc = Z0[e], hc = H0[e], len = 0, br = (EF[e] & 2) ? 1 + DL[e] : 0;      /* 0 on the ground, else which deck level */
       for (j = 0; j < NP[e]; j++) {
         if (j) { xc += DX[k]; zc += DZ[k]; hc += DH[k]; len += Math.hypot(DX[k], DZ[k]) / 100; k++; }
-        PX[p] = xc / 100; PZ[p] = zc / 100; PH[p] = hc / 50; PL[p] = len; PE[p] = e; PB[p] = br; p++;
+        PX[p] = xc / 100; PZ[p] = zc / 100; PH[p] = hc / 200; PL[p] = len; PE[p] = e; PB[p] = br; p++;
       }
       var a0 = ES[e], b0 = p - 1;
       VX[EA[e]] = PX[a0]; VZ[EA[e]] = PZ[a0]; VH[EA[e]] = PH[a0]; VX[EB[e]] = PX[b0]; VZ[EB[e]] = PZ[b0]; VH[EB[e]] = PH[b0];
@@ -518,6 +518,44 @@
       for (i = VAS[v]; i < VAS[v + 1]; i++) if (!(EF[VAI[i] >> 1] & 2)) ground = true;
       VJR[v] = dg0 >= 2 && ground ? VR[v] + (dg0 > 2 ? 4.5 : 1.0) : 0;
     }
+    /* the slope of the road at each point: with it a street's height is a smooth curve and not a chain of straight ramps */
+    PM = new Float32Array(total);
+    for (e = 0; e < NE; e++) {
+      a = ES[e]; b = ES[e + 1] - 1;
+      for (i = a; i <= b; i++) {
+        var la = i > a ? Math.max(0.05, PL[i] - PL[i - 1]) : 0, lb = i < b ? Math.max(0.05, PL[i + 1] - PL[i]) : 0, sa = la ? (PH[i] - PH[i - 1]) / la : 0, sb = lb ? (PH[i + 1] - PH[i]) / lb : 0;
+        PM[i] = !la ? sb : !lb ? sa : (sa * lb + sb * la) / (la + lb);
+        v = i === a ? EA[e] : i === b ? EB[e] : -1;
+        if (v >= 0 && VJR[v] > 0 && !PB[i]) { var j0 = i === a ? a : b - 1, ll = Math.max(0.05, PL[j0 + 1] - PL[j0]); PM[i] = (VGX[v] * (PX[j0 + 1] - PX[j0]) + VGZ[v] * (PZ[j0 + 1] - PZ[j0])) / ll; }
+      }
+    }
+    /* how far out a junction's plane still counts: further where a street leaves it at another slope, so the change is always gentle */
+    VJO = new Float32Array(NV);
+    for (v = 0; v < NV; v++) {
+      if (!(VJR[v] > 0)) continue;
+      var off = 0;
+      for (i = VAS[v]; i < VAS[v + 1]; i++) {
+        var ge = VAI[i] >> 1, gb = VAI[i] & 1; if (EF[ge] & 2) continue;
+        var ga = ES[ge], gz1 = ES[ge + 1] - 1, gl = PL[gz1];
+        for (var pr = 1; pr <= 2; pr += 0.5) {
+          var gs = Math.min(gl * 0.5, VJR[v] * pr), gi = ga; if (gb) gs = gl - gs;
+          while (gi < gz1 - 1 && PL[gi + 1] < gs) gi++;
+          var gt = (gs - PL[gi]) / ((PL[gi + 1] - PL[gi]) || 1), gx = PX[gi] + (PX[gi + 1] - PX[gi]) * gt - VX[v], gz = PZ[gi] + (PZ[gi + 1] - PZ[gi]) * gt - VZ[v];
+          off = Math.max(off, Math.abs(VH[v] + VGX[v] * gx + VGZ[v] * gz - hAt(gi, gt)) / pr);
+        }
+      }
+      VJO[v] = VJR[v] + clamp(Math.sqrt(480 * off), VJR[v] * 0.8, 18);
+    }
+    /* the lean of each street towards the slope of the junctions at its ends, eased in over the last stretch of the road */
+    PT = new Float32Array(total);
+    for (e = 0; e < NE; e++) {
+      if (EF[e] & 2) continue;
+      a = ES[e]; b = ES[e + 1] - 1; var va = EA[e], vb = EB[e], Lf = PL[b];
+      for (i = a; i <= b; i++) {
+        var fa = VJR[va] > 0 ? 1 - sstep(VJR[va], VJR[va] + 24, PL[i]) : 0, fb = VJR[vb] > 0 ? 1 - sstep(VJR[vb], VJR[vb] + 24, Lf - PL[i]) : 0, fs = Math.max(1, fa + fb);
+        PT[i] = (fa * (VGX[va] * PNX[i] + VGZ[va] * PNZ[i]) + fb * (VGX[vb] * PNX[i] + VGZ[vb] * PNZ[i])) / fs;
+      }
+    }
     /* how far footpaths stop short of a junction */
     for (v = 0; v < NV; v++) {
       var dg = VAS[v + 1] - VAS[v];
@@ -527,6 +565,11 @@
       VTRIM[v] = w1 / 2 + SWW + 2.5;
       VR[v] = Math.max(VR[v], w2 / 2 + 1.2);
     }
+  }
+  /* road height at fraction t of span i */
+  function hAt(i, t) {
+    var l = PL[i + 1] - PL[i], a = PH[i], d = PH[i + 1] - a, m0 = PM[i] * l, m1 = PM[i + 1] * l;
+    return a + t * (m0 + t * (3 * d - 2 * m0 - m1 + t * (m0 + m1 - 2 * d)));
   }
   function buildIndex() {
     var cnt = new Uint32Array(GN * GN + 1), e, i, pass;
@@ -566,7 +609,7 @@
         if (d2 < best) { best = d2; Q.i = i; Q.t = t; found = true; }
       }
     }
-    if (found) { Q.d = Math.sqrt(best); Q.e = PE[Q.i]; Q.h = PH[Q.i] + (PH[Q.i + 1] - PH[Q.i]) * Q.t; }
+    if (found) { Q.d = Math.sqrt(best); Q.e = PE[Q.i]; Q.h = hAt(Q.i, Q.t); }
     return found;
   }
   /* flat forecourts (fuel stations): ground inside a pad is levelled to it, blending out over 8 m */
@@ -1473,7 +1516,7 @@
     VGRID = new Map();
     for (var v = 0; v < NV; v++) {
       if (!VJR[v]) continue;
-      var R = VJR[v] * 1.8, x0 = ((VX[v] - R + HALF) / GC) | 0, x1 = ((VX[v] + R + HALF) / GC) | 0, z0 = ((VZ[v] - R + HALF) / GC) | 0, z1 = ((VZ[v] + R + HALF) / GC) | 0;
+      var R = VJO[v], x0 = ((VX[v] - R + HALF) / GC) | 0, x1 = ((VX[v] + R + HALF) / GC) | 0, z0 = ((VZ[v] - R + HALF) / GC) | 0, z1 = ((VZ[v] + R + HALF) / GC) | 0;
       for (var gz = z0; gz <= z1; gz++) for (var gx = x0; gx <= x1; gx++) { var key = gz * GN + gx, L = VGRID.get(key); if (!L) VGRID.set(key, L = []); L.push(v); }
     }
   }
@@ -1502,8 +1545,10 @@
       }
       T.faces.push(F);
     }
+    T.deck = !!(T.rows[DECK] || T.rows[DECK + 1] || T.rows[DECK + 2]);
     SRFT.set(t, T); return T;
   }
+  function anyDeck(x, z) { var T = tileAt(x, z); return !!T && T.deck && (onDeck(x, z, 1) || onDeck(x, z, 2) || onDeck(x, z, 3)); }
   function inRows(B, x, z) {
     if (!B) return false;
     var L = B[clamp((z / 4) | 0, 0, 63)], inside = false;
@@ -1521,9 +1566,10 @@
     var lx = (x + HALF) % 256, lz = (z + HALF) % 256;
     return inRows(T.rows[0], lx, lz) ? ROAD : inRows(T.rows[1], lx, lz) ? PATH : inRows(T.rows[2], lx, lz) ? ISLE : LAND;
   }
-  function onDeck(x, z) { var T = tileAt(x, z); return !!T && inRows(T.rows[5], (x + HALF) % 256, (z + HALF) % 256); }
+  function onDeck(x, z, level) { var T = tileAt(x, z); return !!T && inRows(T.rows[DECK + level - 1], (x + HALF) % 256, (z + HALF) % 256); }
   /* is (x,z), or anything within pad of it, road, footpath or island? (keeps trees, houses and lamps off them) */
   function onRoadArea(x, z, pad) {
+    for (var lv = 1; lv < 4; lv++) if (onDeck(x, z, lv) || pad > 0 && (onDeck(x + pad * 2, z, lv) || onDeck(x - pad * 2, z, lv) || onDeck(x, z + pad * 2, lv) || onDeck(x, z - pad * 2, lv))) return true;      /* nothing grows up through a bridge */
     if (codeAt(x, z) !== LAND) return pad >= 0 || (codeAt(x + pad, z) !== LAND && codeAt(x - pad, z) !== LAND && codeAt(x, z + pad) !== LAND && codeAt(x, z - pad) !== LAND);
     if (pad <= 0) return false;
     for (var k = 0; k < 8; k++) if (codeAt(x + Math.cos(k * 0.7854) * pad, z + Math.sin(k * 0.7854) * pad) !== LAND) return true;
@@ -1545,7 +1591,7 @@
       var c = cz * GN + cx;
       for (k = CS[c], q = CS[c + 1]; k < q; k++) {
         var i = CI[k];
-        if (PB[i] ? !deck : deck) continue;
+        if (PB[i] !== deck) continue;
         var ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az, t = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1);
         t = t < 0 ? 0 : t > 1 ? 1 : t;
         var ex = ax + dx * t - x, ez = az + dz * t - z, d = ex * ex + ez * ez;
@@ -1553,19 +1599,25 @@
         var e = PE[i], s;
         if (fStamp[e] !== id) { if (n === 256) continue; fStamp[e] = id; s = fSlot[e] = n++; fE[s] = e; fD[s] = 1e18; }
         else s = fSlot[e];
-        if (d < fD[s]) { fD[s] = d; fH[s] = PH[i] + (PH[i + 1] - PH[i]) * t; fS[s] = PNX[i] * -ex + PNZ[i] * -ez;
+        if (d < fD[s]) { fD[s] = d; fH[s] = hAt(i, t); fS[s] = PNX[i] * -ex + PNZ[i] * -ez;
           /* past the end of a street its height carries on at the same slope, so streets that meet blend without a dip */
-          if (t === 0 || t === 1) { var al = -(ex * dx + ez * dz), l2 = dx * dx + dz * dz || 1; al = al / Math.sqrt(l2); al = clamp(al, -14, 14); fH[s] += (PH[i + 1] - PH[i]) / Math.sqrt(l2) * al; } }
+          if (t === 0 || t === 1) { var al = -(ex * dx + ez * dz), l2 = dx * dx + dz * dz || 1; al = al / Math.sqrt(l2); al = clamp(al, -14, 14); fH[s] += PM[t ? i + 1 : i] * al; }
+          var lm = EW[e] * 0.5 + 3; fH[s] += (PT[i] + (PT[i + 1] - PT[i]) * t) * clamp(fS[s], -lm, lm); }
       }
     }
     FL.q = 1e9; FL.e = -1; FL.d = 1e9; FL.o = 0; FL.h = 0;
     if (!n) return false;
-    var W = 0, H = 0, O = 0, qm = 1e9;
+    var W = 0, H = 0, O = 0, qm = 1e9, near = 0;
     for (k = 0; k < n; k++) {
-      var dd = Math.sqrt(fD[k]), w = 1 - dd / R; w = w * w / ((fD[k] + 0.5) * (fD[k] + 0.5)); e = fE[k];
-      var sw = ESW[e] & (fS[k] > 0 ? 1 : 2) ? 1 : 0, qq = dd - EW[e] * 0.5 - (sw ? SWW : 0);
-      W += w; H += w * fH[k]; O += w * sw;
-      if (qq < qm) { qm = qq; FL.e = e; FL.d = dd; }
+      var dd = Math.sqrt(fD[k]), sw = ESW[fE[k]] & (fS[k] > 0 ? 1 : 2) ? 1 : 0, qq = dd - EW[fE[k]] * 0.5 - (sw ? SWW : 0);
+      if (qq < qm) { qm = qq; near = k; FL.e = fE[k]; FL.d = dd; }
+    }
+    /* on the road itself, a street on another level (an embankment, a ramp beside it) has no say */
+    var own = 1 - sstep(0.4, 4, qm), hn = fH[near];
+    for (k = 0; k < n; k++) {
+      var w = 1 - Math.sqrt(fD[k]) / R, u = fD[k] + 0.5; w = w * w / (u * u * u); e = fE[k];
+      if (own > 0 && k !== near) w *= 1 - own * sstep(0.5, 1.4, Math.abs(fH[k] - hn));
+      W += w; H += w * fH[k]; O += w * (ESW[e] & (fS[k] > 0 ? 1 : 2) ? 1 : 0);
     }
     H /= W; FL.o = O / W; FL.q = qm;
     if (!deck) {
@@ -1574,10 +1626,12 @@
         var ws = 0, hs = 0, wm = 0;
         for (k = 0; k < L.length; k++) {
           var v = L[k], jx = x - VX[v], jz = z - VZ[v], jd = Math.sqrt(jx * jx + jz * jz), jr = VJR[v];
-          if (jd >= jr * 1.8) continue;
-          var jw = 1 - sstep(jr, jr * 1.8, jd); ws += jw; hs += jw * (VH[v] + VGX[v] * jx + VGZ[v] * jz); if (jw > wm) wm = jw;
+          if (jd >= VJO[v]) continue;
+          var jh = VH[v] + VGX[v] * jx + VGZ[v] * jz, jw = 1 - sstep(jr, VJO[v], jd);
+          jw *= 1 - own * sstep(0.7, 1.6, Math.abs(jh - H)); if (jw <= 0) continue;
+          ws += jw; hs += jw * jh; if (jw > wm) wm = jw;
         }
-        if (ws > 0) H += (hs / ws - H) * wm;
+        if (ws > 1e-6) H += (hs / ws - H) * wm;
       }
     }
     FL.h = H;
@@ -1585,8 +1639,14 @@
   }
   /* the land: level with the road (or its footpath) beside it, then easing out to the natural ground */
   function terrainH(x, z) {
+    var h = openLand(x, z), T = tileAt(x, z);
+    /* under a bridge the ground is dug clear of the deck */
+    if (T && T.deck) for (var lv = 1; lv < 4; lv++) if (onDeck(x, z, lv)) { var q = FL.q, o = FL.o; roadField(x, z, lv); h = Math.min(h, FL.h - 1.4); FL.q = q; FL.o = o; }
+    return h;
+  }
+  function openLand(x, z) {
     var b = demH(x, z);
-    if (!roadField(x, z, false)) return b;
+    if (!roadField(x, z, 0)) return b;
     var h = FL.h, B = clamp(2.2 * Math.abs(h - b), 6, 40), f = sstep(1.2, 1.2 + B, FL.q);
     if (f >= 1) return b;
     /* the edge of the search window fades out as well, so the land never jumps where a road drops out of range */
@@ -1597,17 +1657,23 @@
   function groundTop(x, z) {
     var c = codeAt(x, z);
     if (c === LAND) return padAdjust(x, z, terrainH(x, z));
-    roadField(x, z, false); return FL.h + (c === ROAD ? 0 : KERB);
+    roadField(x, z, 0); return FL.h + (c === ROAD ? 0 : KERB);
   }
   var G = { onRoad: false, e: -1, surf: 0 };
   function carGround(x, z, refY) {
     var c = codeAt(x, z), h, e = -1;
-    if (onDeck(x, z) && roadField(x, z, true)) {
-      var hd = FL.h, ed = FL.e; h = groundTop(x, z);
+    var T = tileAt(x, z), hd = 0, ed = -1, far = 1e9;
+    if (T) for (var lv = 1; lv < 4; lv++) {
+      if (!T.rows[DECK + lv - 1] || !onDeck(x, z, lv) || !roadField(x, z, lv)) continue;
+      var off = refY === null || refY === undefined ? 0 : Math.abs(FL.h - refY);
+      if (off < far) { far = off; hd = FL.h; ed = FL.e; }
+    }
+    if (ed >= 0) {
+      h = groundTop(x, z);
       if (refY !== null && refY !== undefined && Math.abs(hd - refY) <= Math.abs(h - refY) || c === LAND && !(refY < hd - 2.5)) { G.onRoad = true; G.e = ed; G.surf = 0; return hd; }
     }
     if (c === LAND) { G.onRoad = false; G.e = -1; G.surf = 2; return padAdjust(x, z, terrainH(x, z)); }
-    roadField(x, z, false); e = FL.e;
+    roadField(x, z, 0); e = FL.e;
     G.onRoad = c === ROAD; G.e = c === ROAD ? e : -1; G.surf = c === ROAD ? 0 : 1;
     return FL.h + (c === ROAD ? 0 : KERB);
   }
@@ -1688,7 +1754,8 @@
     g.setIndex(geo.i);
     var m = new THREE.Mesh(g, mat); m.receiveShadow = shadow; group.add(m); return m;
   }
-  function deckH(x, z) { roadField(x, z, true); return FL.h; }
+  var lvl = 1;
+  function deckH(x, z) { roadField(x, z, lvl); return FL.h; }
 
   /* ---------- everything on the ground of one 256 m tile that has a road ---------- */
   var cKerbT = C('#a9a79f'), cKerbF = C('#8f8d86'), cFoot = C('#8f8c84'), cFoot2 = C('#86837b'), cIsle = C('#96938a'), cAsph = C('#4b4b4c'), cAsph2 = C('#444546'), cAsphOld = C('#56554f'), cGrav = C('#7f7563');
@@ -1720,10 +1787,11 @@
       if (ox && !oz) { var iz = Math.floor(gz); if (whole(rx - 1, iz) || whole(rx, iz)) return lerp(gridH(rx, iz), gridH(rx, iz + 1), gz - iz); }
       if (oz && !ox) { var ix = Math.floor(gx); if (whole(ix, rz - 1) || whole(ix, rz)) return lerp(gridH(ix, rz), gridH(ix + 1, rz), gx - ix); }
       /* a point on the road's edge takes the road's height, one on a footpath's edge the footpath's */
-      var near = LAND;
+      var near = LAND, dug = false;
       for (var s = 0; s < 4; s++) { var c = codeAt(x + (s & 1 ? 0.04 : -0.04), z + (s & 2 ? 0.04 : -0.04)); if (c === PATH || c === ISLE) { near = PATH; break; } if (c === ROAD) near = ROAD; }
       if (near === LAND) return padAdjust(x, z, terrainH(x, z));
-      roadField(x, z, false); return FL.h + (near === PATH ? KERB - 0.015 : -0.012);
+      if (T.deck) for (s = 0; s < 4 && !dug; s++) { var ex = x + (s & 1 ? 0.1 : -0.1), ez = z + (s & 2 ? 0.1 : -0.1); dug = codeAt(ex, ez) === LAND && anyDeck(ex, ez); }
+      roadField(x, z, 0); return FL.h + (dug ? -1.4 : near === PATH ? KERB - 0.015 : -0.012);
     }
     function landCol(g, x, z, y) { landColour(x, z, y, Math.sqrt(1 - nn[1] * nn[1]) / nn[1]); g.c.push(tc.r, tc.g, tc.b); }
     var lv = weld(land, x0, z0, landH, landCol, normalAt), gx, gz;
@@ -1747,9 +1815,9 @@
     }
     /* ---- road ---- */
     function roadCol(g, x, z) { var u = clamp(urbanAt(x, z) / 90, 0, 1); tc.copy(cAsphOld).lerp(cAsph, u); g.c.push(tc.r, tc.g, tc.b); }
-    var rv = weld(road, x0, z0, function (x, z) { roadField(x, z, false); return FL.h; }, roadCol, normalAt);
-    var wc = cFoot, wv = weld(walk, x0, z0, function (x, z) { roadField(x, z, false); return FL.h + KERB; }, function (g, x, z) { g.c.push(wc.r, wc.g, wc.b); }, normalAt);
-    var iv = weld(walk, x0, z0, function (x, z) { roadField(x, z, false); return FL.h + KERB; }, function (g) { g.c.push(cIsle.r, cIsle.g, cIsle.b); }, normalAt);
+    var rv = weld(road, x0, z0, function (x, z) { roadField(x, z, 0); return FL.h; }, roadCol, normalAt);
+    var wc = cFoot, wv = weld(walk, x0, z0, function (x, z) { roadField(x, z, 0); return FL.h + KERB; }, function (g, x, z) { g.c.push(wc.r, wc.g, wc.b); }, normalAt);
+    var iv = weld(walk, x0, z0, function (x, z) { roadField(x, z, 0); return FL.h + KERB; }, function (g) { g.c.push(cIsle.r, cIsle.g, cIsle.b); }, normalAt);
     T.faces.forEach(function (F) {
       if (F.c === ROAD) cutFace(F, cell, function (gx, gz, P) { fan(road, rv, P); });
       else if (F.c === PATH) cutFace(F, cell, function (gx, gz, P) { fan(walk, wv, P); });
@@ -1772,7 +1840,7 @@
     function border(ax, az, bx, bz) { return ax === bx && (ax === 0 || ax === 256) || az === bz && (az === 0 || az === 256); }
     var jointS = 0;
     T.faces.forEach(function (F) {
-      if (F.c === LAND || F.c === DECK) return;
+      if (F.c >= LAND) return;
       F.rings.forEach(function (P, ri) {
         var n = P.length / 2, sg = (area2(P) > 0) === (ri === 0) ? 1 : -1, M = mitres(P, sg);     /* M points into the face */
         jointS = 0;
@@ -1783,11 +1851,15 @@
           var kerb = F.c !== ROAD && out === ROAD;
           if (F.c === ROAD && out !== LAND) continue;
           if (F.c === ISLE && out === PATH || F.c === PATH && out === ISLE) continue;
-          var ts = cutSeg(ax, az, bx, bz, cell), prev = null;
+          var ts = cutSeg(ax, az, bx, bz, cell), prev = null, abut = out === LAND && T.deck && anyDeck(mxx - ix * 0.12, mzz - iz * 0.12);
           for (var s = 0; s < ts.length; s++) {
             var tt = ts[s], lx = ax + (bx - ax) * tt, lz = az + (bz - az) * tt, x = x0 + lx, z = z0 + lz, mx = M[q * 2] + (M[w * 2] - M[q * 2]) * tt, mz = M[q * 2 + 1] + (M[w * 2 + 1] - M[q * 2 + 1]) * tt;
-            roadField(x, z, false); var h = FL.h, cur = { x: x, z: z, h: h, mx: mx, mz: mz }, side = [-ix, 0, -iz], nr = normalAt(lx, lz).slice();
-            if (F.c === ROAD) {
+            roadField(x, z, 0); var h = FL.h, cur = { x: x, z: z, h: h, mx: mx, mz: mz }, side = [-ix, 0, -iz], nr = normalAt(lx, lz).slice();
+            if (abut) {
+              /* the bridge starts here: a concrete face down to the ground dug out below the deck */
+              var up2 = F.c === ROAD ? 0 : KERB; cur.a = vert(walk, x, h + up2 - 0.01, z, side, cConcD); cur.b = vert(walk, x, h - 1.7, z, side, cConcD);
+              if (prev) dq(walk, prev.b, cur.b, prev.a, cur.a, sg);
+            } else if (F.c === ROAD) {
               /* shoulder: gravel fading into the grass */
               cur.a = vert(dec, x + mx * 0.15, h + 0.012, z + mz * 0.15, nr, cGrav, 0.85);
               cur.b = vert(dec, x - mx * 0.45, padAdjust(x - mx * 0.45, z - mz * 0.45, terrainH(x - mx * 0.45, z - mz * 0.45)) + 0.03, z - mz * 0.45, nr, cGrav, 0.8);
@@ -1811,7 +1883,7 @@
             for (var js = Math.ceil(jointS / 2.4) * 2.4; js < jointS + L; js += 2.4) {
               var jt = (js - jointS) / L, jx = x0 + ax + (bx - ax) * jt, jz = z0 + az + (bz - az) * jt, jw = 0.012, ux = (bx - ax) / L * jw, uz = (bz - az) / L * jw, ex = jx + ix * (SWW - 0.05), ez = jz + iz * (SWW - 0.05);
               if (codeAt(ex, ez) !== PATH) continue;
-              roadField(jx, jz, false); var y0 = FL.h + KERB + 0.006; roadField(ex, ez, false); var y1 = FL.h + KERB + 0.006;
+              roadField(jx, jz, 0); var y0 = FL.h + KERB + 0.006; roadField(ex, ez, 0); var y1 = FL.h + KERB + 0.006;
               var v0 = vert(dec, jx - ux, y0, jz - uz, UP, cJoint, 0.7), v1 = vert(dec, jx + ux, y0, jz + uz, UP, cJoint, 0.7), v2 = vert(dec, ex - ux, y1, ez - uz, UP, cJoint, 0.7), v3 = vert(dec, ex + ux, y1, ez + uz, UP, cJoint, 0.7);
               dq(dec, v0, v1, v2, v3, 1);
             }
@@ -1826,10 +1898,10 @@
       if ((uy * vz - uz * vy) * n[a * 3] + (uz * vx - ux * vz) * n[a * 3 + 1] + (ux * vy - uy * vx) * n[a * 3 + 2] >= 0) geo.i.push(a, b, c, b, d, c); else geo.i.push(a, c, b, b, c, d);
     }
     /* ---- bridge decks ---- */
-    if (T.rows[DECK]) {
+    for (lvl = 1; lvl < 4; lvl++) if (T.rows[DECK + lvl - 1]) {
       var dk = new Geo(), fl = [0, 1, 0], dv = weld(road, x0, z0, deckH, roadCol, function () { return fl; }), uv = weld(walk, x0, z0, function (x, z) { return deckH(x, z) - 1.2; }, function (g) { g.c.push(cConcD.r, cConcD.g, cConcD.b); }, function () { return [0, -1, 0]; });
       T.faces.forEach(function (F) {
-        if (F.c !== DECK) return;
+        if (F.c !== DECK + lvl - 1) return;
         cutFace(F, cell, function (gx, gz, P) { fan(road, dv, P); var R = []; for (var q = P.length - 2; q >= 0; q -= 2) R.push(P[q], P[q + 1]); fan(walk, uv, R); });
         F.rings.forEach(function (P, ri) {
           var n = P.length / 2, sg = (area2(P) > 0) === (ri === 0) ? 1 : -1, M = mitres(P, sg);
@@ -1837,7 +1909,7 @@
             var w = (q + 1) % n, ax = P[q * 2], az = P[q * 2 + 1], bx = P[w * 2], bz = P[w * 2 + 1], L = Math.hypot(bx - ax, bz - az);
             if (L < 0.02 || border(ax, az, bx, bz)) continue;
             var ix = -(bz - az) / L * sg, iz = (bx - ax) / L * sg, ox = (ax + bx) / 2 + x0 - ix * 0.3, oz = (az + bz) / 2 + z0 - iz * 0.3, wall = true;
-            if (codeAt(ox, oz) === ROAD) { roadField(ox, oz, false); var hg = FL.h; if (Math.abs(hg - deckH(ox, oz)) < 1.2) wall = false; }   /* where the road carries on there is no wall */
+            if (codeAt(ox, oz) === ROAD) { roadField(ox, oz, 0); var hg = FL.h; if (Math.abs(hg - deckH(ox, oz)) < 1.2) wall = false; }   /* where the road carries on there is no wall */
             var ts = cutSeg(ax, az, bx, bz, cell), prev = null, O = [-ix, 0, -iz], I = [ix, 0, iz];
             for (var s = 0; s < ts.length; s++) {
               var tt = ts[s], x = x0 + ax + (bx - ax) * tt, z = z0 + az + (bz - az) * tt, mx = M[q * 2] + (M[w * 2] - M[q * 2]) * tt, mz = M[q * 2 + 1] + (M[w * 2 + 1] - M[q * 2 + 1]) * tt, h = deckH(x, z), top = wall ? h + 0.95 : h - 0.01, c = {};
@@ -1881,6 +1953,16 @@
     }
     MAJOR.set(v, M); return M;
   }
+  /* does road e leave v at a shallow angle beside one of the two main roads there? */
+  function leaves(v, e, M) {
+    function dir(key) {
+      var g = key >> 1, end = key & 1, a = end ? ES[g + 1] - 1 : ES[g], st = end ? -1 : 1, b = a, lim = Math.min(14, PL[ES[g + 1] - 1] * 0.7);
+      while (Math.abs(PL[b] - PL[a]) < lim) b += st;
+      var dx = PX[b] - PX[a], dz = PZ[b] - PZ[a], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l];
+    }
+    var d = dir(e * 2 + (EB[e] === v ? 1 : 0)), p = dir(M[0]), q = dir(M[1]);
+    return Math.max(d[0] * p[0] + d[1] * p[1], d[0] * q[0] + d[1] * q[1]) > 0.82;
+  }
   function pointOn(e, s, o) {
     var a = ES[e], b = ES[e + 1] - 1, lo = a, hi = b; s = clamp(s, 0, PL[b]);
     while (hi - lo > 1) { var m = (lo + hi) >> 1; if (PL[m] <= s) lo = m; else hi = m; }
@@ -1889,13 +1971,35 @@
   }
   function roadPaint(dec, t, x0, z0, hi) {
     var x1 = x0 + 256, z1 = z0 + 256, seen = ++stampId, UPn = [0, 1, 0];
+    /* another road on the same level whose surface (x,z) lies on, at least pad metres in from its edge; -1 if none */
+    function other(e, x, z, pad) {
+      var c = (((z + HALF) / GC) | 0) * GN + (((x + HALF) / GC) | 0), lev = PB[ES[e]];
+      for (var k = CS[c]; k < CS[c + 1]; k++) {
+        var i = CI[k], g = PE[i]; if (g === e || PB[i] !== lev || EF[g] & 16) continue;
+        var ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az, u = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1);
+        if (u <= 0 && i === ES[g] || u >= 1 && i === ES[g + 1] - 2) continue;       /* it lies beyond the end of that road */
+        u = clamp(u, 0, 1); var ex = ax + dx * u - x, ez = az + dz * u - z, r = EW[g] / 2 - pad;
+        if (r > 0 && ex * ex + ez * ez < r * r) return g;
+      }
+      return -1;
+    }
+    /* a line of paint, left out wherever it would run across another road */
+    function line(e, sa, sb, o, w, al, pad) {
+      var n = Math.max(1, Math.round((sb - sa) / 1.6)), from = -1;
+      for (var k = 0; k <= n; k++) {
+        var ok = false;
+        if (k < n) { var p = pointOn(e, sa + (sb - sa) * (k + 0.5) / n, o); ok = other(e, p[0], p[1], pad) < 0; }
+        if (ok && from < 0) from = k;
+        if (!ok && from >= 0) { quadOn(e, sa + (sb - sa) * from / n, sa + (sb - sa) * k / n, o, o, w, cPaint, al, 0.02); from = -1; }
+      }
+    }
     function quadOn(e, sa, sb, oa, ob, w, col, al, lift) {
       /* a painted strip along road e from sa to sb; only its owner tile draws it */
-      var n = Math.max(1, Math.ceil((sb - sa) / 2.6)), deck = EF[e] & 2, pv = -1;
+      var n = Math.max(1, Math.ceil((sb - sa) / 2.6)), deck = PB[ES[e]], pv = -1;
       var mid = pointOn(e, (sa + sb) / 2, 0); if (mid[0] < x0 || mid[0] >= x1 || mid[1] < z0 || mid[1] >= z1) return;
       for (var k = 0; k <= n; k++) {
         var f = k / n, p = pointOn(e, sa + (sb - sa) * f, oa + (ob - oa) * f), v = dec.p.length / 3;
-        for (var s = 1; s >= -1; s -= 2) { var x = p[0] + p[2] * w * s, z = p[1] + p[3] * w * s; roadField(x, z, !!deck); dec.p.push(x, FL.h + lift, z); dec.n.push(0, 1, 0); dec.c.push(col.r, col.g, col.b, al); }
+        for (var s = 1; s >= -1; s -= 2) { var x = p[0] + p[2] * w * s, z = p[1] + p[3] * w * s; roadField(x, z, deck); dec.p.push(x, FL.h + lift, z); dec.n.push(0, 1, 0); dec.c.push(col.r, col.g, col.b, al); }
         if (k) dec.i.push(v - 2, v - 1, v, v - 1, v + 1, v);
       }
     }
@@ -1915,13 +2019,14 @@
       if (!(EF[e] & 2)) for (q = 0; q < 2; q++) {
         if (!side[q] || q === 0 && one || L < 14) continue;
         var M2 = majorAt(ends[q]), mc = Math.min(ECL[M2[0] >> 1], ECL[M2[1] >> 1]); if (mc > 5 && cl > 5) continue;
+        if (leaves(ends[q], e, M2)) continue;            /* a ramp or slip lane running in at a shallow angle merges, it has no bar */
         var sp = q ? L - ETR[e * 2 + 1] - 0.3 : ETR[e * 2] + 0.3, lo = one ? -hw + 0.4 : 0.2, hiO = hw - 0.4, sd = q ? 1 : -1;
         for (var o = lo; o + 0.5 < hiO; o += 1.0) crossBar(e, sp, (o) * sd, (o + 0.55) * sd, 0.17);
       }
       function crossBar(e, s, oa, ob, hwid) {
         var A = pointOn(e, s, oa), B = pointOn(e, s, ob), tx = -A[3] * hwid, tz = A[2] * hwid, v = dec.p.length / 3;
         if (A[0] < x0 || A[0] >= x1 || A[1] < z0 || A[1] >= z1) return;
-        [[A, 1], [A, -1], [B, 1], [B, -1]].forEach(function (p) { var x = p[0][0] + tx * p[1], z = p[0][1] + tz * p[1]; roadField(x, z, false); dec.p.push(x, FL.h + 0.02, z); dec.n.push(0, 1, 0); dec.c.push(cPaint.r, cPaint.g, cPaint.b, 0.9); });
+        [[A, 1], [A, -1], [B, 1], [B, -1]].forEach(function (p) { var x = p[0][0] + tx * p[1], z = p[0][1] + tz * p[1]; roadField(x, z, 0); dec.p.push(x, FL.h + 0.02, z); dec.n.push(0, 1, 0); dec.c.push(cPaint.r, cPaint.g, cPaint.b, 0.9); });
         if ((B[0] - A[0]) * tz - (B[1] - A[1]) * tx > 0) dec.i.push(v, v + 2, v + 1, v + 1, v + 2, v + 3); else dec.i.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
       }
       if (s1 - s0 < 5) return;
@@ -1938,23 +2043,114 @@
       }
       if (cl > 5 && !(w > 7.6)) return;
       if (one ? w >= 7 : true) {
-        if (one || cl > 1 || !(cl <= 1)) for (s = Math.ceil(s0 / 9) * 9; s + 3 <= s1; s += 9) quadOn(e, s, s + 3, 0, 0, 0.055, cPaint, 0.88, 0.02);
-        else for (s = Math.floor(s0 / 12) * 12; s < s1; s += 12) { quadOn(e, Math.max(s, s0), Math.min(s + 12, s1), 0.12, 0.12, 0.05, cPaint, 0.88, 0.02); quadOn(e, Math.max(s, s0), Math.min(s + 12, s1), -0.12, -0.12, 0.05, cPaint, 0.88, 0.02); }
+        if (one || cl > 1 || !(cl <= 1)) for (s = Math.ceil(s0 / 9) * 9; s + 3 <= s1; s += 9) line(e, s, s + 3, 0, 0.055, 0.88, 0.3);
+        else for (s = Math.floor(s0 / 12) * 12; s < s1; s += 12) { line(e, Math.max(s, s0), Math.min(s + 12, s1), 0.12, 0.05, 0.88, 0.3); line(e, Math.max(s, s0), Math.min(s + 12, s1), -0.12, 0.05, 0.88, 0.3); }
       }
       /* edge lines where there is no kerb, and a solid line where another carriageway runs right alongside */
       if (cl <= 4) for (var sdd = 1; sdd >= -1; sdd -= 2) {
         if (ESW[e] & (sdd > 0 ? 1 : 2)) continue;
         for (s = Math.floor(s0 / 10) * 10; s < s1; s += 10) {
           a = Math.max(s, s0); b = Math.min(s + 10, s1); if (b - a < 1) continue;
-          var pm = pointOn(e, (a + b) / 2, (hw + 0.5) * sdd), cd = EF[e] & 2 ? LAND : codeAt(pm[0], pm[1]);
-          if (cd === PATH) continue;
-          quadOn(e, a, b, (hw - (cd === ROAD ? 0.06 : 0.28)) * sdd, (hw - (cd === ROAD ? 0.06 : 0.28)) * sdd, 0.05, cPaint, 0.8, 0.02);
+          var pm = pointOn(e, (a + b) / 2, (hw + 0.5) * sdd), g = other(e, pm[0], pm[1], 0), cd = EF[e] & 2 ? LAND : codeAt(pm[0], pm[1]);
+          if (cd === PATH || cd === ISLE) continue;
+          if (g >= 0) {      /* side by side: one line between them, broken if both run the same way */
+            if (g < e) continue;
+            var i0 = ES[g], i1 = ES[g + 1] - 1, same = one && EF[g] & 1 && pm[3] * (PX[i1] - PX[i0]) * -1 + pm[2] * (PZ[i1] - PZ[i0]) > 0;
+            if (same) line(e, a, Math.min(b, a + 3), (hw - 0.05) * sdd, 0.055, 0.85, 0.35); else line(e, a, b, (hw - 0.05) * sdd, 0.05, 0.85, 0.35);
+          } else line(e, a, b, (hw - 0.28) * sdd, 0.05, 0.8, 0.2);
         }
       }
     });
   }
   var fPaintS = null;
   function fPaint(e, id) { if (!fPaintS) fPaintS = new Uint32Array(NE); if (fPaintS[e] === id) return false; fPaintS[e] = id; return true; }
+  /* ==========================================================
+     YARDS: grass that stands up around the car, and cars parked in driveways
+     ========================================================== */
+  /* what each near 256 m tile has on its open ground, 2 m squares: 0 free, 1 beside a building or on a driveway, 2 a building */
+  var YARD = new Map();
+  function yardAt(x, z) {
+    var ix = ((x + HALF) / 256) | 0, iz = ((z + HALF) / 256) | 0, o = YARD.get(iz * 240 + ix);
+    return o ? o[(((z + HALF) % 256) / 2 | 0) * 128 + (((x + HALF) % 256) / 2 | 0)] : 0;
+  }
+  var GRASS = (function () {
+    var N = 88, STEP = 1.05, R = N * STEP / 2, KINDS = 1;
+    var pos = [], nor = [], col = [], blades = 10;
+    for (var b = 0; b < blades; b++) {
+      var a = b * 2.4 + 0.3, r = 0.04 + 0.26 * hash(b, 1, 5), lean = 0.12 + 0.3 * hash(b, 2, 5), h = 0.62 + 0.38 * hash(b, 3, 5), w = 0.034 + 0.016 * hash(b, 4, 5);
+      var x = Math.cos(a) * r, z = Math.sin(a) * r, px = -Math.sin(a * 1.7) * w, pz = Math.cos(a * 1.7) * w;
+      pos.push(x - px, -0.04, z - pz, x + px, -0.04, z + pz, x + Math.cos(a) * lean, h, z + Math.sin(a) * lean);
+      for (var q = 0; q < 3; q++) { nor.push(Math.cos(a) * 0.25, 1, Math.sin(a) * 0.25); var s = q < 2 ? 0.7 : 1.7; col.push(s, s, s * (q < 2 ? 1 : 0.9)); }
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    var mat = litMaterial(std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.9, metalness: 0, envMapIntensity: 0.8 }), { key: 'grass', color: 'diffuseColor.rgb *= 1.0 - 0.25 * uWet;' });
+    var prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = function (sh) {
+      prev(sh); sh.uniforms.uWind = WIND; sh.uniforms.uTime = LIT.uTime;
+      sh.vertexShader = 'uniform float uWind; uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', [
+        '#include <begin_vertex>',
+        'vec3 ip = vec3(instanceMatrix[3].x, instanceMatrix[3].y, instanceMatrix[3].z); float gd = distance(ip, cameraPosition);',
+        'transformed *= 1.0 - smoothstep(' + (R * 0.62).toFixed(1) + ', ' + (R * 0.98).toFixed(1) + ', gd);',
+        'float bend = max(position.y, 0.0) * (0.05 + 0.22 * uWind); transformed.x += sin(uTime * 2.1 + ip.x * 0.35 + ip.z * 0.2) * bend; transformed.z += cos(uTime * 1.6 + ip.z * 0.4) * bend * 0.6;'
+      ].join('\n')).replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(normal);')
+      /* both faces of a blade take the light of the ground they stand on */
+      ; sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 geometryNormal = normal;');
+    };
+    var mesh = new THREE.InstancedMesh(geo, mat, N * N), c1 = new THREE.Color(1, 1, 1), zero = new THREE.Matrix4().makeScale(0, 0, 0), e = new THREE.Euler();
+    mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false;
+    for (var k = 0; k < N * N; k++) { mesh.setMatrixAt(k, zero); mesh.setColorAt(k, c1); }
+    scene.add(mesh);
+    var cx = null, cz = null, todo = [];
+    function fill(i, j) {
+      var slot = (((j % N) + N) % N) * N + (((i % N) + N) % N), x = (i + 0.1 + 0.8 * hash(i, j, 21)) * STEP, z = (j + 0.1 + 0.8 * hash(j, i, 22)) * STEP, ok = false;
+      if (Math.abs(x) < HALF - 300 && Math.abs(z) < HALF - 300 && codeAt(x, z) === LAND && !yardAt(x, z) && !landAt(LW, x, z) && !inPad(x, z, 1)) {
+        var y = terrainH(x, z), q = FL.q, u = urbanAt(x, z), cov = coverAt(x, z), rough = clamp(1 - u / 70, 0, 1), n = vnoiseJS(x * 0.06, z * 0.06), nb = !!YARD.get((((z + HALF) / 256) | 0) * 240 + (((x + HALF) / 256) | 0));
+        /* town lawns are mown, with longer tufts along fences and kerbs; out of town it grows */
+        var dens = lerp(0.5, 0.95, rough) * (0.45 + 0.9 * n) * (1 - clamp((cov - 0.13) * 6, 0, 1)) * (q < 1.0 ? 0.3 - rough * 0.25 : 1);
+        if (nb && y > 0.6 && y < 900 && hash(i, j, 23) < dens) {
+          var edge = q < 2.2 && q > 0.1 ? 1.35 : 1, h = lerp(0.13 + 0.12 * n, 0.22 + 0.42 * n * n, rough) * (0.75 + 0.5 * hash(i, j, 24)) * edge, w = lerp(0.75, 1.15, rough) * (0.8 + 0.4 * hash(i, j, 25));
+          landColour(x, z, y, 0.1); var dry = clamp(rough * 0.6 + n * 0.5 - 0.25, 0, 0.7);
+          c1.setRGB(tc.r * lerp(0.92, 1.3, dry), tc.g * lerp(1.0, 1.12, dry), tc.b * lerp(0.72, 0.78, dry));
+          qtmp.setFromEuler(e.set(0, hash(i, j, 26) * 6.283, 0)); mtmp.compose(vtmp.set(x, y - 0.01, z), qtmp, stmp.set(w, h, w)); stmp.set(1, 1, 1);
+          mesh.setMatrixAt(slot, mtmp); mesh.setColorAt(slot, c1); ok = true;
+        }
+      }
+      if (!ok) mesh.setMatrixAt(slot, zero);
+    }
+    return {
+      mesh: mesh,
+      /* cells the car leaves behind are used again ahead of it, a few hundred a frame */
+      update: function (all) {
+        var i0 = Math.round(camera.position.x / STEP), j0 = Math.round(camera.position.z / STEP), i, j, H = N / 2;
+        if (cx === null || Math.abs(i0 - cx) >= N || Math.abs(j0 - cz) >= N) { todo = []; for (j = j0 - H; j < j0 + H; j++) for (i = i0 - H; i < i0 + H; i++) todo.push(i, j); cx = i0; cz = j0; }
+        while (cx !== i0) { var sx = i0 > cx ? 1 : -1, col0 = sx > 0 ? cx + H : cx - H - 1; for (j = cz - H; j < cz + H; j++) todo.push(col0, j); cx += sx; }
+        while (cz !== j0) { var sz = j0 > cz ? 1 : -1, row0 = sz > 0 ? cz + H : cz - H - 1; for (i = cx - H; i < cx + H; i++) todo.push(i, row0); cz += sz; }
+        if (!todo.length) return;
+        var n = all ? 1e9 : Math.max(500, todo.length / 24 | 0), t0 = performance.now(), k = 0;
+        for (; k < todo.length && k < n * 2; k += 2) {
+          if (!all && (k & 63) === 0 && performance.now() - t0 > 2.5) break;
+          i = todo[k]; j = todo[k + 1];
+          if (i >= cx - H && i < cx + H && j >= cz - H && j < cz + H) fill(i, j);
+        }
+        todo = k >= todo.length ? [] : todo.slice(k);
+        mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
+      },
+      reset: function () { cx = null; }
+    };
+  })();
+  function vnoiseJS(x, z) {
+    var i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+    return (hash(i, j, 31) * (1 - u) + hash(i + 1, j, 31) * u) * (1 - v) + (hash(i, j + 1, 31) * (1 - u) + hash(i + 1, j + 1, 31) * u) * v;
+  }
+  /* cars parked in driveways: buildBuildings lists a place for each, stepTraffic draws the nearest with the traffic's own bodies */
+  var PARKED = new Map();
+  function park(t, b, x, z, h) {
+    var y = terrainH(x, z), c = Math.cos(h), s = Math.sin(h), yf = terrainH(x + c * 1.3, z - s * 1.3), yb = terrainH(x - c * 1.3, z + s * 1.3);
+    if (!PARKED.has(t)) PARKED.set(t, new Map());
+    var ty = pickType(hash(b, 41, 1)); if (TYPES[ty].bus || TYPES[ty].truck || TYPES[ty].taxi) ty = 0;
+    PARKED.get(t).set(b, { type: ty, x: x, y: (yf + yb) / 2 + 0.05, z: z, h: h, pitch: Math.atan2(yf - yb, 2.6), col: vehColour(TYPES[ty], (b * 7 + 3) | 0) });
+  }
 
   /* ==========================================================
      MATERIALS FOR THE WORLD
@@ -1970,12 +2166,17 @@
     fhead: 'uniform float uSnowline; uniform float uSnowAll;\n' + NOISE_GLSL + 'float sn = 0.0;\n',
     color: [
       '{ vec3 nn = normalize(vWN); float ny = nn.y; float n = vnoise(vWP.xz * 0.02) * 0.7 + vnoise(vWP.xz * 0.11) * 0.3;',
-      '  float fade = detailFade(30.0, 260.0);',
-      '  float macro = dfbm(vWP.xz * 0.045); float micro = dnoise(vWP.xz * 1.7) * 0.6 + dnoise(vWP.xz * 5.3) * 0.4;',
-      '  diffuseColor.rgb *= 0.86 + 0.28 * macro;',
-      '  diffuseColor.rgb *= mix(1.0, 0.86 + 0.28 * micro, fade);',
-      '  float dirt = smoothstep(0.62, 0.78, dfbm(vWP.xz * 0.09 + 11.0)) * 0.5;',
-      '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.12, 0.08), dirt * (1.0 - smoothstep(600.0, 800.0, vWP.y)));',
+      '  vec2 fw = fwidth(vWP.xz); float px = max(fw.x, fw.y);',
+      '  float macro = dfbm(vWP.xz * 0.045), mid = dfbm(vWP.xz * 0.31 + 5.0);',
+      '  float micro = mix(0.5, dnoise(vWP.xz * 2.1), 1.0 - smoothstep(0.12, 0.35, px)) * 0.3 + mix(0.5, dnoise(vWP.xz * 7.3), 1.0 - smoothstep(0.035, 0.1, px)) * 0.35 + mix(0.5, dnoise(vWP.xz * 27.0), 1.0 - smoothstep(0.01, 0.028, px)) * 0.35;',
+      '  /* grass: lush in the hollows and dry on the rises, mottled at every scale; how green the ground is says how much of it is grass */',
+      '  float green = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92) * 14.0, 0.0, 1.0);',
+      '  float dry = smoothstep(0.3, 0.62, macro * 0.7 + mid * 0.45);',
+      '  diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.74, 0.95, 0.52), vec3(1.1, 1.0, 0.66), dry), 0.35 + 0.65 * green);',
+      '  diffuseColor.rgb *= 0.78 + 0.5 * mid;',
+      '  diffuseColor.rgb *= 0.55 + 0.9 * micro;',
+      '  float dirt = smoothstep(0.62, 0.78, dfbm(vWP.xz * 0.09 + 11.0)) * 0.4;',
+      '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.125, 0.08) * (0.7 + 0.6 * micro), dirt * (1.0 - smoothstep(600.0, 800.0, vWP.y)));',
       '  float rock = smoothstep(0.82, 0.62, ny);',
       '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.115, 0.1) * (0.8 + 0.4 * micro), rock * 0.75);',
       '  sn = smoothstep(uSnowline - 40.0, uSnowline + 60.0, vWP.y + (n - 0.5) * 140.0) * smoothstep(0.6, 0.88, ny) * smoothstep(0.5, 0.68, vnoise(vWP.xz * 0.05) * 0.75 + vnoise(vWP.xz * 0.21) * 0.25 + (vWP.y - uSnowline) * 0.0012);',
@@ -1984,8 +2185,8 @@
       '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.84, 0.9), sn); }'
     ].join('\n'),
     rough: 'roughnessFactor = mix(mix(0.96, 0.7, uWet), 0.55, sn);',
-    normal: '{ float f = detailFade(4.0, 40.0); if (f > 0.0) { vec2 p = vWP.xz * 2.3; float h0 = dnoise(p), hx = dnoise(p + vec2(0.05, 0.0)), hz = dnoise(p + vec2(0.0, 0.05));' +
-      ' normal = bumpN(normal, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), (hx - h0) * 6.0 * f, (hz - h0) * 6.0 * f); } }'
+    normal: '{ float f = detailFade(3.0, 26.0); if (f > 0.0) { vec2 p = vWP.xz * 5.1; float h0 = dnoise(p) + 0.5 * dnoise(p * 3.7), hx = dnoise(p + vec2(0.08, 0.0)) + 0.5 * dnoise((p + vec2(0.08, 0.0)) * 3.7), hz = dnoise(p + vec2(0.0, 0.08)) + 0.5 * dnoise((p + vec2(0.0, 0.08)) * 3.7);' +
+      ' normal = bumpN(normal, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), (hx - h0) * 2.2 * f, (hz - h0) * 2.2 * f); } }'
   });
   /* kerbs, footpaths, bridges, poles: concrete with a little grain and joints */
   var builtMat = litMaterial(std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.88, metalness: 0 }), {
@@ -2000,6 +2201,7 @@
     ].join('\n'),
     rough: 'roughnessFactor = mix(roughnessFactor, 0.3, wetK);'
   });
+  var SKYC = { uZen: { value: new THREE.Color() }, uHor: { value: new THREE.Color() } };   /* the sky's colours, for what windows and water reflect */
   /* building surfaces: the pattern comes from a per-vertex surface code (aMat) and wall coordinates (aWin) */
   var HOUSE_FUN = [
     'float hBrick(vec2 p){ float row = floor(p.y / 0.086); float x = p.x / 0.235 + 0.5 * mod(row, 2.0); vec2 f = vec2(fract(x) * 0.235, fract(p.y / 0.086) * 0.086); float e = min(min(f.x, 0.235 - f.x), min(f.y, 0.086 - f.y)); return smoothstep(0.003, 0.011, e); }',
@@ -2015,48 +2217,55 @@
     '  if (m == 21.0) return hTile(p); if (m == 23.0) return hSlate(p); if (m == 12.0) return hPanel(p); if (m == 8.0) return hPaling(p); return 0.5; }'
   ].join('\n');
   var houseMat = litMaterial(std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 }), {
-    key: 'house', uniforms: { uSnowAll: LIT.uSnowAll },
-    vhead: 'attribute vec3 aWin; attribute float aMat; varying vec3 vWin; varying float vMat;\n', vmain: 'vWin = aWin; vMat = aMat;',
-    fhead: 'varying vec3 vWin; varying float vMat; uniform float uSnowAll;\n' + HOUSE_FUN + '\nfloat winLit = 0.0, glassM = 0.0, roughW = 0.85, metalW = 0.0, bAmt = 0.0; vec3 bT = vec3(1.0, 0.0, 0.0), bB = vec3(0.0, 1.0, 0.0); vec2 bG = vec2(0.0);\n',
+    key: 'house', uniforms: { uSnowAll: LIT.uSnowAll, uZen: SKYC.uZen, uHor: SKYC.uHor },
+    vhead: 'attribute vec3 aWin; attribute vec2 aMat; varying vec3 vWin; varying vec2 vMat;\n', vmain: 'vWin = aWin; vMat = aMat;',
+    fhead: NOISE_GLSL + 'varying vec3 vWin; varying vec2 vMat; uniform float uSnowAll; uniform vec3 uZen; uniform vec3 uHor;\n' + HOUSE_FUN + '\nfloat winLit = 0.0, paneR = 0.0, glassM = 0.0, roughW = 0.85, metalW = 0.0, bAmt = 0.0; vec3 bT = vec3(1.0, 0.0, 0.0), bB = vec3(0.0, 1.0, 0.0); vec2 bG = vec2(0.0);\n',
     color: [
       '{ float wcode = floor(vWin.z + 0.5); float wt = floor(wcode / 1000.0 + 0.0001); float seed = wcode - wt * 1000.0; vec3 nn = normalize(vWN);',
-      '  float mcode = floor(vMat + 0.5); float mat = floor(mcode / 10.0 + 0.001); float front = mcode - mat * 10.0; vec2 uv = vWin.xy;',
+      '  float mcode = floor(vMat.x + 0.5); float mat = floor(mcode / 10.0 + 0.001); float front = mcode - mat * 10.0; vec2 uv = vWin.xy;',
       '  float wall = step(abs(nn.y), 0.5); float roof = mat >= 20.0 ? 1.0 : 0.0;',
       '  float fade = detailFade(10.0, 75.0), fine = detailFade(6.0, 40.0);',
       '  if (roof > 0.5) { bT = normalize(cross(vec3(0.0, 1.0, 0.0), nn) + vec3(1e-4, 0.0, 0.0)); bB = normalize(cross(nn, bT)); }',
       '  else { bT = normalize(cross(vec3(0.0, 1.0, 0.0), nn) + vec3(1e-4, 0.0, 0.0)); bB = vec3(0.0, 1.0, 0.0); }',
       '  vec3 base = diffuseColor.rgb;',
+      '  /* how much of the wall one pixel covers: a pattern fades to its average colour before it gets too fine to draw, so it never shimmers */',
+      '  vec2 pw = fwidth(uv); float px = max(pw.x, pw.y);',
+      '  #define KEEP(size) (1.0 - smoothstep(0.22, 0.62, px / (size)))',
       '  /* surface patterns */',
       '  if (mat == 1.0) {',
       '    float row = floor(uv.y / 0.086), bx = uv.x / 0.235 + 0.5 * mod(row, 2.0); float m = 1.0 - hBrick(uv);',
       '    vec3 bc = base * (0.8 + 0.4 * dh1(vec2(floor(bx), row) + seed));',
-      '    diffuseColor.rgb = mix(base * 0.97, mix(bc, vec3(0.5, 0.48, 0.44) * 0.9, m), fade);',
-      '    bAmt = 0.6 * fine; roughW = 0.9;',
+      '    float big = dh1(vec2(floor(bx), row) + seed * 1.7); if (big > 0.9) bc *= 0.72;',
+      '    diffuseColor.rgb = mix(mix(base, vec3(0.45, 0.43, 0.4), 0.13) * 0.97, mix(bc, vec3(0.5, 0.48, 0.44) * 0.8, m), KEEP(0.086));',
+      '    diffuseColor.rgb *= 0.9 + 0.2 * dfbm(uv * 0.35 + seed);',
+      '    bAmt = 0.6 * fine * KEEP(0.06); roughW = 0.9;',
       '  } else if (mat == 2.0) {',
-      '    float f = fract(uv.y / 0.17); diffuseColor.rgb = mix(base, base * (0.78 + 0.26 * smoothstep(0.0, 0.25, f)), fade); bAmt = 0.9 * fine; roughW = 0.7;',
+      '    float f = fract(uv.y / 0.17); diffuseColor.rgb = mix(base * 0.98, base * (0.72 + 0.32 * smoothstep(0.0, 0.22, f)), KEEP(0.17)) * (0.94 + 0.12 * dnoise(uv * vec2(0.6, 5.9) + seed)); bAmt = 0.9 * fine * KEEP(0.12); roughW = 0.7;',
       '  } else if (mat == 3.0) {',
       '    float row = floor(uv.y / 0.32), bx = uv.x / 0.62 + 0.37 * mod(row, 2.0); float m = 1.0 - smoothstep(0.85, 1.0, hBlock(uv));',
-      '    diffuseColor.rgb = mix(base, base * (0.85 + 0.25 * dh1(vec2(floor(bx), row) + seed)) * (1.0 - 0.25 * m) * (0.9 + 0.2 * dnoise(uv * 7.0)), fade); bAmt = 0.5 * fine; roughW = 0.95;',
+      '    diffuseColor.rgb = mix(base, base * (0.85 + 0.25 * dh1(vec2(floor(bx), row) + seed)) * (1.0 - 0.25 * m) * (0.9 + 0.2 * dnoise(uv * 7.0)), KEEP(0.32)); bAmt = 0.5 * fine * KEEP(0.2); roughW = 0.95;',
       '  } else if (mat == 4.0) {',
       '    diffuseColor.rgb *= mix(1.0, 0.9 + 0.2 * dnoise(uv * 4.0 + seed), fade); roughW = 0.9;',
       '  } else if (mat == 10.0 || mat == 9.0) {',
-      '    diffuseColor.rgb *= mix(1.0, 0.86 + 0.14 * hIron(uv), fine); bAmt = 0.8 * fine; roughW = 0.5; metalW = 0.35;',
+      '    diffuseColor.rgb *= mix(0.93, 0.8 + 0.22 * hIron(uv), KEEP(0.19)); bAmt = 0.8 * fine * KEEP(0.12); roughW = 0.5; metalW = 0.35;',
       '    if (mat == 9.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.74, 0.7), step(0.5, fract(uv.x / 0.6)) * 0.35);',
       '  } else if (mat == 12.0) {',
-      '    diffuseColor.rgb *= mix(1.0, 0.78 + 0.22 * hPanel(uv), fade); roughW = 0.8;',
+      '    diffuseColor.rgb *= mix(0.98, 0.78 + 0.22 * hPanel(uv), KEEP(0.5)) * (0.9 + 0.2 * dh1(floor(uv / vec2(1.5, 3.6)) + seed)); roughW = 0.8;',
       '  } else if (mat == 6.0) {',
       '    float f = fract(uv.x / 0.13); float top = 0.94 - abs(f - 0.3) * 0.6;',
       '    float rail = step(abs(uv.y - 0.28), 0.045) + step(abs(uv.y - 0.72), 0.045);',
       '    if ((f > 0.6 && rail < 0.5) || uv.y > top) discard;',
       '    roughW = 0.8;',
+      '  } else if (mat == 7.0) {',
+      '    float lf = dnoise(vWP.xz * 7.0 + vWP.y * 5.0) * 0.5 + dnoise(vWP.xz * 19.0 - vWP.y * 17.0) * 0.5; diffuseColor.rgb *= mix(1.0, 0.45 + 1.1 * lf, fade) * (nn.y > 0.5 ? 1.25 : 0.65 + 0.35 * smoothstep(0.0, 1.0, uv.y + 0.5)); roughW = 0.95;',
       '  } else if (mat == 8.0) {',
-      '    diffuseColor.rgb *= 0.8 + 0.25 * hPaling(uv) * (0.85 + 0.3 * dh1(vec2(floor(uv.x / 0.15), seed))); bAmt = 0.5 * fine; roughW = 0.95;',
+      '    diffuseColor.rgb *= mix(0.94, 0.62 + 0.4 * hPaling(uv) * (0.8 + 0.4 * dh1(vec2(floor(uv.x / 0.15), seed))), KEEP(0.15)) * (0.75 + 0.3 * smoothstep(0.0, 0.9, uv.y)); bAmt = 0.5 * fine * KEEP(0.1); roughW = 0.95;',
       '  } else if (mat == 20.0) {',
-      '    diffuseColor.rgb *= mix(1.0, 0.84 + 0.16 * hIron(uv), fine); bAmt = 0.9 * fine; roughW = 0.42; metalW = 0.45;',
+      '    diffuseColor.rgb *= mix(0.93, 0.8 + 0.22 * hIron(uv), KEEP(0.19)) * (1.0 - 0.1 * (1.0 - smoothstep(0.0, 0.05, abs(fract(uv.y / 2.4) - 0.5) * 2.4 - px)) * KEEP(0.6)); bAmt = 0.9 * fine * KEEP(0.12); roughW = 0.42; metalW = 0.45;',
       '  } else if (mat == 21.0) {',
-      '    float row = floor(uv.y / 0.31); diffuseColor.rgb *= mix(1.0, (0.72 + 0.28 * hTile(uv)) * (0.9 + 0.2 * dh1(vec2(floor(uv.x / 0.27), row) + seed)), fade); bAmt = 0.8 * fine; roughW = 0.75;',
+      '    float row = floor(uv.y / 0.31); diffuseColor.rgb *= mix(1.0, (0.72 + 0.28 * hTile(uv)) * (0.88 + 0.24 * dh1(vec2(floor(uv.x / 0.27), row) + seed)), KEEP(0.29)); bAmt = 0.8 * fine * KEEP(0.2); roughW = 0.75;',
       '  } else if (mat == 23.0) {',
-      '    diffuseColor.rgb *= mix(1.0, (0.78 + 0.22 * hSlate(uv)) * (0.88 + 0.24 * dh1(vec2(floor(uv.x / 0.3), floor(uv.y / 0.24)) + seed)), fade); bAmt = 0.6 * fine; roughW = 0.6;',
+      '    diffuseColor.rgb *= mix(1.0, (0.78 + 0.22 * hSlate(uv)) * (0.88 + 0.24 * dh1(vec2(floor(uv.x / 0.3), floor(uv.y / 0.24)) + seed)), KEEP(0.24)); bAmt = 0.6 * fine * KEEP(0.16); roughW = 0.6;',
       '  } else if (mat == 22.0) {',
       '    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.29, 0.27), 0.25) * (0.85 + 0.25 * dfbm(vWP.xz * 0.6));',
       '    diffuseColor.rgb *= 1.0 - 0.12 * step(0.94, fract(dot(vWP.xz, vec2(0.7071)) / 1.2)) * fade; roughW = 0.95;',
@@ -2070,26 +2279,43 @@
       '    float cc = floor(uv.x / sp); float fx = uv.x - cc * sp;',
       '    float y0 = wt == 3.0 ? 0.8 : wt == 5.0 ? 0.3 : 0.95; float y1 = wt == 3.0 ? 2.45 : wt == 5.0 ? lvl - 0.3 : 2.25;',
       '    float dx = abs(fx - sp * 0.5) - ww * 0.5, dyb = y0 - fy, dyt = fy - y1;',
-      '    float inW = step(dx, 0.0) * step(dyb, 0.0) * step(dyt, 0.0) * step(0.3, uv.y);',
-      '    float frame = step(dx, 0.08) * step(dyb, 0.08) * step(dyt, 0.08) * step(0.3, uv.y) * (1.0 - inW) * step(wt, 3.5);',
-      '    float sill = step(abs(fy - y0 + 0.07), 0.05) * step(dx, 0.14) * step(wt, 3.5) * step(0.3, uv.y);',
-      '    if (wt == 4.0 && fl < 0.5) { inW = step(0.4, fract(uv.x / 4.5)) * step(0.25, fy) * step(fy, 2.9); frame = 0.0; sill = 0.0; }',
+      '    float aa = px * 0.7 + 0.002;',
+      '    float show = step(0.3, uv.y) * step(fl * lvl + y1 + 0.12, vMat.y);          /* no window where the eave would cut it */',
+      '    float inW = (1.0 - smoothstep(-aa, aa, dx)) * (1.0 - smoothstep(-aa, aa, dyb)) * (1.0 - smoothstep(-aa, aa, dyt)) * show;',
+      '    float house = step(wt, 3.5);',
+      '    float frame = (1.0 - smoothstep(-aa, aa, dx - 0.08)) * (1.0 - smoothstep(-aa, aa, dyb - 0.08)) * (1.0 - smoothstep(-aa, aa, dyt - 0.08)) * show * (1.0 - inW) * house;',
+      '    float sill = (1.0 - smoothstep(0.05 - aa, 0.05 + aa, abs(fy - y0 + 0.11))) * (1.0 - smoothstep(0.14 - aa, 0.14 + aa, dx)) * show * house;',
+      '    float shop = 0.0;',
+      '    if (wt == 4.0 && fl < 0.5) { shop = 1.0; float sx = fract(uv.x / 4.5) * 4.5; inW = step(0.4 * 4.5 * 0.35, sx) * step(0.35, fy) * step(fy, 2.75) * step(3.1, vMat.y); frame = step(0.27, fy) * step(fy, 2.83) * step(0.55, sx) * (1.0 - inW) * step(3.1, vMat.y); sill = 0.0; }',
       '    float h1 = fract(sin(cc * 12.9898 + fl * 78.233 + seed * 3.17) * 43758.5453);',
       '    float h2 = fract(sin(cc * 39.346 + fl * 11.135 + seed * 7.31) * 24634.6345);',
       '    if (wt == 1.0 && h1 < 0.4) { inW = 0.0; frame = 0.0; sill = 0.0; }',
       '    if (front > 0.5 && fl < 0.5 && abs(uv.x) < 1.4) { inW = 0.0; frame = 0.0; sill = 0.0; }',
       '    float lit = step(1.0 - (wt >= 4.0 ? 0.55 : 0.4), h2);',
-      '    float fd = smoothstep(110.0, 380.0, length(vWP - cameraPosition));',
-      '    float cov = wt == 5.0 ? 0.55 : wt == 1.0 ? 0.1 : 0.28;',
+      '    float fd = smoothstep(150.0, 480.0, length(vWP - cameraPosition));',
+      '    float cov = (wt == 5.0 ? 0.55 : wt == 1.0 ? 0.1 : 0.28) * show;',
       '    inW = mix(inW, cov, fd); lit = mix(lit, wt >= 4.0 ? 0.5 : 0.4, fd); frame *= 1.0 - fd; sill *= 1.0 - fd;',
-      '    vec3 fc = (mat == 2.0 || mat == 3.0 || wt == 3.0) ? vec3(0.82, 0.8, 0.74) : vec3(0.18, 0.18, 0.17);',
-      '    diffuseColor.rgb = mix(diffuseColor.rgb, fc, max(frame, sill));',
-      '    vec3 curtain = mix(vec3(0.35, 0.25, 0.12), vec3(0.45, 0.4, 0.3), h1);',
-      '    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.015, 0.02, 0.025), curtain * 0.18, step(0.6, h1) * step(fy, y0 + 0.9)), inW);',
-      '    glassM = inW * (1.0 - fd * 0.6); winLit = lit * inW; bAmt *= 1.0 - max(inW, max(frame, sill));',
+      '    vec3 fc = (mat == 2.0 || mat == 3.0 || wt == 3.0 || seed > 480.0) ? vec3(0.8, 0.78, 0.72) : vec3(0.2, 0.2, 0.19);',
+      '    if (shop > 0.5) fc = vec3(0.3, 0.29, 0.27);',
+      '    /* glazing bars: a sash window has its rail half way, a modern one a mullion */',
+      '    float barx = abs(fx - sp * 0.5), bary = abs(fy - mix(y0, y1, 0.5)); float bars = wt == 3.0 ? 1.0 - smoothstep(0.022, 0.022 + aa, min(barx, bary)) : wt == 5.0 ? 0.0 : 1.0 - smoothstep(0.025, 0.025 + aa, abs(barx - ww * (wt == 1.0 ? 0.0 : 0.17)));',
+      '    bars *= inW * (1.0 - shop) * (1.0 - fd) * KEEP(0.3);',
+      '    diffuseColor.rgb = mix(diffuseColor.rgb, fc, max(max(frame, sill), bars));',
+      '    /* the room behind: dark, lighter at the bottom, with curtains drawn to the sides or a blind part way down */',
+      '    float wx = clamp(barx / (ww * 0.5), 0.0, 1.0), wy = clamp((fy - y0) / (y1 - y0), 0.0, 1.0);',
+      '    vec3 cloth = mix(vec3(0.42, 0.3, 0.16), vec3(0.62, 0.58, 0.48), fract(h1 * 7.0)) * (0.75 + 0.25 * sin(fx * 60.0) * KEEP(0.1));',
+      '    vec3 room = mix(vec3(0.03, 0.032, 0.035), vec3(0.075, 0.066, 0.055), (1.0 - wy) * h2);',
+      '    float cur = h1 > 0.35 ? smoothstep(mix(0.45, 0.85, fract(h1 * 13.0)) - 0.02, mix(0.45, 0.85, fract(h1 * 13.0)) + 0.02, wx) : step(1.0 - fract(h2 * 9.0) * 0.6, wy);',
+      '    if (wt == 5.0 || shop > 0.5) cur *= 0.0;',
+      '    room = mix(room, cloth * 0.4, cur * (1.0 - fd));',
+      '    room *= 0.45 + 0.55 * smoothstep(0.0, 0.22, 1.0 - wy) ;                       /* the lintel shades the top of the pane */',
+      '    float glass = inW * (1.0 - bars);',
+      '    diffuseColor.rgb = mix(diffuseColor.rgb, room, glass);',
+      '    if (house > 0.5) { float under = smoothstep(0.32, 0.0, y0 - 0.16 - fy) * step(fy, y0 - 0.16) * (1.0 - smoothstep(0.14, 0.2, dx)) * show; diffuseColor.rgb *= 1.0 - 0.28 * under * (1.0 - fd); }',
+      '    glassM = glass * (1.0 - fd * 0.35); paneR = (h2 - 0.5); winLit = lit * glass; bAmt *= 1.0 - max(inW, max(frame, sill));',
       '    if (front > 0.5) {',
-      '      float door = step(abs(uv.x), 0.47) * step(0.12, uv.y) * step(uv.y, 2.2);',
-      '      float dframe = step(abs(uv.x), 0.56) * step(0.0, uv.y) * step(uv.y, 2.28) * (1.0 - door);',
+      '      float door = step(abs(uv.x), 0.47) * step(0.12, uv.y) * step(uv.y, 2.2) * step(2.3, vMat.y);',
+      '      float dframe = step(abs(uv.x), 0.56) * step(0.0, uv.y) * step(uv.y, 2.28) * (1.0 - door) * step(2.3, vMat.y);',
       '      float pick = fract(seed * 0.618);',
       '      vec3 dc = pick < 0.25 ? vec3(0.35, 0.06, 0.04) : pick < 0.5 ? vec3(0.08, 0.2, 0.12) : pick < 0.75 ? vec3(0.22, 0.13, 0.07) : vec3(0.7, 0.68, 0.6);',
       '      float panel = step(0.06, abs(uv.x) ) * step(abs(abs(uv.x) - 0.22), 0.14) * step(abs(fract((uv.y - 0.2) / 0.66) - 0.5), 0.36);',
@@ -2107,7 +2333,13 @@
     ].join('\n'),
     rough: 'roughnessFactor = mix(roughW, 0.06, glassM); metalnessFactor = mix(metalW, 0.0, glassM); roughnessFactor = mix(roughnessFactor, 0.2, uWet * step(0.4, normalize(vWN).y));',
     normal: 'if (bAmt > 0.0) normal = bumpN(normal, bT, bB, bG.x, bG.y);',
-    pre: 'gl_FragColor.rgb += winLit * vec3(1.0, 0.72, 0.4) * 1.5 * uNight;'
+    pre: [
+      '{ if (glassM > 0.0) { vec3 v = normalize(cameraPosition - vWP), n2 = normalize(vWN); if (dot(n2, v) < 0.0) n2 = -n2; n2 = normalize(n2 + vec3(paneR, paneR * 0.7, -paneR) * 0.05);',
+      '  vec3 r = reflect(-v, n2); float up = r.y; vec3 sk = up > 0.0 ? mix(uHor, uZen, pow(clamp(up, 0.0, 1.0), 0.5)) : uHor * 0.22;',
+      '  /* the houses and hills across the road stand dark against the reflected sky */',
+      '  float skyline = 0.10 + 0.12 * vnoise(vec2(atan(r.z, r.x) * 9.0, 1.5)); sk = mix(uHor * 0.2, sk, smoothstep(skyline - 0.02, skyline + 0.03, up));',
+      '  float fr = 0.16 + 0.84 * pow(1.0 - max(dot(n2, v), 0.0), 4.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, sk, fr * glassM); } }',
+      'gl_FragColor.rgb += winLit * vec3(1.0, 0.72, 0.4) * 1.5 * uNight;'].join('\n')
   });
   var roadMat = litMaterial(std({ vertexColors: true, roughness: 0.9, metalness: 0 }), {
     key: 'road', fhead: 'float puddle = 0.0, rr = 0.9;\n',
@@ -2131,7 +2363,7 @@
   var decalMat = litMaterial(std({ vertexColors: true, transparent: true, depthWrite: false, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), { key: 'decal',
     color: '{ float g = dnoise(vWP.xz * 5.0) * 0.6 + dnoise(vWP.xz * 21.0) * 0.4; diffuseColor.a *= mix(1.0, 0.55 + 0.75 * g, detailFade(15.0, 90.0)); diffuseColor.rgb *= 1.0 - 0.35 * uWet; }' });
   var markMat = litMaterial(std({ color: C('#ece9dd'), roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), { key: 'mark' });
-  var waterU = { uTime: LIT.uTime, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uZen: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },
+  var waterU = { uTime: LIT.uTime, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uZen: SKYC.uZen, uHor: SKYC.uHor,
     uFogC: { value: new THREE.Color() }, uFogN: { value: 900 }, uFogF: { value: 17000 }, uCloud: { value: 0.1 }, uNight: LIT.uNight, uWind: { value: 0.3 } };
   var water = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2.6, HALF * 2.6), new THREE.ShaderMaterial({
     uniforms: waterU,
@@ -2166,7 +2398,7 @@
      LAND COLOUR: satellite colour, then rock and snow on the mountain
      ========================================================== */
   var tc = new THREE.Color();
-  var cRockB = C('#3d3027'), cRockG = C('#4a4640'), cRockL = C('#6d6a63'), cLawn = C('#5e7038'), cSand = C('#b8a983'), cPave = C('#7d7a74');
+  var cRockB = C('#3d3027'), cRockG = C('#4a4640'), cRockL = C('#6d6a63'), cLawn = C('#5e7038'), cLitter = C('#6a6440'), cSand = C('#b8a983'), cPave = C('#7d7a74');
   function landColour(x, z, h, slope) {
     var fx = clamp((x + HALF) / CELL, 0, DN - 1.001), fz = clamp((z + HALF) / CELL, 0, DN - 1.001);
     var ix = fx | 0, iz = fz | 0, tx = fx - ix, tz = fz - iz, k = (iz * DN + ix) * 3, r = 0, g = 0, b = 0;
@@ -2180,6 +2412,8 @@
     if (h < 2.2 && l > 0.06) tc.lerp(cSand, 0.4);
     var u = urbanAt(x, z);
     var cov = coverAt(x, z);
+    /* under the gums the ground is bark, leaf litter and dry tussock, not the dark canopy the satellite sees */
+    var tcv = treeCover(x, z); if (tcv > 0.15 && h < 900) tc.lerp(cLitter, sstep(0.15, 0.8, tcv) * 0.7);
     tc.lerp(cLawn, Math.max(u > 30 ? clamp((u - 30) / 120, 0, 0.45) : 0, clamp(cov * 4.5, 0, 0.55)));
     if (cov > 0.16) tc.lerp(cPave, clamp((cov - 0.16) * 3.2, 0, 0.82) * (0.85 + 0.3 * hash(Math.round(x / 12), Math.round(z / 12), 4)));
     /* kunanyi / Mt Wellington: dark brown and grey dolerite above the forest */
@@ -2493,6 +2727,8 @@
   }
   var WINTYPE = [0, 3, 3, 1, 1, 0, 0, 4, 4, 1, 2, 3];
   var cChimney = C('#7d4535'), cPlant = C('#8b8d8c'), cPlantD = C('#6f716f'), cAwn = C('#3a3936'), cAwnF = C('#b8b2a2');
+  var cSlab = C('#a9a498'), cGravelD = C('#8c7c66'), cHedge = C('#3f5a2a'), GARDEN = [];
+  var cTrimL = C('#d9d4c4'), cTrimD = C('#5b4a38');
   function hull(pts) {
     var p = pts.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
     function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
@@ -2540,7 +2776,7 @@
     var t = jz * 240 + jx, b0 = BLD.TS[t], b1 = BLD.TS[t + 1];
     var ox = -HALF + jx * 256, oz = -HALF + jz * 256, occ = detail === 2 ? new Uint8Array(128 * 128) : null;
     if (b1 <= b0) return occ;
-    var P = [], N = [], Cc = [], W = [], M = [];
+    var P = [], N = [], Cc = [], W = [], M = [], topH = 99;      /* topH: how high the wall being drawn is, from its floor to the eave */
     function tri(a, b, c, col, wa, wb, wc, flat, mat) {
       var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
@@ -2550,7 +2786,7 @@
          behind as if from below, which is why many flat roofs used to look almost black */
       if (flat && ny < 0) { nx = -nx; ny = -ny; nz = -nz; var t3 = b; b = c; c = t3; t3 = wb; wb = wc; wc = t3; }
       P.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-      for (var q = 0; q < 3; q++) { N.push(nx, ny, nz); Cc.push(col.r, col.g, col.b); M.push(mat || 0); }
+      for (var q = 0; q < 3; q++) { N.push(nx, ny, nz); Cc.push(col.r, col.g, col.b); M.push(mat || 0, topH); }
       W.push(wa[0], wa[1], wa[2], wb[0], wb[1], wb[2], wc[0], wc[1], wc[2]);
     }
     /* a quad facing out along (nx, nz) with wall coordinates; mat is the surface code */
@@ -2567,6 +2803,25 @@
         tri([pb[i1], pb[i1 + 1], pb[i1 + 2]], [pb[i2], pb[i2 + 1], pb[i2 + 2]], [pb[i3], pb[i3 + 1], pb[i3 + 2]], col, Z0, Z0, Z0, false, mat || 0);
       }
     }
+    /* the ground each building takes up, before any fence, drive or tree is placed */
+    if (occ) {
+      for (var b2 = b0; b2 < b1; b2++) {
+        if (BLD_SKIP.has(b2) || BLD.OFF[b2]) continue;
+        var n2 = BLD.BN[b2], of2 = BLD.BO[b2], pt = [], mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
+        for (var i2 = 0; i2 < n2; i2++) { var bx2 = ox + BLD.V[of2 + i2 * 2] / 10, bz2 = oz + BLD.V[of2 + i2 * 2 + 1] / 10; pt.push([bx2, bz2]); mnx = Math.min(mnx, bx2); mxx = Math.max(mxx, bx2); mnz = Math.min(mnz, bz2); mxz = Math.max(mxz, bz2); }
+        var gx0 = clamp(Math.floor((mnx - ox) / 2) - 1, 0, 127), gx1 = clamp(Math.ceil((mxx - ox) / 2) + 1, 0, 127);
+        var gz0 = clamp(Math.floor((mnz - oz) / 2) - 1, 0, 127), gz1 = clamp(Math.ceil((mxz - oz) / 2) + 1, 0, 127);
+        for (var gz = gz0; gz <= gz1; gz++) for (var gx = gx0; gx <= gx1; gx++) {
+          var qx = ox + gx * 2 + 1, qz = oz + gz * 2 + 1, cell = gz * 128 + gx;
+          if (occ[cell] === 2) continue;
+          if (pip(pt, qx, qz) || pip(pt, qx + 0.9, qz + 0.9) || pip(pt, qx - 0.9, qz + 0.9) || pip(pt, qx + 0.9, qz - 0.9) || pip(pt, qx - 0.9, qz - 0.9)) occ[cell] = 2;
+          else if (pip(pt, qx + 1.6, qz) || pip(pt, qx - 1.6, qz) || pip(pt, qx, qz + 1.6) || pip(pt, qx, qz - 1.6)) occ[cell] = 1;
+        }
+      }
+      YARD.set(t, occ); if (YARD.size > 400) YARD.delete(YARD.keys().next().value);
+      if (PARKED.size > 400) PARKED.delete(PARKED.keys().next().value);
+    }
+    function occAt(x, z) { var gx = ((x - ox) / 2) | 0, gz = ((z - oz) / 2) | 0; return x < ox || z < oz || gx > 127 || gz > 127 ? 2 : occ[gz * 128 + gx]; }
     var Z0 = [0, 0, 0], wcol = new THREE.Color(), rcol = new THREE.Color();
     for (var b = b0; b < b1; b++) {
       if (BLD_SKIP.has(b)) continue;
@@ -2622,10 +2877,16 @@
         var ta = topAt(a[0], a[1]), tb = topAt(c[0], c[1]);
         var wcode = len > 2.4 ? code : 0, front = i === frontI ? 1 : 0;
         var u0 = front ? -len / 2 : u, u1 = front ? len / 2 : u + len;
-        if (sgn > 0) quadW(a[0], a[1], c[0], c[1], base, base, ta, tb, u0, u1, gy, wcol, wmat * 10 + front, wcode);
-        else quadW(c[0], c[1], a[0], a[1], base, base, tb, ta, u1, u0, gy, wcol, wmat * 10 + front, wcode);
+        /* the floor of each wall: the front door opens at the ground in front of it, and windows on the uphill side stay clear of the bank */
+        var fy0 = gy;
+        if (detail === 2 && wcode) { var gw = terrainH((a[0] + c[0]) / 2, (a[1] + c[1]) / 2); fy0 = front ? Math.max(gw + 0.1, base + 0.2) : Math.max(gy, gw - 0.25); }
+        topH = Math.min(ta, tb) - par - fy0;
+        if (sgn > 0) quadW(a[0], a[1], c[0], c[1], base, base, ta, tb, u0, u1, fy0, wcol, wmat * 10 + front, wcode);
+        else quadW(c[0], c[1], a[0], a[1], base, base, tb, ta, u1, u0, fy0, wcol, wmat * 10 + front, wcode);
         u += len + 0.7;
       }
+      topH = 99;
+      var trim = hash(b, 21, 1) < 0.6 ? cTrimL : hash(b, 22, 1) < 0.5 ? cTrimD : rcol, soffit = cTrimL;
       /* roof */
       if (shape === 0 || shape === 3) {
         var contour = pts.map(function (p) { return new THREE.Vector2(p[0], p[1]); }), faces = THREE.ShapeUtils.triangulateShape(contour, []);
@@ -2666,6 +2927,16 @@
           var j = (i + 1) % n, T0 = tops[i], T1 = tops[j];
           var same = Math.abs(T0[0] - T1[0]) + Math.abs(T0[2] - T1[2]) < 0.05;
           var gable = same && shape === 1;
+          if (detail === 2 && !gable) {      /* fascia board and gutter along the eave, and the soffit under it */
+            var ea = rb[i], eb2 = rb[j], fh0 = 0.17, el3 = Math.hypot(eb2[0] - ea[0], eb2[2] - ea[2]);
+            if (el3 > 0.3) {
+              if (sgn > 0) quadW(ea[0], ea[2], eb2[0], eb2[2], ea[1] - fh0, eb2[1] - fh0, ea[1] + 0.015, eb2[1] + 0.015, 0, el3, 0, trim, 0, 0);
+              else quadW(eb2[0], eb2[2], ea[0], ea[2], eb2[1] - fh0, ea[1] - fh0, eb2[1] + 0.015, ea[1] + 0.015, 0, el3, 0, trim, 0, 0);
+              var w0 = [pts[i][0], ea[1] - fh0, pts[i][1]], w1 = [pts[j][0], eb2[1] - fh0, pts[j][1]], o0 = [ea[0], ea[1] - fh0, ea[2]], o1 = [eb2[0], eb2[1] - fh0, eb2[2]];
+              if (sgn > 0) { tri(w0, w1, o1, soffit, Z0, Z0, Z0, false, 0); tri(w0, o1, o0, soffit, Z0, Z0, Z0, false, 0); }
+              else { tri(w0, o1, w1, soffit, Z0, Z0, Z0, false, 0); tri(w0, o0, o1, soffit, Z0, Z0, Z0, false, 0); }
+            }
+          }
           var a0 = gable ? [pts[i][0], eave, pts[i][1]] : rb[i], a1 = gable ? [pts[j][0], eave, pts[j][1]] : rb[j];
           /* roof coordinates: along the eave, and up the slope */
           var exx = a1[0] - a0[0], ezz = a1[2] - a0[2], el2 = Math.hypot(exx, ezz) || 1; exx /= el2; ezz /= el2;
@@ -2710,9 +2981,44 @@
             boxB(ma[0] + fnx * (adep / 2 - 0.05), ma[1] + fnz * (adep / 2 - 0.05), ftx, ftz, fl / 2, 0.05, ay - 0.05, ay + 0.42, cAwnF, 0);
           }
         }
+        /* shrubs under the front windows */
+        if (st <= 4 && fl > 5 && hash(b, 23, 1) < 0.75) {
+          for (var sb = 0; sb < 7; sb++) {
+            var su = (hash(b, 24, sb) - 0.5) * (fl - 0.8); if (Math.abs(su) < 1.1) continue;
+            var sx = (fa[0] + fc[0]) / 2 + ftx * su + fnx * (0.75 + 0.3 * hash(b, 25, sb)), sz = (fa[1] + fc[1]) / 2 + ftz * su + fnz * (0.75 + 0.3 * hash(b, 25, sb));
+            if ((st === 2 || st === 3) && hgt < 4.6 && hash(b, 13, 1) < 0.6) { sx += fnx * 2.1; sz += fnz * 2.1; }     /* in front of the verandah */
+            if (codeAt(sx, sz) === LAND) GARDEN.push(sx, sz, 0.3 + 0.2 * hash(b, 26, sb));
+          }
+        }
+        /* a drive from the street past the side of the house, two strips of concrete or a full slab, often with a car on it */
+        if (road && road.d < 34 && ((st >= 1 && st <= 4) || st === 9) && hgt < 9) {
+          var sd2 = ((cx - road.x) * -road.tz + (cz - road.z) * road.tx) > 0 ? 1 : -1, dnX = -road.tz * sd2, dnZ = road.tx * sd2, d0 = EW[road.e] / 2 + (ESW[road.e] ? SWW : 0) - 0.05;
+          var m0 = 1e9, m1 = -1e9, nr0 = 1e9;
+          for (i = 0; i < n; i++) { var pa = (pts[i][0] - road.x) * road.tx + (pts[i][1] - road.z) * road.tz; m0 = Math.min(m0, pa); m1 = Math.max(m1, pa); nr0 = Math.min(nr0, (pts[i][0] - road.x) * dnX + (pts[i][1] - road.z) * dnZ); }
+          var ds0 = hash(b, 17, 1) < 0.5 ? m0 - 1.75 : m1 + 1.75, reach = Math.min(nr0 + 7, 32), len0 = 0;
+          for (var dl = d0 + 0.6; dl <= reach; dl += 1) {
+            var clearD = true;
+            for (var wq = -1; wq <= 1; wq++) { var tx2 = road.x + road.tx * (ds0 + wq * 1.25) + dnX * dl, tz2 = road.z + road.tz * (ds0 + wq * 1.25) + dnZ * dl; if (codeAt(tx2, tz2) !== LAND || occAt(tx2, tz2) === 2 || inPad(tx2, tz2, 1)) { clearD = false; break; } }
+            if (!clearD) break; len0 = dl;
+          }
+          if (len0 > d0 + 5) {
+            var slab = hash(b, 27, 1) < 0.55, dcol = hash(b, 28, 1) < 0.75 ? cSlab : cGravelD, lanesD = slab ? [[-1.35, 1.35]] : [[-1.1, -0.45], [0.45, 1.1]];
+            lanesD.forEach(function (w) {
+              var pv = null;
+              for (var dq = d0; dq <= len0 + 0.01; dq += Math.min(1.6, Math.max(0.2, len0 - dq))) {
+                var cu = [];
+                for (var qq = 0; qq < 2; qq++) { var ex = road.x + road.tx * (ds0 + w[qq]) + dnX * dq, ez = road.z + road.tz * (ds0 + w[qq]) + dnZ * dq; cu.push([ex, terrainH(ex, ez) + 0.07, ez]); }
+                if (pv) { tri(pv[0], pv[1], cu[1], dcol, [w[0], dq, 0], [w[1], dq, 0], [w[1], dq + 1, 0], true, 40); tri(pv[0], cu[1], cu[0], dcol, [w[0], dq, 0], [w[1], dq + 1, 0], [w[0], dq + 1, 0], true, 40); }
+                pv = cu; if (dq >= len0) break;
+              }
+            });
+            for (dl = d0; dl <= len0; dl += 1) for (wq = -1; wq <= 1; wq++) { var g1 = ((road.x + road.tx * (ds0 + wq * 1.2) + dnX * dl - ox) / 2) | 0, g2 = ((road.z + road.tz * (ds0 + wq * 1.2) + dnZ * dl - oz) / 2) | 0; if (g1 >= 0 && g2 >= 0 && g1 < 128 && g2 < 128 && !occ[g2 * 128 + g1]) occ[g2 * 128 + g1] = 1; }
+            if (hash(b, 29, 1) < 0.6 && len0 > d0 + 6) { var dm = len0 - 2.6, inw = hash(b, 30, 1) < 0.7 ? 1 : -1; park(t, b, road.x + road.tx * ds0 + dnX * dm, road.z + road.tz * ds0 + dnZ * dm, Math.atan2(-dnZ * inw, dnX * inw)); }
+          }
+        }
         /* a front fence along the footpath, with a gap for the driveway */
         if (road && road.d < 30 && ESW[road.e] && hash(b, 15, 1) < 0.82) {
-          var ft = st === 1 || st === 2 ? (hash(b, 16, 1) < 0.7 ? 6 : 1) : st === 3 ? (hash(b, 16, 1) < 0.6 ? 6 : 8) : st === 4 ? (hash(b, 16, 1) < 0.6 ? 1 : 0) : (hash(b, 16, 1) < 0.5 ? 8 : 0);
+          var ft = hash(b, 19, 1) < 0.2 ? 7 : st === 1 || st === 2 ? (hash(b, 16, 1) < 0.7 ? 6 : 1) : st === 3 ? (hash(b, 16, 1) < 0.6 ? 6 : 8) : st === 4 ? (hash(b, 16, 1) < 0.6 ? 1 : 0) : (hash(b, 16, 1) < 0.5 ? 8 : 0);
           if (ft) {
             var side = ((cx - road.x) * -road.tz + (cz - road.z) * road.tx) > 0 ? 1 : -1;
             var nX = -road.tz * side, nZ = road.tx * side, dOff = EW[road.e] / 2 + SWW + 0.2;
@@ -2727,21 +3033,14 @@
               var fx0 = road.x + road.tx * s0 + nX * dOff, fz0 = road.z + road.tz * s0 + nZ * dOff, fx1 = road.x + road.tx * s1 + nX * dOff, fz1 = road.z + road.tz * s1 + nZ * dOff;
               if (onRoadArea(fx0, fz0, 0.1) || onRoadArea(fx1, fz1, 0.1) || onRoadArea((fx0 + fx1) / 2, (fz0 + fz1) / 2, 0.1)) continue;
               var h0 = terrainH(fx0, fz0, 4), h1 = terrainH(fx1, fz1, 4);
+              if (ft === 7) {      /* a clipped hedge */
+                var hx2 = (fx0 + fx1) / 2 + nX * 0.45, hz2 = (fz0 + fz1) / 2 + nZ * 0.45, hl2 = Math.hypot(fx1 - fx0, fz1 - fz0) / 2;
+                boxB(hx2, hz2, road.tx, road.tz, hl2 + 0.02, 0.36, Math.min(h0, h1) - 0.2, (h0 + h1) / 2 + 1.05 + 0.12 * hash(b, k, 6), cHedge, 70); continue;
+              }
               quadW(fx0, fz0, fx1, fz1, h0 - 0.1, h1 - 0.1, h0 + fh, h1 + fh, s0, s1, h0, fcol, ft * 10, 0, h1);
               if (ft === 1) { boxB(fx0, fz0, road.tx, road.tz, 0.2, 0.2, h0 - 0.1, h0 + fh + 0.15, fcol, 10); }
             }
           }
-        }
-      }
-      if (occ) {
-        var mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
-        for (i = 0; i < n; i++) { mnx = Math.min(mnx, pts[i][0]); mxx = Math.max(mxx, pts[i][0]); mnz = Math.min(mnz, pts[i][1]); mxz = Math.max(mxz, pts[i][1]); }
-        var gx0 = clamp(Math.floor((mnx - ox) / 2) - 1, 0, 127), gx1 = clamp(Math.ceil((mxx - ox) / 2) + 1, 0, 127);
-        var gz0 = clamp(Math.floor((mnz - oz) / 2) - 1, 0, 127), gz1 = clamp(Math.ceil((mxz - oz) / 2) + 1, 0, 127);
-        for (var gz = gz0; gz <= gz1; gz++) for (var gx = gx0; gx <= gx1; gx++) {
-          var qx = ox + gx * 2 + 1, qz = oz + gz * 2 + 1;
-          if (qx < mnx - 2.5 || qx > mxx + 2.5 || qz < mnz - 2.5 || qz > mxz + 2.5) continue;
-          if (pip(pts, qx, qz) || pip(pts, qx + 1.6, qz) || pip(pts, qx - 1.6, qz) || pip(pts, qx, qz + 1.6) || pip(pts, qx, qz - 1.6)) occ[gz * 128 + gx] = 1;
         }
       }
     }
@@ -2751,7 +3050,7 @@
       g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
       g.setAttribute('aWin', new THREE.Float32BufferAttribute(W, 3));
-      g.setAttribute('aMat', new THREE.Float32BufferAttribute(M, 1));
+      g.setAttribute('aMat', new THREE.Float32BufferAttribute(M, 2));
       var mesh = new THREE.Mesh(g, houseMat);
       mesh.castShadow = detail === 2; mesh.receiveShadow = detail === 2;
       group.add(mesh);
@@ -2765,32 +3064,61 @@
      garden trees in built-up blocks and street trees along footpaths.
      ========================================================== */
   var cBark = C('#8d857a'), cBarkD = C('#4a3d32'), cEuc = C('#56603f'), cEuc2 = C('#6b7350'), cGarden = C('#4f7234'), cGarden2 = C('#6d8a3c'), cPine = C('#24402c'), cBush = C('#4b5634');
-  function blob(r, sx, sy, sz, x, y, z, col, detailed) {
-    var g = detailed ? new THREE.IcosahedronGeometry(r, 0) : new THREE.OctahedronGeometry(r, 0);
-    var p = g.getAttribute('position');
-    for (var i = 0; i < p.count; i++) {
-      var j = 0.82 + 0.36 * hash(i, Math.round(x * 10), Math.round(y * 10));
-      p.setXYZ(i, p.getX(i) * sx * j + x, p.getY(i) * sy * j + y, p.getZ(i) * sz * j + z);
+  /* a clump of leaves: a crumpled ball of flat facets, dark underneath and inside, catching the light on top.
+     lod 2 for the big clumps close by, 1 for small ones, 0 far off */
+  function blob(r, sx, sy, sz, x, y, z, col, lod) {
+    var g = lod ? new THREE.IcosahedronGeometry(r, lod - 1) : new THREE.OctahedronGeometry(r, 0), p = g.getAttribute('position'), n = p.count, cl = new Float32Array(n * 3), i, q;
+    for (i = 0; i < n; i++) {
+      var ux = p.getX(i), uy = p.getY(i), uz = p.getZ(i), kx = Math.round(ux * 50), ky = Math.round(uy * 50), kz = Math.round(uz * 50);
+      var j = 0.76 + 0.44 * hash(kx + 91 * ky, kz + Math.round(x * 10), Math.round(y * 10));
+      if (uy < -0.3) j *= 0.86;                                /* flatter below */
+      p.setXYZ(i, ux * sx * j + x, uy * sy * j + y, uz * sz * j + z);
     }
-    g.computeVertexNormals();
-    return paint(g, col);
+    for (i = 0; i < n; i += 3) {
+      var my = ((p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3 - y) / sy, f = lerp(0.55, 1.22, sstep(-0.9, 0.95, my)) * (0.88 + 0.24 * hash(i, Math.round(x * 10), 77)), w = sstep(-0.2, 1, my) * 0.16;
+      for (q = 0; q < 3; q++) { cl[(i + q) * 3] = col.r * f * (1 + w); cl[(i + q) * 3 + 1] = col.g * f * (1 + w * 0.5); cl[(i + q) * 3 + 2] = col.b * f * (1 - w); }
+    }
+    g.deleteAttribute('uv'); g.computeVertexNormals();
+    g.setAttribute('color', new THREE.BufferAttribute(cl, 3));
+    return g;
   }
   function trunk(h, r, col, sides) {
     var g = new THREE.CylinderGeometry(r * 0.6, r, h, sides || 5, 1, true); g.translate(0, h / 2 - 0.3, 0);
     return paint(g, col);
   }
+  /* a limb from one point to another */
+  function limb(x0, y0, z0, x1, y1, z1, r0, r1, col) {
+    var d = new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0), l = d.length(), g = new THREE.CylinderGeometry(r1, r0, l, 5, 1, true);
+    g.translate(0, l / 2, 0); g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()))); g.translate(x0, y0, z0);
+    return paint(g, col);
+  }
+  function cone(r, h, y, col, k) {
+    var g = new THREE.ConeGeometry(r, h, k ? 11 : 4, k ? 2 : 1, true).toNonIndexed(), p = g.getAttribute('position'), n = p.count, cl = new Float32Array(n * 3), i;
+    for (i = 0; i < n; i++) {
+      var a = Math.round(Math.atan2(p.getZ(i), p.getX(i)) * 40), t = 0.5 - p.getY(i) / h, j = k ? 0.84 + 0.32 * hash(a, Math.round(p.getY(i) * 10), Math.round(y * 10)) : 1;
+      p.setXYZ(i, p.getX(i) * j, p.getY(i) + y - (k ? t * 0.5 * hash(a, 3, Math.round(y * 7)) : 0), p.getZ(i) * j);
+      var f = lerp(0.62, 1.15, t); cl[i * 3] = col.r * f; cl[i * 3 + 1] = col.g * f; cl[i * 3 + 2] = col.b * f;
+    }
+    g.deleteAttribute('uv'); g.computeVertexNormals(); g.setAttribute('color', new THREE.BufferAttribute(cl, 3));
+    return g;
+  }
   function makeTreeGeos(detailed) {
     var d = detailed, T = [];
-    T.push(mergeGeos(d ? [trunk(7, 0.22, cBark, 6), blob(1, 2.4, 1.5, 2.2, 0.6, 7.6, 0.3, cEuc, d), blob(1, 2.0, 1.4, 2.1, -1.2, 8.8, -0.6, cEuc2, d),
-      blob(1, 1.7, 1.2, 1.8, 0.3, 10.0, 0.9, cEuc, d), blob(1, 1.5, 1.1, 1.4, -0.4, 6.3, -1.4, cEuc2, d)]
-      : [trunk(6, 0.2, cBark, 3), blob(1, 3.0, 2.4, 3.0, 0, 8.4, 0, cEuc, d)]));
-    T.push(mergeGeos(d ? [trunk(3.2, 0.2, cBarkD, 6), blob(1, 2.6, 2.2, 2.6, 0, 4.8, 0, cGarden, d), blob(1, 1.9, 1.7, 1.9, 1.2, 5.9, 0.5, cGarden2, d), blob(1, 1.8, 1.6, 1.8, -1.0, 5.6, -0.8, cGarden, d)]
-      : [trunk(3, 0.2, cBarkD, 3), blob(1, 3.0, 2.6, 3.0, 0, 5.2, 0, cGarden, d)]));
-    var cones = d ? [paint(new THREE.ConeGeometry(2.3, 4.2, 7).translate(0, 3.6, 0), cPine), paint(new THREE.ConeGeometry(1.8, 3.6, 7).translate(0, 6.0, 0), cPine), paint(new THREE.ConeGeometry(1.1, 3.0, 7).translate(0, 8.3, 0), cPine)]
-      : [paint(new THREE.ConeGeometry(2.2, 9.5, 4).translate(0, 5.6, 0), cPine)];
-    T.push(mergeGeos([trunk(2.2, 0.18, cBarkD, d ? 5 : 3)].concat(cones)));
-    T.push(mergeGeos(d ? [trunk(1.2, 0.12, cBarkD, 4), blob(1, 1.8, 1.3, 1.8, 0, 1.9, 0, cBush, d), blob(1, 1.3, 1.1, 1.4, 0.9, 2.5, 0.4, cEuc, d)]
-      : [blob(1, 1.9, 1.5, 1.9, 0, 2.0, 0, cBush, d)]));
+    /* a gum: a pale forked trunk with clumps of leaves held out at the ends of its limbs */
+    T.push(mergeGeos(d ? [limb(0, -0.3, 0, 0.25, 4.4, 0.1, 0.24, 0.17, cBark), limb(0.25, 4.3, 0.1, 1.5, 7.2, 0.5, 0.14, 0.06, cBark), limb(0.2, 3.9, 0.1, -1.5, 7.4, -0.7, 0.14, 0.06, cBark), limb(0.25, 4.4, 0.1, 0.1, 8.8, 0.7, 0.13, 0.05, cBark),
+      blob(1, 1.9, 1.15, 1.7, 1.7, 7.7, 0.5, cEuc, 2), blob(1, 1.8, 1.1, 1.9, -1.7, 7.9, -0.8, cEuc2, 2), blob(1, 1.7, 1.2, 1.7, 0.1, 9.6, 0.8, cEuc, 2),
+      blob(1, 1.2, 0.8, 1.1, -0.6, 8.9, -1.6, cEuc2, 1), blob(1, 1.1, 0.7, 1.2, 1.4, 9.1, -0.7, cEuc2, 1), blob(1, 1.0, 0.7, 1.0, -1.1, 6.7, 0.9, cEuc, 1), blob(1, 0.9, 0.6, 0.9, 1.9, 6.6, -0.9, cEuc, 1)]
+      : [trunk(6, 0.2, cBark, 3), blob(1, 2.9, 1.9, 2.8, 0.3, 8.0, 0, cEuc, 1), blob(1, 2.0, 1.4, 2.0, -0.6, 9.7, 0.3, cEuc2, 0)]));
+    /* a garden tree: round and full */
+    T.push(mergeGeos(d ? [limb(0, -0.3, 0, 0, 3.0, 0, 0.21, 0.15, cBarkD), limb(0, 2.4, 0, 1.0, 4.6, 0.4, 0.1, 0.05, cBarkD), limb(0, 2.5, 0, -0.9, 4.6, -0.6, 0.1, 0.05, cBarkD),
+      blob(1, 2.3, 1.9, 2.3, 0, 4.9, 0, cGarden, 2), blob(1, 1.6, 1.35, 1.6, 1.3, 5.7, 0.6, cGarden2, 2), blob(1, 1.5, 1.3, 1.6, -1.2, 5.6, -0.7, cGarden, 2), blob(1, 1.2, 1.0, 1.2, -0.3, 6.5, 0.6, cGarden2, 1), blob(1, 1.1, 0.8, 1.1, 0.7, 4.1, -1.5, cGarden, 1), blob(1, 1.0, 0.8, 1.0, -1.2, 4.2, 1.3, cGarden, 1)]
+      : [trunk(3, 0.2, cBarkD, 3), blob(1, 2.9, 2.4, 2.9, 0, 5.0, 0, cGarden, 1), blob(1, 1.8, 1.5, 1.8, 0.8, 6.3, 0.4, cGarden2, 0)]));
+    /* a pine */
+    T.push(mergeGeos(d ? [trunk(2.4, 0.2, cBarkD, 5), cone(2.4, 3.4, 2.9, cPine, 1), cone(2.0, 3.0, 4.6, cPine, 1), cone(1.5, 2.8, 6.3, cPine, 1), cone(1.0, 2.6, 8.0, cPine, 1), cone(0.5, 1.8, 9.4, cPine, 1)]
+      : [trunk(2.2, 0.18, cBarkD, 3), cone(2.2, 5.5, 4.0, cPine, 0), cone(1.5, 5.0, 7.4, cPine, 0)]));
+    /* a bush */
+    T.push(mergeGeos(d ? [blob(1, 1.5, 1.2, 1.5, 0, 1.0, 0, cBush, 2), blob(1, 1.1, 1.0, 1.1, 0.9, 1.3, 0.5, cEuc, 1), blob(1, 1.0, 0.9, 1.1, -0.8, 1.2, -0.6, cBush, 1)]
+      : [blob(1, 1.9, 1.5, 1.9, 0, 1.3, 0, cBush, 0)]));
     return T;
   }
   var TREE_HI = makeTreeGeos(true), TREE_LO = makeTreeGeos(false);
@@ -2836,7 +3164,7 @@
       return !onRoadArea(x, z, pad);
     }
     function put(kind, x, z, s, sink) {
-      if (inPad(x, z, 2)) return;
+      if (inPad(x, z, 2) || (detail > 0 && onRoadArea(x, z, 1.5))) return;
       var h = detail === 0 ? demH(x, z) : terrainH(x, z, 4);
       if (h < 0.5) return;
       L[kind].push(x, h - (sink || 0.25), z, s, hash(Math.round(x * 3), Math.round(z * 3), 1) * 6.283);
@@ -2854,6 +3182,8 @@
       }
     } else {
       var t = jz * 240 + jx, mapped = TREEB.get(t) || [];
+      for (q = 0; q < GARDEN.length; q += 3) put(3, GARDEN[q], GARDEN[q + 1], GARDEN[q + 2], 0.3);
+      GARDEN.length = 0;
       for (q = 0; q < mapped.length; q += 2) {
         var mk = hash(q, t, 4);
         put(mk < 0.5 ? 1 : mk < 0.8 ? 0 : mk < 0.9 ? 2 : 3, mapped[q], mapped[q + 1], 0.8 + hash(q, t, 5) * 0.45);
@@ -3011,7 +3341,7 @@
         lines.forEach(function (ln) {
           var mx = cx0 - ap.dx * ln[0], mz = cz0 - ap.dz * ln[0];
           var hl = ln[3] / 2, a = ln[1], c = ln[2], k = mk.length / 3;
-          [[a, -hl], [c, -hl], [c, hl], [a, hl]].forEach(function (p) { var qx = mx + lx * p[0] + ap.dx * p[1], qz = mz + lz * p[0] + ap.dz * p[1]; roadField(qx, qz, false); mk.push(qx, FL.h + 0.02, qz); });
+          [[a, -hl], [c, -hl], [c, hl], [a, hl]].forEach(function (p) { var qx = mx + lx * p[0] + ap.dx * p[1], qz = mz + lz * p[0] + ap.dz * p[1]; roadField(qx, qz, 0); mk.push(qx, FL.h + 0.02, qz); });
           mki.push(k, k + 2, k + 1, k, k + 3, k + 2);
         });
       });
@@ -3893,6 +4223,14 @@
         var T = TYPES[o.type], res = satBoxes(car.x + c * (CAR_F + CAR_R) / 2, car.z - s * (CAR_F + CAR_R) / 2, car.h, (CAR_F - CAR_R) / 2, CAR_W, o.x, o.z, o.h, T.L / 2, T.W / 2);
         if (res && res[0] > bestD) { bestD = res[0]; bnx = res[1]; bnz = res[2]; bpx = car.x + bnx * -1.2; bpz = car.z + bnz * -1.2; o.stun = 2.5; o.v *= 0.3; }
       }
+      for (tz = tz0; tz <= tz1; tz++) for (tx = tx0; tx <= tx1; tx++) {
+        var lot = PARKED.get(tz * 240 + tx); if (!lot) continue;
+        lot.forEach(function (o) {
+          if (Math.abs(o.x - car.x) > 6 || Math.abs(o.z - car.z) > 6) return;
+          var T = TYPES[o.type], res = satBoxes(car.x + c * (CAR_F + CAR_R) / 2, car.z - s * (CAR_F + CAR_R) / 2, car.h, (CAR_F - CAR_R) / 2, CAR_W, o.x, o.z, o.h, T.L / 2, T.W / 2);
+          if (res && res[0] > bestD) { bestD = res[0]; bnx = res[1]; bnz = res[2]; bpx = car.x + bnx * -1.2; bpz = car.z + bnz * -1.2; }
+        });
+      }
       if (bestD <= 0.001) break;
       car.x += bnx * (bestD + 0.01); car.z += bnz * (bestD + 0.01);
       applyImpulse(bnx, bnz, bpx, bpz, 0.12);   /* v8: a little less bounce back (was 0.18) */
@@ -3957,7 +4295,7 @@
     /* two levels of detail: the full body near the camera, a lighter one further off */
     var geoF = buildTrafficModel(T, true), geo = buildTrafficModel(T, false);
     T.lamps = T.lamps3;
-    var maxN = T.bus ? 6 : T.truck ? 8 : 24;
+    var maxN = T.bus ? 6 : T.truck ? 8 : 40;
     function inst(g, mat, n, shadow) {
       var m = new THREE.InstancedMesh(g, mat, n);
       if (mat === carMat) for (var q = 0; q < n; q++) m.setColorAt(q, PAL70[0]);
@@ -4173,8 +4511,13 @@
       }
       sl = PL[o.i + 1] - PL[o.i] || 1;
       var t = clamp(o.t / sl, 0, 1);
-      o.y = PH[o.i] + (PH[o.i + 1] - PH[o.i]) * t + 0.01;
-      var pt = Math.atan2((PH[o.i + 1] - PH[o.i]) * o.dir, sl) + clamp(-(target - o.v) * 0.004, -0.02, 0.02);
+      var road = hAt(o.i, t), hf = road, hr = road, ax = myL * 0.3, deck = PB[o.i];
+      if (Math.abs(o.x - car.x) < 170 && Math.abs(o.z - car.z) < 170) {     /* close by, the wheels stand on the drawn road */
+        if (roadField(o.x + Math.cos(o.h) * ax, o.z - Math.sin(o.h) * ax, deck) && Math.abs(FL.h - road) < 2.5) hf = FL.h;
+        if (roadField(o.x - Math.cos(o.h) * ax, o.z + Math.sin(o.h) * ax, deck) && Math.abs(FL.h - road) < 2.5) hr = FL.h;
+      } else { hf += PM[o.i] * o.dir * ax; hr -= PM[o.i] * o.dir * ax; }
+      o.y = (hf + hr) / 2 + 0.01;
+      var pt = Math.atan2(hf - hr, ax * 2) + clamp(-(target - o.v) * 0.004, -0.02, 0.02);
       o.pitch += (pt - o.pitch) * Math.min(1, dt * 5);
     }
     typeMeshes.forEach(function (tm) { tm.used = 0; tm.usedF = 0; });
@@ -4190,6 +4533,18 @@
       if (near) { tmz.paint.setMatrixAt(tmz.used, mtmp); tmz.glass.setMatrixAt(tmz.used, mtmp); tmz.paint.setColorAt(tmz.used, o.col); o.slot = tmz.used; tmz.used++; }
       else { tmz.paintF.setMatrixAt(tmz.usedF, mtmp); tmz.glassF.setMatrixAt(tmz.usedF, mtmp); tmz.paintF.setColorAt(tmz.usedF, o.col); o.slot = tmz.usedF; tmz.usedF++; }
       blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7);
+    }
+    /* parked cars in the driveways around */
+    var pcx = ((camera.position.x + HALF) / 256) | 0, pcz = ((camera.position.z + HALF) / 256) | 0;
+    for (var pz0 = pcz - 1; pz0 <= pcz + 1; pz0++) for (var px0 = pcx - 1; px0 <= pcx + 1; px0++) {
+      var lot = PARKED.get(pz0 * 240 + px0); if (!lot) continue;
+      lot.forEach(function (o) {
+        var d = Math.hypot(o.x - camera.position.x, o.z - camera.position.z), tm = typeMeshes[o.type], nr = d < 60; if (d > 230) return;
+        if (nr ? tm.used >= tm.max : tm.usedF >= tm.max) return;
+        qtmp.setFromEuler(eTmp.set(0, o.h, o.pitch, 'YZX')); mtmp.compose(vtmp.set(o.x, o.y, o.z), qtmp, stmp);
+        if (nr) { tm.paint.setMatrixAt(tm.used, mtmp); tm.glass.setMatrixAt(tm.used, mtmp); tm.paint.setColorAt(tm.used, o.col); tm.used++; blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7); }
+        else { tm.paintF.setMatrixAt(tm.usedF, mtmp); tm.glassF.setMatrixAt(tm.usedF, mtmp); tm.paintF.setColorAt(tm.usedF, o.col); tm.usedF++; }
+      });
     }
     typeMeshes.forEach(function (tm) {
       tm.paint.count = tm.used; tm.paint.instanceMatrix.needsUpdate = true;
@@ -5028,7 +5383,7 @@
     var nx = PNX[i] + (PNX[i + 1] - PNX[i]) * t, nz = PNZ[i] + (PNZ[i + 1] - PNZ[i]) * t;
     var jx = PX[i] + (PX[i + 1] - PX[i]) * t, jz = PZ[i] + (PZ[i + 1] - PZ[i]) * t;
     p.x = jx + nx * off; p.z = jz + nz * off;
-    p.y = PH[i] + (PH[i + 1] - PH[i]) * t + (codeAt(p.rx || p.x, p.rz || p.z) === ROAD ? 0.0 : KERB);
+    p.y = hAt(i, t) + (codeAt(p.rx || p.x, p.rz || p.z) === ROAD ? 0.0 : KERB);
   }
   function pedNext(p, v, from) {
     var opts = [];
@@ -5717,7 +6072,7 @@
     if (L.fuel) { var ns = nearestStation(car.x, car.z); if (!ns) return null; return { x: ns.st.x, z: ns.st.z, y: ns.st.y, r: Math.max(ns.st.hl, ns.st.hd) + 2, station: ns.st }; }
     var p = llToXZ(L.at[0], L.at[1]); x = p[0]; z = p[1];
     var rp = nearestRoadPoint(x, z, 450, 7);
-    if (rp) { var i = rp.i; x = PX[i] + (PX[i + 1] - PX[i]) * rp.t; z = PZ[i] + (PZ[i + 1] - PZ[i]) * rp.t; return { x: x, z: z, y: PH[i] + (PH[i + 1] - PH[i]) * rp.t, r: 20 }; }
+    if (rp) { var i = rp.i; x = PX[i] + (PX[i + 1] - PX[i]) * rp.t; z = PZ[i] + (PZ[i + 1] - PZ[i]) * rp.t; return { x: x, z: z, y: hAt(i, rp.t), r: 20 }; }
     return { x: x, z: z, y: terrainH(x, z, 4), r: 25 };
   }
 
@@ -7361,6 +7716,7 @@
     if (Math.hypot(car.x - lastPlan.x, car.z - lastPlan.z) > 14 || (pending && !queue.length)) { plan(car.x, car.z); pending = false; }
     if (queue.length) { buildSome(6); pending = true; }
     stepCamera(dt);
+    GRASS.update(false);
     /* a jolt on impact */
     shake = Math.max(shake * Math.exp(-dt * 10), car.impact > 1.5 ? Math.min(0.05, car.impact * 0.004) : 0);   /* v8: about a fifth of v7's jolt */
     if (shake > 0.002) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; camera.position.z += (Math.random() - 0.5) * shake; }
@@ -7389,7 +7745,7 @@
     drawHud(dt);
     renderFrame();
   }
-  window.__sim = { where: function () {
+  window.__sim = { dem: demH, where: function () {
       var near = 0, mid = 0, list = [];
       for (var e = 0; e < NE; e++) { if (EF[e] & 2) continue; var a = ES[e], b = ES[e + 1] - 1, j0 = a, j1 = a;
         for (var i = a; i <= b; i++) {
@@ -7413,7 +7769,7 @@
           if (i > a && PL[i] - PL[i - 1] > 0.5 && Math.abs(PH[i] - PH[i - 1]) / (PL[i] - PL[i - 1]) > 0.3) steep++;
         } }
       return { bumpMeanCm: +(100 * sum / n).toFixed(2), bumpMaxCm: +(100 * mx).toFixed(1), over15cm: big, steeper30pct: steep, n: n };
-    }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, book: MapBook, finalPass: finalPass, setCam: setCam, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); }, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
+    }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, book: MapBook, finalPass: finalPass, setCam: setCam, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { EA: EA, EB: EB, VGX: VGX, VGZ: VGZ, VJR: VJR, PT: PT, PM: PM, PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); GRASS.reset(); GRASS.update(true); }, grass: GRASS, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
     /* drives both lanes of every road (part k of n) and reports steps, bumps, steep spots and places that are not road */
     roadAudit: function (part, of) {
       var out = { samples: 0, step: 0, bump: 0, steep: 0, off: 0, max: 0, km: 0, bad: [] };
@@ -7436,7 +7792,7 @@
       }
       return out;
     },
-    codeAt: codeAt, groundTop: groundTop, field: function (x, z, d) { roadField(x, z, d); return Object.assign({}, FL); }, pointOn: pointOn, ETR: function () { return ETR; }, cam: camera,
+    codeAt: codeAt, groundTop: groundTop, field: function (x, z, d) { roadField(x, z, +d || 0); return Object.assign({}, FL); }, pointOn: pointOn, ETR: function () { return ETR; }, cam: camera,
     sat: satBoxes, simTraffic: function (n, dt) { for (var k = 0; k < n; k++) { simTime += dt; updateSignals(simTime); stepTraffic(dt); } },
     trafficOverlaps: function () { var n = 0, list = []; for (var a = 0; a < others.length; a++) for (var b = a + 1; b < others.length; b++) { var A = others[a], B = others[b]; if (A.i < 0 || B.i < 0 || Math.abs(A.x - B.x) > 14 || Math.abs(A.z - B.z) > 14) continue; var TA = TYPES[A.type], TB = TYPES[B.type]; var r = satBoxes(A.x, A.z, A.h, TA.L / 2, TA.W / 2, B.x, B.z, B.h, TB.L / 2, TB.W / 2); if (r && r[0] > 0.05) { n++; if (list.length < 6) list.push([Math.round(A.x), Math.round(A.z), +r[0].toFixed(2), A.ghost > 0 || B.ghost > 0]); } } return { n: n, list: list, active: others.filter(function (o) { return o.i >= 0; }).length, moving: others.filter(function (o) { return o.i >= 0 && o.v > 1; }).length }; },
     sound: Sound, bld: function () { return BLD; }, onRoadArea: onRoadArea, onCw: onCarriageway,

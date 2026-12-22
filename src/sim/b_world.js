@@ -13,12 +13,17 @@
     fhead: 'uniform float uSnowline; uniform float uSnowAll;\n' + NOISE_GLSL + 'float sn = 0.0;\n',
     color: [
       '{ vec3 nn = normalize(vWN); float ny = nn.y; float n = vnoise(vWP.xz * 0.02) * 0.7 + vnoise(vWP.xz * 0.11) * 0.3;',
-      '  float fade = detailFade(30.0, 260.0);',
-      '  float macro = dfbm(vWP.xz * 0.045); float micro = dnoise(vWP.xz * 1.7) * 0.6 + dnoise(vWP.xz * 5.3) * 0.4;',
-      '  diffuseColor.rgb *= 0.86 + 0.28 * macro;',
-      '  diffuseColor.rgb *= mix(1.0, 0.86 + 0.28 * micro, fade);',
-      '  float dirt = smoothstep(0.62, 0.78, dfbm(vWP.xz * 0.09 + 11.0)) * 0.5;',
-      '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.12, 0.08), dirt * (1.0 - smoothstep(600.0, 800.0, vWP.y)));',
+      '  vec2 fw = fwidth(vWP.xz); float px = max(fw.x, fw.y);',
+      '  float macro = dfbm(vWP.xz * 0.045), mid = dfbm(vWP.xz * 0.31 + 5.0);',
+      '  float micro = mix(0.5, dnoise(vWP.xz * 2.1), 1.0 - smoothstep(0.12, 0.35, px)) * 0.3 + mix(0.5, dnoise(vWP.xz * 7.3), 1.0 - smoothstep(0.035, 0.1, px)) * 0.35 + mix(0.5, dnoise(vWP.xz * 27.0), 1.0 - smoothstep(0.01, 0.028, px)) * 0.35;',
+      '  /* grass: lush in the hollows and dry on the rises, mottled at every scale; how green the ground is says how much of it is grass */',
+      '  float green = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92) * 14.0, 0.0, 1.0);',
+      '  float dry = smoothstep(0.3, 0.62, macro * 0.7 + mid * 0.45);',
+      '  diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.74, 0.95, 0.52), vec3(1.1, 1.0, 0.66), dry), 0.35 + 0.65 * green);',
+      '  diffuseColor.rgb *= 0.78 + 0.5 * mid;',
+      '  diffuseColor.rgb *= 0.55 + 0.9 * micro;',
+      '  float dirt = smoothstep(0.62, 0.78, dfbm(vWP.xz * 0.09 + 11.0)) * 0.4;',
+      '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.125, 0.08) * (0.7 + 0.6 * micro), dirt * (1.0 - smoothstep(600.0, 800.0, vWP.y)));',
       '  float rock = smoothstep(0.82, 0.62, ny);',
       '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.115, 0.1) * (0.8 + 0.4 * micro), rock * 0.75);',
       '  sn = smoothstep(uSnowline - 40.0, uSnowline + 60.0, vWP.y + (n - 0.5) * 140.0) * smoothstep(0.6, 0.88, ny) * smoothstep(0.5, 0.68, vnoise(vWP.xz * 0.05) * 0.75 + vnoise(vWP.xz * 0.21) * 0.25 + (vWP.y - uSnowline) * 0.0012);',
@@ -27,8 +32,8 @@
       '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.84, 0.9), sn); }'
     ].join('\n'),
     rough: 'roughnessFactor = mix(mix(0.96, 0.7, uWet), 0.55, sn);',
-    normal: '{ float f = detailFade(4.0, 40.0); if (f > 0.0) { vec2 p = vWP.xz * 2.3; float h0 = dnoise(p), hx = dnoise(p + vec2(0.05, 0.0)), hz = dnoise(p + vec2(0.0, 0.05));' +
-      ' normal = bumpN(normal, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), (hx - h0) * 6.0 * f, (hz - h0) * 6.0 * f); } }'
+    normal: '{ float f = detailFade(3.0, 26.0); if (f > 0.0) { vec2 p = vWP.xz * 5.1; float h0 = dnoise(p) + 0.5 * dnoise(p * 3.7), hx = dnoise(p + vec2(0.08, 0.0)) + 0.5 * dnoise((p + vec2(0.08, 0.0)) * 3.7), hz = dnoise(p + vec2(0.0, 0.08)) + 0.5 * dnoise((p + vec2(0.0, 0.08)) * 3.7);' +
+      ' normal = bumpN(normal, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), (hx - h0) * 2.2 * f, (hz - h0) * 2.2 * f); } }'
   });
   /* kerbs, footpaths, bridges, poles: concrete with a little grain and joints */
   var builtMat = litMaterial(std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.88, metalness: 0 }), {
@@ -43,6 +48,7 @@
     ].join('\n'),
     rough: 'roughnessFactor = mix(roughnessFactor, 0.3, wetK);'
   });
+  var SKYC = { uZen: { value: new THREE.Color() }, uHor: { value: new THREE.Color() } };   /* the sky's colours, for what windows and water reflect */
   /* building surfaces: the pattern comes from a per-vertex surface code (aMat) and wall coordinates (aWin) */
   var HOUSE_FUN = [
     'float hBrick(vec2 p){ float row = floor(p.y / 0.086); float x = p.x / 0.235 + 0.5 * mod(row, 2.0); vec2 f = vec2(fract(x) * 0.235, fract(p.y / 0.086) * 0.086); float e = min(min(f.x, 0.235 - f.x), min(f.y, 0.086 - f.y)); return smoothstep(0.003, 0.011, e); }',
@@ -58,48 +64,55 @@
     '  if (m == 21.0) return hTile(p); if (m == 23.0) return hSlate(p); if (m == 12.0) return hPanel(p); if (m == 8.0) return hPaling(p); return 0.5; }'
   ].join('\n');
   var houseMat = litMaterial(std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 }), {
-    key: 'house', uniforms: { uSnowAll: LIT.uSnowAll },
-    vhead: 'attribute vec3 aWin; attribute float aMat; varying vec3 vWin; varying float vMat;\n', vmain: 'vWin = aWin; vMat = aMat;',
-    fhead: 'varying vec3 vWin; varying float vMat; uniform float uSnowAll;\n' + HOUSE_FUN + '\nfloat winLit = 0.0, glassM = 0.0, roughW = 0.85, metalW = 0.0, bAmt = 0.0; vec3 bT = vec3(1.0, 0.0, 0.0), bB = vec3(0.0, 1.0, 0.0); vec2 bG = vec2(0.0);\n',
+    key: 'house', uniforms: { uSnowAll: LIT.uSnowAll, uZen: SKYC.uZen, uHor: SKYC.uHor },
+    vhead: 'attribute vec3 aWin; attribute vec2 aMat; varying vec3 vWin; varying vec2 vMat;\n', vmain: 'vWin = aWin; vMat = aMat;',
+    fhead: NOISE_GLSL + 'varying vec3 vWin; varying vec2 vMat; uniform float uSnowAll; uniform vec3 uZen; uniform vec3 uHor;\n' + HOUSE_FUN + '\nfloat winLit = 0.0, paneR = 0.0, glassM = 0.0, roughW = 0.85, metalW = 0.0, bAmt = 0.0; vec3 bT = vec3(1.0, 0.0, 0.0), bB = vec3(0.0, 1.0, 0.0); vec2 bG = vec2(0.0);\n',
     color: [
       '{ float wcode = floor(vWin.z + 0.5); float wt = floor(wcode / 1000.0 + 0.0001); float seed = wcode - wt * 1000.0; vec3 nn = normalize(vWN);',
-      '  float mcode = floor(vMat + 0.5); float mat = floor(mcode / 10.0 + 0.001); float front = mcode - mat * 10.0; vec2 uv = vWin.xy;',
+      '  float mcode = floor(vMat.x + 0.5); float mat = floor(mcode / 10.0 + 0.001); float front = mcode - mat * 10.0; vec2 uv = vWin.xy;',
       '  float wall = step(abs(nn.y), 0.5); float roof = mat >= 20.0 ? 1.0 : 0.0;',
       '  float fade = detailFade(10.0, 75.0), fine = detailFade(6.0, 40.0);',
       '  if (roof > 0.5) { bT = normalize(cross(vec3(0.0, 1.0, 0.0), nn) + vec3(1e-4, 0.0, 0.0)); bB = normalize(cross(nn, bT)); }',
       '  else { bT = normalize(cross(vec3(0.0, 1.0, 0.0), nn) + vec3(1e-4, 0.0, 0.0)); bB = vec3(0.0, 1.0, 0.0); }',
       '  vec3 base = diffuseColor.rgb;',
+      '  /* how much of the wall one pixel covers: a pattern fades to its average colour before it gets too fine to draw, so it never shimmers */',
+      '  vec2 pw = fwidth(uv); float px = max(pw.x, pw.y);',
+      '  #define KEEP(size) (1.0 - smoothstep(0.22, 0.62, px / (size)))',
       '  /* surface patterns */',
       '  if (mat == 1.0) {',
       '    float row = floor(uv.y / 0.086), bx = uv.x / 0.235 + 0.5 * mod(row, 2.0); float m = 1.0 - hBrick(uv);',
       '    vec3 bc = base * (0.8 + 0.4 * dh1(vec2(floor(bx), row) + seed));',
-      '    diffuseColor.rgb = mix(base * 0.97, mix(bc, vec3(0.5, 0.48, 0.44) * 0.9, m), fade);',
-      '    bAmt = 0.6 * fine; roughW = 0.9;',
+      '    float big = dh1(vec2(floor(bx), row) + seed * 1.7); if (big > 0.9) bc *= 0.72;',
+      '    diffuseColor.rgb = mix(mix(base, vec3(0.45, 0.43, 0.4), 0.13) * 0.97, mix(bc, vec3(0.5, 0.48, 0.44) * 0.8, m), KEEP(0.086));',
+      '    diffuseColor.rgb *= 0.9 + 0.2 * dfbm(uv * 0.35 + seed);',
+      '    bAmt = 0.6 * fine * KEEP(0.06); roughW = 0.9;',
       '  } else if (mat == 2.0) {',
-      '    float f = fract(uv.y / 0.17); diffuseColor.rgb = mix(base, base * (0.78 + 0.26 * smoothstep(0.0, 0.25, f)), fade); bAmt = 0.9 * fine; roughW = 0.7;',
+      '    float f = fract(uv.y / 0.17); diffuseColor.rgb = mix(base * 0.98, base * (0.72 + 0.32 * smoothstep(0.0, 0.22, f)), KEEP(0.17)) * (0.94 + 0.12 * dnoise(uv * vec2(0.6, 5.9) + seed)); bAmt = 0.9 * fine * KEEP(0.12); roughW = 0.7;',
       '  } else if (mat == 3.0) {',
       '    float row = floor(uv.y / 0.32), bx = uv.x / 0.62 + 0.37 * mod(row, 2.0); float m = 1.0 - smoothstep(0.85, 1.0, hBlock(uv));',
-      '    diffuseColor.rgb = mix(base, base * (0.85 + 0.25 * dh1(vec2(floor(bx), row) + seed)) * (1.0 - 0.25 * m) * (0.9 + 0.2 * dnoise(uv * 7.0)), fade); bAmt = 0.5 * fine; roughW = 0.95;',
+      '    diffuseColor.rgb = mix(base, base * (0.85 + 0.25 * dh1(vec2(floor(bx), row) + seed)) * (1.0 - 0.25 * m) * (0.9 + 0.2 * dnoise(uv * 7.0)), KEEP(0.32)); bAmt = 0.5 * fine * KEEP(0.2); roughW = 0.95;',
       '  } else if (mat == 4.0) {',
       '    diffuseColor.rgb *= mix(1.0, 0.9 + 0.2 * dnoise(uv * 4.0 + seed), fade); roughW = 0.9;',
       '  } else if (mat == 10.0 || mat == 9.0) {',
-      '    diffuseColor.rgb *= mix(1.0, 0.86 + 0.14 * hIron(uv), fine); bAmt = 0.8 * fine; roughW = 0.5; metalW = 0.35;',
+      '    diffuseColor.rgb *= mix(0.93, 0.8 + 0.22 * hIron(uv), KEEP(0.19)); bAmt = 0.8 * fine * KEEP(0.12); roughW = 0.5; metalW = 0.35;',
       '    if (mat == 9.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.74, 0.7), step(0.5, fract(uv.x / 0.6)) * 0.35);',
       '  } else if (mat == 12.0) {',
-      '    diffuseColor.rgb *= mix(1.0, 0.78 + 0.22 * hPanel(uv), fade); roughW = 0.8;',
+      '    diffuseColor.rgb *= mix(0.98, 0.78 + 0.22 * hPanel(uv), KEEP(0.5)) * (0.9 + 0.2 * dh1(floor(uv / vec2(1.5, 3.6)) + seed)); roughW = 0.8;',
       '  } else if (mat == 6.0) {',
       '    float f = fract(uv.x / 0.13); float top = 0.94 - abs(f - 0.3) * 0.6;',
       '    float rail = step(abs(uv.y - 0.28), 0.045) + step(abs(uv.y - 0.72), 0.045);',
       '    if ((f > 0.6 && rail < 0.5) || uv.y > top) discard;',
       '    roughW = 0.8;',
+      '  } else if (mat == 7.0) {',
+      '    float lf = dnoise(vWP.xz * 7.0 + vWP.y * 5.0) * 0.5 + dnoise(vWP.xz * 19.0 - vWP.y * 17.0) * 0.5; diffuseColor.rgb *= mix(1.0, 0.45 + 1.1 * lf, fade) * (nn.y > 0.5 ? 1.25 : 0.65 + 0.35 * smoothstep(0.0, 1.0, uv.y + 0.5)); roughW = 0.95;',
       '  } else if (mat == 8.0) {',
-      '    diffuseColor.rgb *= 0.8 + 0.25 * hPaling(uv) * (0.85 + 0.3 * dh1(vec2(floor(uv.x / 0.15), seed))); bAmt = 0.5 * fine; roughW = 0.95;',
+      '    diffuseColor.rgb *= mix(0.94, 0.62 + 0.4 * hPaling(uv) * (0.8 + 0.4 * dh1(vec2(floor(uv.x / 0.15), seed))), KEEP(0.15)) * (0.75 + 0.3 * smoothstep(0.0, 0.9, uv.y)); bAmt = 0.5 * fine * KEEP(0.1); roughW = 0.95;',
       '  } else if (mat == 20.0) {',
-      '    diffuseColor.rgb *= mix(1.0, 0.84 + 0.16 * hIron(uv), fine); bAmt = 0.9 * fine; roughW = 0.42; metalW = 0.45;',
+      '    diffuseColor.rgb *= mix(0.93, 0.8 + 0.22 * hIron(uv), KEEP(0.19)) * (1.0 - 0.1 * (1.0 - smoothstep(0.0, 0.05, abs(fract(uv.y / 2.4) - 0.5) * 2.4 - px)) * KEEP(0.6)); bAmt = 0.9 * fine * KEEP(0.12); roughW = 0.42; metalW = 0.45;',
       '  } else if (mat == 21.0) {',
-      '    float row = floor(uv.y / 0.31); diffuseColor.rgb *= mix(1.0, (0.72 + 0.28 * hTile(uv)) * (0.9 + 0.2 * dh1(vec2(floor(uv.x / 0.27), row) + seed)), fade); bAmt = 0.8 * fine; roughW = 0.75;',
+      '    float row = floor(uv.y / 0.31); diffuseColor.rgb *= mix(1.0, (0.72 + 0.28 * hTile(uv)) * (0.88 + 0.24 * dh1(vec2(floor(uv.x / 0.27), row) + seed)), KEEP(0.29)); bAmt = 0.8 * fine * KEEP(0.2); roughW = 0.75;',
       '  } else if (mat == 23.0) {',
-      '    diffuseColor.rgb *= mix(1.0, (0.78 + 0.22 * hSlate(uv)) * (0.88 + 0.24 * dh1(vec2(floor(uv.x / 0.3), floor(uv.y / 0.24)) + seed)), fade); bAmt = 0.6 * fine; roughW = 0.6;',
+      '    diffuseColor.rgb *= mix(1.0, (0.78 + 0.22 * hSlate(uv)) * (0.88 + 0.24 * dh1(vec2(floor(uv.x / 0.3), floor(uv.y / 0.24)) + seed)), KEEP(0.24)); bAmt = 0.6 * fine * KEEP(0.16); roughW = 0.6;',
       '  } else if (mat == 22.0) {',
       '    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.29, 0.27), 0.25) * (0.85 + 0.25 * dfbm(vWP.xz * 0.6));',
       '    diffuseColor.rgb *= 1.0 - 0.12 * step(0.94, fract(dot(vWP.xz, vec2(0.7071)) / 1.2)) * fade; roughW = 0.95;',
@@ -113,26 +126,43 @@
       '    float cc = floor(uv.x / sp); float fx = uv.x - cc * sp;',
       '    float y0 = wt == 3.0 ? 0.8 : wt == 5.0 ? 0.3 : 0.95; float y1 = wt == 3.0 ? 2.45 : wt == 5.0 ? lvl - 0.3 : 2.25;',
       '    float dx = abs(fx - sp * 0.5) - ww * 0.5, dyb = y0 - fy, dyt = fy - y1;',
-      '    float inW = step(dx, 0.0) * step(dyb, 0.0) * step(dyt, 0.0) * step(0.3, uv.y);',
-      '    float frame = step(dx, 0.08) * step(dyb, 0.08) * step(dyt, 0.08) * step(0.3, uv.y) * (1.0 - inW) * step(wt, 3.5);',
-      '    float sill = step(abs(fy - y0 + 0.07), 0.05) * step(dx, 0.14) * step(wt, 3.5) * step(0.3, uv.y);',
-      '    if (wt == 4.0 && fl < 0.5) { inW = step(0.4, fract(uv.x / 4.5)) * step(0.25, fy) * step(fy, 2.9); frame = 0.0; sill = 0.0; }',
+      '    float aa = px * 0.7 + 0.002;',
+      '    float show = step(0.3, uv.y) * step(fl * lvl + y1 + 0.12, vMat.y);          /* no window where the eave would cut it */',
+      '    float inW = (1.0 - smoothstep(-aa, aa, dx)) * (1.0 - smoothstep(-aa, aa, dyb)) * (1.0 - smoothstep(-aa, aa, dyt)) * show;',
+      '    float house = step(wt, 3.5);',
+      '    float frame = (1.0 - smoothstep(-aa, aa, dx - 0.08)) * (1.0 - smoothstep(-aa, aa, dyb - 0.08)) * (1.0 - smoothstep(-aa, aa, dyt - 0.08)) * show * (1.0 - inW) * house;',
+      '    float sill = (1.0 - smoothstep(0.05 - aa, 0.05 + aa, abs(fy - y0 + 0.11))) * (1.0 - smoothstep(0.14 - aa, 0.14 + aa, dx)) * show * house;',
+      '    float shop = 0.0;',
+      '    if (wt == 4.0 && fl < 0.5) { shop = 1.0; float sx = fract(uv.x / 4.5) * 4.5; inW = step(0.4 * 4.5 * 0.35, sx) * step(0.35, fy) * step(fy, 2.75) * step(3.1, vMat.y); frame = step(0.27, fy) * step(fy, 2.83) * step(0.55, sx) * (1.0 - inW) * step(3.1, vMat.y); sill = 0.0; }',
       '    float h1 = fract(sin(cc * 12.9898 + fl * 78.233 + seed * 3.17) * 43758.5453);',
       '    float h2 = fract(sin(cc * 39.346 + fl * 11.135 + seed * 7.31) * 24634.6345);',
       '    if (wt == 1.0 && h1 < 0.4) { inW = 0.0; frame = 0.0; sill = 0.0; }',
       '    if (front > 0.5 && fl < 0.5 && abs(uv.x) < 1.4) { inW = 0.0; frame = 0.0; sill = 0.0; }',
       '    float lit = step(1.0 - (wt >= 4.0 ? 0.55 : 0.4), h2);',
-      '    float fd = smoothstep(110.0, 380.0, length(vWP - cameraPosition));',
-      '    float cov = wt == 5.0 ? 0.55 : wt == 1.0 ? 0.1 : 0.28;',
+      '    float fd = smoothstep(150.0, 480.0, length(vWP - cameraPosition));',
+      '    float cov = (wt == 5.0 ? 0.55 : wt == 1.0 ? 0.1 : 0.28) * show;',
       '    inW = mix(inW, cov, fd); lit = mix(lit, wt >= 4.0 ? 0.5 : 0.4, fd); frame *= 1.0 - fd; sill *= 1.0 - fd;',
-      '    vec3 fc = (mat == 2.0 || mat == 3.0 || wt == 3.0) ? vec3(0.82, 0.8, 0.74) : vec3(0.18, 0.18, 0.17);',
-      '    diffuseColor.rgb = mix(diffuseColor.rgb, fc, max(frame, sill));',
-      '    vec3 curtain = mix(vec3(0.35, 0.25, 0.12), vec3(0.45, 0.4, 0.3), h1);',
-      '    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.015, 0.02, 0.025), curtain * 0.18, step(0.6, h1) * step(fy, y0 + 0.9)), inW);',
-      '    glassM = inW * (1.0 - fd * 0.6); winLit = lit * inW; bAmt *= 1.0 - max(inW, max(frame, sill));',
+      '    vec3 fc = (mat == 2.0 || mat == 3.0 || wt == 3.0 || seed > 480.0) ? vec3(0.8, 0.78, 0.72) : vec3(0.2, 0.2, 0.19);',
+      '    if (shop > 0.5) fc = vec3(0.3, 0.29, 0.27);',
+      '    /* glazing bars: a sash window has its rail half way, a modern one a mullion */',
+      '    float barx = abs(fx - sp * 0.5), bary = abs(fy - mix(y0, y1, 0.5)); float bars = wt == 3.0 ? 1.0 - smoothstep(0.022, 0.022 + aa, min(barx, bary)) : wt == 5.0 ? 0.0 : 1.0 - smoothstep(0.025, 0.025 + aa, abs(barx - ww * (wt == 1.0 ? 0.0 : 0.17)));',
+      '    bars *= inW * (1.0 - shop) * (1.0 - fd) * KEEP(0.3);',
+      '    diffuseColor.rgb = mix(diffuseColor.rgb, fc, max(max(frame, sill), bars));',
+      '    /* the room behind: dark, lighter at the bottom, with curtains drawn to the sides or a blind part way down */',
+      '    float wx = clamp(barx / (ww * 0.5), 0.0, 1.0), wy = clamp((fy - y0) / (y1 - y0), 0.0, 1.0);',
+      '    vec3 cloth = mix(vec3(0.42, 0.3, 0.16), vec3(0.62, 0.58, 0.48), fract(h1 * 7.0)) * (0.75 + 0.25 * sin(fx * 60.0) * KEEP(0.1));',
+      '    vec3 room = mix(vec3(0.03, 0.032, 0.035), vec3(0.075, 0.066, 0.055), (1.0 - wy) * h2);',
+      '    float cur = h1 > 0.35 ? smoothstep(mix(0.45, 0.85, fract(h1 * 13.0)) - 0.02, mix(0.45, 0.85, fract(h1 * 13.0)) + 0.02, wx) : step(1.0 - fract(h2 * 9.0) * 0.6, wy);',
+      '    if (wt == 5.0 || shop > 0.5) cur *= 0.0;',
+      '    room = mix(room, cloth * 0.4, cur * (1.0 - fd));',
+      '    room *= 0.45 + 0.55 * smoothstep(0.0, 0.22, 1.0 - wy) ;                       /* the lintel shades the top of the pane */',
+      '    float glass = inW * (1.0 - bars);',
+      '    diffuseColor.rgb = mix(diffuseColor.rgb, room, glass);',
+      '    if (house > 0.5) { float under = smoothstep(0.32, 0.0, y0 - 0.16 - fy) * step(fy, y0 - 0.16) * (1.0 - smoothstep(0.14, 0.2, dx)) * show; diffuseColor.rgb *= 1.0 - 0.28 * under * (1.0 - fd); }',
+      '    glassM = glass * (1.0 - fd * 0.35); paneR = (h2 - 0.5); winLit = lit * glass; bAmt *= 1.0 - max(inW, max(frame, sill));',
       '    if (front > 0.5) {',
-      '      float door = step(abs(uv.x), 0.47) * step(0.12, uv.y) * step(uv.y, 2.2);',
-      '      float dframe = step(abs(uv.x), 0.56) * step(0.0, uv.y) * step(uv.y, 2.28) * (1.0 - door);',
+      '      float door = step(abs(uv.x), 0.47) * step(0.12, uv.y) * step(uv.y, 2.2) * step(2.3, vMat.y);',
+      '      float dframe = step(abs(uv.x), 0.56) * step(0.0, uv.y) * step(uv.y, 2.28) * (1.0 - door) * step(2.3, vMat.y);',
       '      float pick = fract(seed * 0.618);',
       '      vec3 dc = pick < 0.25 ? vec3(0.35, 0.06, 0.04) : pick < 0.5 ? vec3(0.08, 0.2, 0.12) : pick < 0.75 ? vec3(0.22, 0.13, 0.07) : vec3(0.7, 0.68, 0.6);',
       '      float panel = step(0.06, abs(uv.x) ) * step(abs(abs(uv.x) - 0.22), 0.14) * step(abs(fract((uv.y - 0.2) / 0.66) - 0.5), 0.36);',
@@ -150,7 +180,13 @@
     ].join('\n'),
     rough: 'roughnessFactor = mix(roughW, 0.06, glassM); metalnessFactor = mix(metalW, 0.0, glassM); roughnessFactor = mix(roughnessFactor, 0.2, uWet * step(0.4, normalize(vWN).y));',
     normal: 'if (bAmt > 0.0) normal = bumpN(normal, bT, bB, bG.x, bG.y);',
-    pre: 'gl_FragColor.rgb += winLit * vec3(1.0, 0.72, 0.4) * 1.5 * uNight;'
+    pre: [
+      '{ if (glassM > 0.0) { vec3 v = normalize(cameraPosition - vWP), n2 = normalize(vWN); if (dot(n2, v) < 0.0) n2 = -n2; n2 = normalize(n2 + vec3(paneR, paneR * 0.7, -paneR) * 0.05);',
+      '  vec3 r = reflect(-v, n2); float up = r.y; vec3 sk = up > 0.0 ? mix(uHor, uZen, pow(clamp(up, 0.0, 1.0), 0.5)) : uHor * 0.22;',
+      '  /* the houses and hills across the road stand dark against the reflected sky */',
+      '  float skyline = 0.10 + 0.12 * vnoise(vec2(atan(r.z, r.x) * 9.0, 1.5)); sk = mix(uHor * 0.2, sk, smoothstep(skyline - 0.02, skyline + 0.03, up));',
+      '  float fr = 0.16 + 0.84 * pow(1.0 - max(dot(n2, v), 0.0), 4.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, sk, fr * glassM); } }',
+      'gl_FragColor.rgb += winLit * vec3(1.0, 0.72, 0.4) * 1.5 * uNight;'].join('\n')
   });
   var roadMat = litMaterial(std({ vertexColors: true, roughness: 0.9, metalness: 0 }), {
     key: 'road', fhead: 'float puddle = 0.0, rr = 0.9;\n',
@@ -174,7 +210,7 @@
   var decalMat = litMaterial(std({ vertexColors: true, transparent: true, depthWrite: false, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), { key: 'decal',
     color: '{ float g = dnoise(vWP.xz * 5.0) * 0.6 + dnoise(vWP.xz * 21.0) * 0.4; diffuseColor.a *= mix(1.0, 0.55 + 0.75 * g, detailFade(15.0, 90.0)); diffuseColor.rgb *= 1.0 - 0.35 * uWet; }' });
   var markMat = litMaterial(std({ color: C('#ece9dd'), roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), { key: 'mark' });
-  var waterU = { uTime: LIT.uTime, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uZen: { value: new THREE.Color() }, uHor: { value: new THREE.Color() },
+  var waterU = { uTime: LIT.uTime, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uZen: SKYC.uZen, uHor: SKYC.uHor,
     uFogC: { value: new THREE.Color() }, uFogN: { value: 900 }, uFogF: { value: 17000 }, uCloud: { value: 0.1 }, uNight: LIT.uNight, uWind: { value: 0.3 } };
   var water = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2.6, HALF * 2.6), new THREE.ShaderMaterial({
     uniforms: waterU,
@@ -209,7 +245,7 @@
      LAND COLOUR: satellite colour, then rock and snow on the mountain
      ========================================================== */
   var tc = new THREE.Color();
-  var cRockB = C('#3d3027'), cRockG = C('#4a4640'), cRockL = C('#6d6a63'), cLawn = C('#5e7038'), cSand = C('#b8a983'), cPave = C('#7d7a74');
+  var cRockB = C('#3d3027'), cRockG = C('#4a4640'), cRockL = C('#6d6a63'), cLawn = C('#5e7038'), cLitter = C('#6a6440'), cSand = C('#b8a983'), cPave = C('#7d7a74');
   function landColour(x, z, h, slope) {
     var fx = clamp((x + HALF) / CELL, 0, DN - 1.001), fz = clamp((z + HALF) / CELL, 0, DN - 1.001);
     var ix = fx | 0, iz = fz | 0, tx = fx - ix, tz = fz - iz, k = (iz * DN + ix) * 3, r = 0, g = 0, b = 0;
@@ -223,6 +259,8 @@
     if (h < 2.2 && l > 0.06) tc.lerp(cSand, 0.4);
     var u = urbanAt(x, z);
     var cov = coverAt(x, z);
+    /* under the gums the ground is bark, leaf litter and dry tussock, not the dark canopy the satellite sees */
+    var tcv = treeCover(x, z); if (tcv > 0.15 && h < 900) tc.lerp(cLitter, sstep(0.15, 0.8, tcv) * 0.7);
     tc.lerp(cLawn, Math.max(u > 30 ? clamp((u - 30) / 120, 0, 0.45) : 0, clamp(cov * 4.5, 0, 0.55)));
     if (cov > 0.16) tc.lerp(cPave, clamp((cov - 0.16) * 3.2, 0, 0.82) * (0.85 + 0.3 * hash(Math.round(x / 12), Math.round(z / 12), 4)));
     /* kunanyi / Mt Wellington: dark brown and grey dolerite above the forest */

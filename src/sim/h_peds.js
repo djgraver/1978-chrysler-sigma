@@ -138,7 +138,7 @@
     var nx = PNX[i] + (PNX[i + 1] - PNX[i]) * t, nz = PNZ[i] + (PNZ[i + 1] - PNZ[i]) * t;
     var jx = PX[i] + (PX[i + 1] - PX[i]) * t, jz = PZ[i] + (PZ[i + 1] - PZ[i]) * t;
     p.x = jx + nx * off; p.z = jz + nz * off;
-    p.y = PH[i] + (PH[i + 1] - PH[i]) * t + (codeAt(p.rx || p.x, p.rz || p.z) === ROAD ? 0.0 : KERB);
+    p.y = hAt(i, t) + (codeAt(p.rx || p.x, p.rz || p.z) === ROAD ? 0.0 : KERB);
   }
   function pedNext(p, v, from) {
     var opts = [];

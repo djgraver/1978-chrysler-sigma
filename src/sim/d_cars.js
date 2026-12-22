@@ -363,6 +363,14 @@
         var T = TYPES[o.type], res = satBoxes(car.x + c * (CAR_F + CAR_R) / 2, car.z - s * (CAR_F + CAR_R) / 2, car.h, (CAR_F - CAR_R) / 2, CAR_W, o.x, o.z, o.h, T.L / 2, T.W / 2);
         if (res && res[0] > bestD) { bestD = res[0]; bnx = res[1]; bnz = res[2]; bpx = car.x + bnx * -1.2; bpz = car.z + bnz * -1.2; o.stun = 2.5; o.v *= 0.3; }
       }
+      for (tz = tz0; tz <= tz1; tz++) for (tx = tx0; tx <= tx1; tx++) {
+        var lot = PARKED.get(tz * 240 + tx); if (!lot) continue;
+        lot.forEach(function (o) {
+          if (Math.abs(o.x - car.x) > 6 || Math.abs(o.z - car.z) > 6) return;
+          var T = TYPES[o.type], res = satBoxes(car.x + c * (CAR_F + CAR_R) / 2, car.z - s * (CAR_F + CAR_R) / 2, car.h, (CAR_F - CAR_R) / 2, CAR_W, o.x, o.z, o.h, T.L / 2, T.W / 2);
+          if (res && res[0] > bestD) { bestD = res[0]; bnx = res[1]; bnz = res[2]; bpx = car.x + bnx * -1.2; bpz = car.z + bnz * -1.2; }
+        });
+      }
       if (bestD <= 0.001) break;
       car.x += bnx * (bestD + 0.01); car.z += bnz * (bestD + 0.01);
       applyImpulse(bnx, bnz, bpx, bpz, 0.12);   /* v8: a little less bounce back (was 0.18) */
@@ -427,7 +435,7 @@
     /* two levels of detail: the full body near the camera, a lighter one further off */
     var geoF = buildTrafficModel(T, true), geo = buildTrafficModel(T, false);
     T.lamps = T.lamps3;
-    var maxN = T.bus ? 6 : T.truck ? 8 : 24;
+    var maxN = T.bus ? 6 : T.truck ? 8 : 40;
     function inst(g, mat, n, shadow) {
       var m = new THREE.InstancedMesh(g, mat, n);
       if (mat === carMat) for (var q = 0; q < n; q++) m.setColorAt(q, PAL70[0]);
@@ -643,8 +651,13 @@
       }
       sl = PL[o.i + 1] - PL[o.i] || 1;
       var t = clamp(o.t / sl, 0, 1);
-      o.y = PH[o.i] + (PH[o.i + 1] - PH[o.i]) * t + 0.01;
-      var pt = Math.atan2((PH[o.i + 1] - PH[o.i]) * o.dir, sl) + clamp(-(target - o.v) * 0.004, -0.02, 0.02);
+      var road = hAt(o.i, t), hf = road, hr = road, ax = myL * 0.3, deck = PB[o.i];
+      if (Math.abs(o.x - car.x) < 170 && Math.abs(o.z - car.z) < 170) {     /* close by, the wheels stand on the drawn road */
+        if (roadField(o.x + Math.cos(o.h) * ax, o.z - Math.sin(o.h) * ax, deck) && Math.abs(FL.h - road) < 2.5) hf = FL.h;
+        if (roadField(o.x - Math.cos(o.h) * ax, o.z + Math.sin(o.h) * ax, deck) && Math.abs(FL.h - road) < 2.5) hr = FL.h;
+      } else { hf += PM[o.i] * o.dir * ax; hr -= PM[o.i] * o.dir * ax; }
+      o.y = (hf + hr) / 2 + 0.01;
+      var pt = Math.atan2(hf - hr, ax * 2) + clamp(-(target - o.v) * 0.004, -0.02, 0.02);
       o.pitch += (pt - o.pitch) * Math.min(1, dt * 5);
     }
     typeMeshes.forEach(function (tm) { tm.used = 0; tm.usedF = 0; });
@@ -660,6 +673,18 @@
       if (near) { tmz.paint.setMatrixAt(tmz.used, mtmp); tmz.glass.setMatrixAt(tmz.used, mtmp); tmz.paint.setColorAt(tmz.used, o.col); o.slot = tmz.used; tmz.used++; }
       else { tmz.paintF.setMatrixAt(tmz.usedF, mtmp); tmz.glassF.setMatrixAt(tmz.usedF, mtmp); tmz.paintF.setColorAt(tmz.usedF, o.col); o.slot = tmz.usedF; tmz.usedF++; }
       blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7);
+    }
+    /* parked cars in the driveways around */
+    var pcx = ((camera.position.x + HALF) / 256) | 0, pcz = ((camera.position.z + HALF) / 256) | 0;
+    for (var pz0 = pcz - 1; pz0 <= pcz + 1; pz0++) for (var px0 = pcx - 1; px0 <= pcx + 1; px0++) {
+      var lot = PARKED.get(pz0 * 240 + px0); if (!lot) continue;
+      lot.forEach(function (o) {
+        var d = Math.hypot(o.x - camera.position.x, o.z - camera.position.z), tm = typeMeshes[o.type], nr = d < 60; if (d > 230) return;
+        if (nr ? tm.used >= tm.max : tm.usedF >= tm.max) return;
+        qtmp.setFromEuler(eTmp.set(0, o.h, o.pitch, 'YZX')); mtmp.compose(vtmp.set(o.x, o.y, o.z), qtmp, stmp);
+        if (nr) { tm.paint.setMatrixAt(tm.used, mtmp); tm.glass.setMatrixAt(tm.used, mtmp); tm.paint.setColorAt(tm.used, o.col); tm.used++; blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7); }
+        else { tm.paintF.setMatrixAt(tm.usedF, mtmp); tm.glassF.setMatrixAt(tm.usedF, mtmp); tm.paintF.setColorAt(tm.usedF, o.col); tm.usedF++; }
+      });
     }
     typeMeshes.forEach(function (tm) {
       tm.paint.count = tm.used; tm.paint.instanceMatrix.needsUpdate = true;

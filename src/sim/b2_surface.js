@@ -19,7 +19,7 @@
     VGRID = new Map();
     for (var v = 0; v < NV; v++) {
       if (!VJR[v]) continue;
-      var R = VJR[v] * 1.8, x0 = ((VX[v] - R + HALF) / GC) | 0, x1 = ((VX[v] + R + HALF) / GC) | 0, z0 = ((VZ[v] - R + HALF) / GC) | 0, z1 = ((VZ[v] + R + HALF) / GC) | 0;
+      var R = VJO[v], x0 = ((VX[v] - R + HALF) / GC) | 0, x1 = ((VX[v] + R + HALF) / GC) | 0, z0 = ((VZ[v] - R + HALF) / GC) | 0, z1 = ((VZ[v] + R + HALF) / GC) | 0;
       for (var gz = z0; gz <= z1; gz++) for (var gx = x0; gx <= x1; gx++) { var key = gz * GN + gx, L = VGRID.get(key); if (!L) VGRID.set(key, L = []); L.push(v); }
     }
   }
@@ -48,8 +48,10 @@
       }
       T.faces.push(F);
     }
+    T.deck = !!(T.rows[DECK] || T.rows[DECK + 1] || T.rows[DECK + 2]);
     SRFT.set(t, T); return T;
   }
+  function anyDeck(x, z) { var T = tileAt(x, z); return !!T && T.deck && (onDeck(x, z, 1) || onDeck(x, z, 2) || onDeck(x, z, 3)); }
   function inRows(B, x, z) {
     if (!B) return false;
     var L = B[clamp((z / 4) | 0, 0, 63)], inside = false;
@@ -67,9 +69,10 @@
     var lx = (x + HALF) % 256, lz = (z + HALF) % 256;
     return inRows(T.rows[0], lx, lz) ? ROAD : inRows(T.rows[1], lx, lz) ? PATH : inRows(T.rows[2], lx, lz) ? ISLE : LAND;
   }
-  function onDeck(x, z) { var T = tileAt(x, z); return !!T && inRows(T.rows[5], (x + HALF) % 256, (z + HALF) % 256); }
+  function onDeck(x, z, level) { var T = tileAt(x, z); return !!T && inRows(T.rows[DECK + level - 1], (x + HALF) % 256, (z + HALF) % 256); }
   /* is (x,z), or anything within pad of it, road, footpath or island? (keeps trees, houses and lamps off them) */
   function onRoadArea(x, z, pad) {
+    for (var lv = 1; lv < 4; lv++) if (onDeck(x, z, lv) || pad > 0 && (onDeck(x + pad * 2, z, lv) || onDeck(x - pad * 2, z, lv) || onDeck(x, z + pad * 2, lv) || onDeck(x, z - pad * 2, lv))) return true;      /* nothing grows up through a bridge */
     if (codeAt(x, z) !== LAND) return pad >= 0 || (codeAt(x + pad, z) !== LAND && codeAt(x - pad, z) !== LAND && codeAt(x, z + pad) !== LAND && codeAt(x, z - pad) !== LAND);
     if (pad <= 0) return false;
     for (var k = 0; k < 8; k++) if (codeAt(x + Math.cos(k * 0.7854) * pad, z + Math.sin(k * 0.7854) * pad) !== LAND) return true;
@@ -91,7 +94,7 @@
       var c = cz * GN + cx;
       for (k = CS[c], q = CS[c + 1]; k < q; k++) {
         var i = CI[k];
-        if (PB[i] ? !deck : deck) continue;
+        if (PB[i] !== deck) continue;
         var ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az, t = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1);
         t = t < 0 ? 0 : t > 1 ? 1 : t;
         var ex = ax + dx * t - x, ez = az + dz * t - z, d = ex * ex + ez * ez;
@@ -99,19 +102,25 @@
         var e = PE[i], s;
         if (fStamp[e] !== id) { if (n === 256) continue; fStamp[e] = id; s = fSlot[e] = n++; fE[s] = e; fD[s] = 1e18; }
         else s = fSlot[e];
-        if (d < fD[s]) { fD[s] = d; fH[s] = PH[i] + (PH[i + 1] - PH[i]) * t; fS[s] = PNX[i] * -ex + PNZ[i] * -ez;
+        if (d < fD[s]) { fD[s] = d; fH[s] = hAt(i, t); fS[s] = PNX[i] * -ex + PNZ[i] * -ez;
           /* past the end of a street its height carries on at the same slope, so streets that meet blend without a dip */
-          if (t === 0 || t === 1) { var al = -(ex * dx + ez * dz), l2 = dx * dx + dz * dz || 1; al = al / Math.sqrt(l2); al = clamp(al, -14, 14); fH[s] += (PH[i + 1] - PH[i]) / Math.sqrt(l2) * al; } }
+          if (t === 0 || t === 1) { var al = -(ex * dx + ez * dz), l2 = dx * dx + dz * dz || 1; al = al / Math.sqrt(l2); al = clamp(al, -14, 14); fH[s] += PM[t ? i + 1 : i] * al; }
+          var lm = EW[e] * 0.5 + 3; fH[s] += (PT[i] + (PT[i + 1] - PT[i]) * t) * clamp(fS[s], -lm, lm); }
       }
     }
     FL.q = 1e9; FL.e = -1; FL.d = 1e9; FL.o = 0; FL.h = 0;
     if (!n) return false;
-    var W = 0, H = 0, O = 0, qm = 1e9;
+    var W = 0, H = 0, O = 0, qm = 1e9, near = 0;
     for (k = 0; k < n; k++) {
-      var dd = Math.sqrt(fD[k]), w = 1 - dd / R; w = w * w / ((fD[k] + 0.5) * (fD[k] + 0.5)); e = fE[k];
-      var sw = ESW[e] & (fS[k] > 0 ? 1 : 2) ? 1 : 0, qq = dd - EW[e] * 0.5 - (sw ? SWW : 0);
-      W += w; H += w * fH[k]; O += w * sw;
-      if (qq < qm) { qm = qq; FL.e = e; FL.d = dd; }
+      var dd = Math.sqrt(fD[k]), sw = ESW[fE[k]] & (fS[k] > 0 ? 1 : 2) ? 1 : 0, qq = dd - EW[fE[k]] * 0.5 - (sw ? SWW : 0);
+      if (qq < qm) { qm = qq; near = k; FL.e = fE[k]; FL.d = dd; }
+    }
+    /* on the road itself, a street on another level (an embankment, a ramp beside it) has no say */
+    var own = 1 - sstep(0.4, 4, qm), hn = fH[near];
+    for (k = 0; k < n; k++) {
+      var w = 1 - Math.sqrt(fD[k]) / R, u = fD[k] + 0.5; w = w * w / (u * u * u); e = fE[k];
+      if (own > 0 && k !== near) w *= 1 - own * sstep(0.5, 1.4, Math.abs(fH[k] - hn));
+      W += w; H += w * fH[k]; O += w * (ESW[e] & (fS[k] > 0 ? 1 : 2) ? 1 : 0);
     }
     H /= W; FL.o = O / W; FL.q = qm;
     if (!deck) {
@@ -120,10 +129,12 @@
         var ws = 0, hs = 0, wm = 0;
         for (k = 0; k < L.length; k++) {
           var v = L[k], jx = x - VX[v], jz = z - VZ[v], jd = Math.sqrt(jx * jx + jz * jz), jr = VJR[v];
-          if (jd >= jr * 1.8) continue;
-          var jw = 1 - sstep(jr, jr * 1.8, jd); ws += jw; hs += jw * (VH[v] + VGX[v] * jx + VGZ[v] * jz); if (jw > wm) wm = jw;
+          if (jd >= VJO[v]) continue;
+          var jh = VH[v] + VGX[v] * jx + VGZ[v] * jz, jw = 1 - sstep(jr, VJO[v], jd);
+          jw *= 1 - own * sstep(0.7, 1.6, Math.abs(jh - H)); if (jw <= 0) continue;
+          ws += jw; hs += jw * jh; if (jw > wm) wm = jw;
         }
-        if (ws > 0) H += (hs / ws - H) * wm;
+        if (ws > 1e-6) H += (hs / ws - H) * wm;
       }
     }
     FL.h = H;
@@ -131,8 +142,14 @@
   }
   /* the land: level with the road (or its footpath) beside it, then easing out to the natural ground */
   function terrainH(x, z) {
+    var h = openLand(x, z), T = tileAt(x, z);
+    /* under a bridge the ground is dug clear of the deck */
+    if (T && T.deck) for (var lv = 1; lv < 4; lv++) if (onDeck(x, z, lv)) { var q = FL.q, o = FL.o; roadField(x, z, lv); h = Math.min(h, FL.h - 1.4); FL.q = q; FL.o = o; }
+    return h;
+  }
+  function openLand(x, z) {
     var b = demH(x, z);
-    if (!roadField(x, z, false)) return b;
+    if (!roadField(x, z, 0)) return b;
     var h = FL.h, B = clamp(2.2 * Math.abs(h - b), 6, 40), f = sstep(1.2, 1.2 + B, FL.q);
     if (f >= 1) return b;
     /* the edge of the search window fades out as well, so the land never jumps where a road drops out of range */
@@ -143,17 +160,23 @@
   function groundTop(x, z) {
     var c = codeAt(x, z);
     if (c === LAND) return padAdjust(x, z, terrainH(x, z));
-    roadField(x, z, false); return FL.h + (c === ROAD ? 0 : KERB);
+    roadField(x, z, 0); return FL.h + (c === ROAD ? 0 : KERB);
   }
   var G = { onRoad: false, e: -1, surf: 0 };
   function carGround(x, z, refY) {
     var c = codeAt(x, z), h, e = -1;
-    if (onDeck(x, z) && roadField(x, z, true)) {
-      var hd = FL.h, ed = FL.e; h = groundTop(x, z);
+    var T = tileAt(x, z), hd = 0, ed = -1, far = 1e9;
+    if (T) for (var lv = 1; lv < 4; lv++) {
+      if (!T.rows[DECK + lv - 1] || !onDeck(x, z, lv) || !roadField(x, z, lv)) continue;
+      var off = refY === null || refY === undefined ? 0 : Math.abs(FL.h - refY);
+      if (off < far) { far = off; hd = FL.h; ed = FL.e; }
+    }
+    if (ed >= 0) {
+      h = groundTop(x, z);
       if (refY !== null && refY !== undefined && Math.abs(hd - refY) <= Math.abs(h - refY) || c === LAND && !(refY < hd - 2.5)) { G.onRoad = true; G.e = ed; G.surf = 0; return hd; }
     }
     if (c === LAND) { G.onRoad = false; G.e = -1; G.surf = 2; return padAdjust(x, z, terrainH(x, z)); }
-    roadField(x, z, false); e = FL.e;
+    roadField(x, z, 0); e = FL.e;
     G.onRoad = c === ROAD; G.e = c === ROAD ? e : -1; G.surf = c === ROAD ? 0 : 1;
     return FL.h + (c === ROAD ? 0 : KERB);
   }
@@ -234,7 +257,8 @@
     g.setIndex(geo.i);
     var m = new THREE.Mesh(g, mat); m.receiveShadow = shadow; group.add(m); return m;
   }
-  function deckH(x, z) { roadField(x, z, true); return FL.h; }
+  var lvl = 1;
+  function deckH(x, z) { roadField(x, z, lvl); return FL.h; }
 
   /* ---------- everything on the ground of one 256 m tile that has a road ---------- */
   var cKerbT = C('#a9a79f'), cKerbF = C('#8f8d86'), cFoot = C('#8f8c84'), cFoot2 = C('#86837b'), cIsle = C('#96938a'), cAsph = C('#4b4b4c'), cAsph2 = C('#444546'), cAsphOld = C('#56554f'), cGrav = C('#7f7563');
@@ -266,10 +290,11 @@
       if (ox && !oz) { var iz = Math.floor(gz); if (whole(rx - 1, iz) || whole(rx, iz)) return lerp(gridH(rx, iz), gridH(rx, iz + 1), gz - iz); }
       if (oz && !ox) { var ix = Math.floor(gx); if (whole(ix, rz - 1) || whole(ix, rz)) return lerp(gridH(ix, rz), gridH(ix + 1, rz), gx - ix); }
       /* a point on the road's edge takes the road's height, one on a footpath's edge the footpath's */
-      var near = LAND;
+      var near = LAND, dug = false;
       for (var s = 0; s < 4; s++) { var c = codeAt(x + (s & 1 ? 0.04 : -0.04), z + (s & 2 ? 0.04 : -0.04)); if (c === PATH || c === ISLE) { near = PATH; break; } if (c === ROAD) near = ROAD; }
       if (near === LAND) return padAdjust(x, z, terrainH(x, z));
-      roadField(x, z, false); return FL.h + (near === PATH ? KERB - 0.015 : -0.012);
+      if (T.deck) for (s = 0; s < 4 && !dug; s++) { var ex = x + (s & 1 ? 0.1 : -0.1), ez = z + (s & 2 ? 0.1 : -0.1); dug = codeAt(ex, ez) === LAND && anyDeck(ex, ez); }
+      roadField(x, z, 0); return FL.h + (dug ? -1.4 : near === PATH ? KERB - 0.015 : -0.012);
     }
     function landCol(g, x, z, y) { landColour(x, z, y, Math.sqrt(1 - nn[1] * nn[1]) / nn[1]); g.c.push(tc.r, tc.g, tc.b); }
     var lv = weld(land, x0, z0, landH, landCol, normalAt), gx, gz;
@@ -293,9 +318,9 @@
     }
     /* ---- road ---- */
     function roadCol(g, x, z) { var u = clamp(urbanAt(x, z) / 90, 0, 1); tc.copy(cAsphOld).lerp(cAsph, u); g.c.push(tc.r, tc.g, tc.b); }
-    var rv = weld(road, x0, z0, function (x, z) { roadField(x, z, false); return FL.h; }, roadCol, normalAt);
-    var wc = cFoot, wv = weld(walk, x0, z0, function (x, z) { roadField(x, z, false); return FL.h + KERB; }, function (g, x, z) { g.c.push(wc.r, wc.g, wc.b); }, normalAt);
-    var iv = weld(walk, x0, z0, function (x, z) { roadField(x, z, false); return FL.h + KERB; }, function (g) { g.c.push(cIsle.r, cIsle.g, cIsle.b); }, normalAt);
+    var rv = weld(road, x0, z0, function (x, z) { roadField(x, z, 0); return FL.h; }, roadCol, normalAt);
+    var wc = cFoot, wv = weld(walk, x0, z0, function (x, z) { roadField(x, z, 0); return FL.h + KERB; }, function (g, x, z) { g.c.push(wc.r, wc.g, wc.b); }, normalAt);
+    var iv = weld(walk, x0, z0, function (x, z) { roadField(x, z, 0); return FL.h + KERB; }, function (g) { g.c.push(cIsle.r, cIsle.g, cIsle.b); }, normalAt);
     T.faces.forEach(function (F) {
       if (F.c === ROAD) cutFace(F, cell, function (gx, gz, P) { fan(road, rv, P); });
       else if (F.c === PATH) cutFace(F, cell, function (gx, gz, P) { fan(walk, wv, P); });
@@ -318,7 +343,7 @@
     function border(ax, az, bx, bz) { return ax === bx && (ax === 0 || ax === 256) || az === bz && (az === 0 || az === 256); }
     var jointS = 0;
     T.faces.forEach(function (F) {
-      if (F.c === LAND || F.c === DECK) return;
+      if (F.c >= LAND) return;
       F.rings.forEach(function (P, ri) {
         var n = P.length / 2, sg = (area2(P) > 0) === (ri === 0) ? 1 : -1, M = mitres(P, sg);     /* M points into the face */
         jointS = 0;
@@ -329,11 +354,15 @@
           var kerb = F.c !== ROAD && out === ROAD;
           if (F.c === ROAD && out !== LAND) continue;
           if (F.c === ISLE && out === PATH || F.c === PATH && out === ISLE) continue;
-          var ts = cutSeg(ax, az, bx, bz, cell), prev = null;
+          var ts = cutSeg(ax, az, bx, bz, cell), prev = null, abut = out === LAND && T.deck && anyDeck(mxx - ix * 0.12, mzz - iz * 0.12);
           for (var s = 0; s < ts.length; s++) {
             var tt = ts[s], lx = ax + (bx - ax) * tt, lz = az + (bz - az) * tt, x = x0 + lx, z = z0 + lz, mx = M[q * 2] + (M[w * 2] - M[q * 2]) * tt, mz = M[q * 2 + 1] + (M[w * 2 + 1] - M[q * 2 + 1]) * tt;
-            roadField(x, z, false); var h = FL.h, cur = { x: x, z: z, h: h, mx: mx, mz: mz }, side = [-ix, 0, -iz], nr = normalAt(lx, lz).slice();
-            if (F.c === ROAD) {
+            roadField(x, z, 0); var h = FL.h, cur = { x: x, z: z, h: h, mx: mx, mz: mz }, side = [-ix, 0, -iz], nr = normalAt(lx, lz).slice();
+            if (abut) {
+              /* the bridge starts here: a concrete face down to the ground dug out below the deck */
+              var up2 = F.c === ROAD ? 0 : KERB; cur.a = vert(walk, x, h + up2 - 0.01, z, side, cConcD); cur.b = vert(walk, x, h - 1.7, z, side, cConcD);
+              if (prev) dq(walk, prev.b, cur.b, prev.a, cur.a, sg);
+            } else if (F.c === ROAD) {
               /* shoulder: gravel fading into the grass */
               cur.a = vert(dec, x + mx * 0.15, h + 0.012, z + mz * 0.15, nr, cGrav, 0.85);
               cur.b = vert(dec, x - mx * 0.45, padAdjust(x - mx * 0.45, z - mz * 0.45, terrainH(x - mx * 0.45, z - mz * 0.45)) + 0.03, z - mz * 0.45, nr, cGrav, 0.8);
@@ -357,7 +386,7 @@
             for (var js = Math.ceil(jointS / 2.4) * 2.4; js < jointS + L; js += 2.4) {
               var jt = (js - jointS) / L, jx = x0 + ax + (bx - ax) * jt, jz = z0 + az + (bz - az) * jt, jw = 0.012, ux = (bx - ax) / L * jw, uz = (bz - az) / L * jw, ex = jx + ix * (SWW - 0.05), ez = jz + iz * (SWW - 0.05);
               if (codeAt(ex, ez) !== PATH) continue;
-              roadField(jx, jz, false); var y0 = FL.h + KERB + 0.006; roadField(ex, ez, false); var y1 = FL.h + KERB + 0.006;
+              roadField(jx, jz, 0); var y0 = FL.h + KERB + 0.006; roadField(ex, ez, 0); var y1 = FL.h + KERB + 0.006;
               var v0 = vert(dec, jx - ux, y0, jz - uz, UP, cJoint, 0.7), v1 = vert(dec, jx + ux, y0, jz + uz, UP, cJoint, 0.7), v2 = vert(dec, ex - ux, y1, ez - uz, UP, cJoint, 0.7), v3 = vert(dec, ex + ux, y1, ez + uz, UP, cJoint, 0.7);
               dq(dec, v0, v1, v2, v3, 1);
             }
@@ -372,10 +401,10 @@
       if ((uy * vz - uz * vy) * n[a * 3] + (uz * vx - ux * vz) * n[a * 3 + 1] + (ux * vy - uy * vx) * n[a * 3 + 2] >= 0) geo.i.push(a, b, c, b, d, c); else geo.i.push(a, c, b, b, c, d);
     }
     /* ---- bridge decks ---- */
-    if (T.rows[DECK]) {
+    for (lvl = 1; lvl < 4; lvl++) if (T.rows[DECK + lvl - 1]) {
       var dk = new Geo(), fl = [0, 1, 0], dv = weld(road, x0, z0, deckH, roadCol, function () { return fl; }), uv = weld(walk, x0, z0, function (x, z) { return deckH(x, z) - 1.2; }, function (g) { g.c.push(cConcD.r, cConcD.g, cConcD.b); }, function () { return [0, -1, 0]; });
       T.faces.forEach(function (F) {
-        if (F.c !== DECK) return;
+        if (F.c !== DECK + lvl - 1) return;
         cutFace(F, cell, function (gx, gz, P) { fan(road, dv, P); var R = []; for (var q = P.length - 2; q >= 0; q -= 2) R.push(P[q], P[q + 1]); fan(walk, uv, R); });
         F.rings.forEach(function (P, ri) {
           var n = P.length / 2, sg = (area2(P) > 0) === (ri === 0) ? 1 : -1, M = mitres(P, sg);
@@ -383,7 +412,7 @@
             var w = (q + 1) % n, ax = P[q * 2], az = P[q * 2 + 1], bx = P[w * 2], bz = P[w * 2 + 1], L = Math.hypot(bx - ax, bz - az);
             if (L < 0.02 || border(ax, az, bx, bz)) continue;
             var ix = -(bz - az) / L * sg, iz = (bx - ax) / L * sg, ox = (ax + bx) / 2 + x0 - ix * 0.3, oz = (az + bz) / 2 + z0 - iz * 0.3, wall = true;
-            if (codeAt(ox, oz) === ROAD) { roadField(ox, oz, false); var hg = FL.h; if (Math.abs(hg - deckH(ox, oz)) < 1.2) wall = false; }   /* where the road carries on there is no wall */
+            if (codeAt(ox, oz) === ROAD) { roadField(ox, oz, 0); var hg = FL.h; if (Math.abs(hg - deckH(ox, oz)) < 1.2) wall = false; }   /* where the road carries on there is no wall */
             var ts = cutSeg(ax, az, bx, bz, cell), prev = null, O = [-ix, 0, -iz], I = [ix, 0, iz];
             for (var s = 0; s < ts.length; s++) {
               var tt = ts[s], x = x0 + ax + (bx - ax) * tt, z = z0 + az + (bz - az) * tt, mx = M[q * 2] + (M[w * 2] - M[q * 2]) * tt, mz = M[q * 2 + 1] + (M[w * 2 + 1] - M[q * 2 + 1]) * tt, h = deckH(x, z), top = wall ? h + 0.95 : h - 0.01, c = {};
@@ -427,6 +456,16 @@
     }
     MAJOR.set(v, M); return M;
   }
+  /* does road e leave v at a shallow angle beside one of the two main roads there? */
+  function leaves(v, e, M) {
+    function dir(key) {
+      var g = key >> 1, end = key & 1, a = end ? ES[g + 1] - 1 : ES[g], st = end ? -1 : 1, b = a, lim = Math.min(14, PL[ES[g + 1] - 1] * 0.7);
+      while (Math.abs(PL[b] - PL[a]) < lim) b += st;
+      var dx = PX[b] - PX[a], dz = PZ[b] - PZ[a], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l];
+    }
+    var d = dir(e * 2 + (EB[e] === v ? 1 : 0)), p = dir(M[0]), q = dir(M[1]);
+    return Math.max(d[0] * p[0] + d[1] * p[1], d[0] * q[0] + d[1] * q[1]) > 0.82;
+  }
   function pointOn(e, s, o) {
     var a = ES[e], b = ES[e + 1] - 1, lo = a, hi = b; s = clamp(s, 0, PL[b]);
     while (hi - lo > 1) { var m = (lo + hi) >> 1; if (PL[m] <= s) lo = m; else hi = m; }
@@ -435,13 +474,35 @@
   }
   function roadPaint(dec, t, x0, z0, hi) {
     var x1 = x0 + 256, z1 = z0 + 256, seen = ++stampId, UPn = [0, 1, 0];
+    /* another road on the same level whose surface (x,z) lies on, at least pad metres in from its edge; -1 if none */
+    function other(e, x, z, pad) {
+      var c = (((z + HALF) / GC) | 0) * GN + (((x + HALF) / GC) | 0), lev = PB[ES[e]];
+      for (var k = CS[c]; k < CS[c + 1]; k++) {
+        var i = CI[k], g = PE[i]; if (g === e || PB[i] !== lev || EF[g] & 16) continue;
+        var ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az, u = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1);
+        if (u <= 0 && i === ES[g] || u >= 1 && i === ES[g + 1] - 2) continue;       /* it lies beyond the end of that road */
+        u = clamp(u, 0, 1); var ex = ax + dx * u - x, ez = az + dz * u - z, r = EW[g] / 2 - pad;
+        if (r > 0 && ex * ex + ez * ez < r * r) return g;
+      }
+      return -1;
+    }
+    /* a line of paint, left out wherever it would run across another road */
+    function line(e, sa, sb, o, w, al, pad) {
+      var n = Math.max(1, Math.round((sb - sa) / 1.6)), from = -1;
+      for (var k = 0; k <= n; k++) {
+        var ok = false;
+        if (k < n) { var p = pointOn(e, sa + (sb - sa) * (k + 0.5) / n, o); ok = other(e, p[0], p[1], pad) < 0; }
+        if (ok && from < 0) from = k;
+        if (!ok && from >= 0) { quadOn(e, sa + (sb - sa) * from / n, sa + (sb - sa) * k / n, o, o, w, cPaint, al, 0.02); from = -1; }
+      }
+    }
     function quadOn(e, sa, sb, oa, ob, w, col, al, lift) {
       /* a painted strip along road e from sa to sb; only its owner tile draws it */
-      var n = Math.max(1, Math.ceil((sb - sa) / 2.6)), deck = EF[e] & 2, pv = -1;
+      var n = Math.max(1, Math.ceil((sb - sa) / 2.6)), deck = PB[ES[e]], pv = -1;
       var mid = pointOn(e, (sa + sb) / 2, 0); if (mid[0] < x0 || mid[0] >= x1 || mid[1] < z0 || mid[1] >= z1) return;
       for (var k = 0; k <= n; k++) {
         var f = k / n, p = pointOn(e, sa + (sb - sa) * f, oa + (ob - oa) * f), v = dec.p.length / 3;
-        for (var s = 1; s >= -1; s -= 2) { var x = p[0] + p[2] * w * s, z = p[1] + p[3] * w * s; roadField(x, z, !!deck); dec.p.push(x, FL.h + lift, z); dec.n.push(0, 1, 0); dec.c.push(col.r, col.g, col.b, al); }
+        for (var s = 1; s >= -1; s -= 2) { var x = p[0] + p[2] * w * s, z = p[1] + p[3] * w * s; roadField(x, z, deck); dec.p.push(x, FL.h + lift, z); dec.n.push(0, 1, 0); dec.c.push(col.r, col.g, col.b, al); }
         if (k) dec.i.push(v - 2, v - 1, v, v - 1, v + 1, v);
       }
     }
@@ -461,13 +522,14 @@
       if (!(EF[e] & 2)) for (q = 0; q < 2; q++) {
         if (!side[q] || q === 0 && one || L < 14) continue;
         var M2 = majorAt(ends[q]), mc = Math.min(ECL[M2[0] >> 1], ECL[M2[1] >> 1]); if (mc > 5 && cl > 5) continue;
+        if (leaves(ends[q], e, M2)) continue;            /* a ramp or slip lane running in at a shallow angle merges, it has no bar */
         var sp = q ? L - ETR[e * 2 + 1] - 0.3 : ETR[e * 2] + 0.3, lo = one ? -hw + 0.4 : 0.2, hiO = hw - 0.4, sd = q ? 1 : -1;
         for (var o = lo; o + 0.5 < hiO; o += 1.0) crossBar(e, sp, (o) * sd, (o + 0.55) * sd, 0.17);
       }
       function crossBar(e, s, oa, ob, hwid) {
         var A = pointOn(e, s, oa), B = pointOn(e, s, ob), tx = -A[3] * hwid, tz = A[2] * hwid, v = dec.p.length / 3;
         if (A[0] < x0 || A[0] >= x1 || A[1] < z0 || A[1] >= z1) return;
-        [[A, 1], [A, -1], [B, 1], [B, -1]].forEach(function (p) { var x = p[0][0] + tx * p[1], z = p[0][1] + tz * p[1]; roadField(x, z, false); dec.p.push(x, FL.h + 0.02, z); dec.n.push(0, 1, 0); dec.c.push(cPaint.r, cPaint.g, cPaint.b, 0.9); });
+        [[A, 1], [A, -1], [B, 1], [B, -1]].forEach(function (p) { var x = p[0][0] + tx * p[1], z = p[0][1] + tz * p[1]; roadField(x, z, 0); dec.p.push(x, FL.h + 0.02, z); dec.n.push(0, 1, 0); dec.c.push(cPaint.r, cPaint.g, cPaint.b, 0.9); });
         if ((B[0] - A[0]) * tz - (B[1] - A[1]) * tx > 0) dec.i.push(v, v + 2, v + 1, v + 1, v + 2, v + 3); else dec.i.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
       }
       if (s1 - s0 < 5) return;
@@ -484,17 +546,21 @@
       }
       if (cl > 5 && !(w > 7.6)) return;
       if (one ? w >= 7 : true) {
-        if (one || cl > 1 || !(cl <= 1)) for (s = Math.ceil(s0 / 9) * 9; s + 3 <= s1; s += 9) quadOn(e, s, s + 3, 0, 0, 0.055, cPaint, 0.88, 0.02);
-        else for (s = Math.floor(s0 / 12) * 12; s < s1; s += 12) { quadOn(e, Math.max(s, s0), Math.min(s + 12, s1), 0.12, 0.12, 0.05, cPaint, 0.88, 0.02); quadOn(e, Math.max(s, s0), Math.min(s + 12, s1), -0.12, -0.12, 0.05, cPaint, 0.88, 0.02); }
+        if (one || cl > 1 || !(cl <= 1)) for (s = Math.ceil(s0 / 9) * 9; s + 3 <= s1; s += 9) line(e, s, s + 3, 0, 0.055, 0.88, 0.3);
+        else for (s = Math.floor(s0 / 12) * 12; s < s1; s += 12) { line(e, Math.max(s, s0), Math.min(s + 12, s1), 0.12, 0.05, 0.88, 0.3); line(e, Math.max(s, s0), Math.min(s + 12, s1), -0.12, 0.05, 0.88, 0.3); }
       }
       /* edge lines where there is no kerb, and a solid line where another carriageway runs right alongside */
       if (cl <= 4) for (var sdd = 1; sdd >= -1; sdd -= 2) {
         if (ESW[e] & (sdd > 0 ? 1 : 2)) continue;
         for (s = Math.floor(s0 / 10) * 10; s < s1; s += 10) {
           a = Math.max(s, s0); b = Math.min(s + 10, s1); if (b - a < 1) continue;
-          var pm = pointOn(e, (a + b) / 2, (hw + 0.5) * sdd), cd = EF[e] & 2 ? LAND : codeAt(pm[0], pm[1]);
-          if (cd === PATH) continue;
-          quadOn(e, a, b, (hw - (cd === ROAD ? 0.06 : 0.28)) * sdd, (hw - (cd === ROAD ? 0.06 : 0.28)) * sdd, 0.05, cPaint, 0.8, 0.02);
+          var pm = pointOn(e, (a + b) / 2, (hw + 0.5) * sdd), g = other(e, pm[0], pm[1], 0), cd = EF[e] & 2 ? LAND : codeAt(pm[0], pm[1]);
+          if (cd === PATH || cd === ISLE) continue;
+          if (g >= 0) {      /* side by side: one line between them, broken if both run the same way */
+            if (g < e) continue;
+            var i0 = ES[g], i1 = ES[g + 1] - 1, same = one && EF[g] & 1 && pm[3] * (PX[i1] - PX[i0]) * -1 + pm[2] * (PZ[i1] - PZ[i0]) > 0;
+            if (same) line(e, a, Math.min(b, a + 3), (hw - 0.05) * sdd, 0.055, 0.85, 0.35); else line(e, a, b, (hw - 0.05) * sdd, 0.05, 0.85, 0.35);
+          } else line(e, a, b, (hw - 0.28) * sdd, 0.05, 0.8, 0.2);
         }
       }
     });

@@ -39,6 +39,8 @@
   }
   var WINTYPE = [0, 3, 3, 1, 1, 0, 0, 4, 4, 1, 2, 3];
   var cChimney = C('#7d4535'), cPlant = C('#8b8d8c'), cPlantD = C('#6f716f'), cAwn = C('#3a3936'), cAwnF = C('#b8b2a2');
+  var cSlab = C('#a9a498'), cGravelD = C('#8c7c66'), cHedge = C('#3f5a2a'), GARDEN = [];
+  var cTrimL = C('#d9d4c4'), cTrimD = C('#5b4a38');
   function hull(pts) {
     var p = pts.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
     function cross(o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }
@@ -86,7 +88,7 @@
     var t = jz * 240 + jx, b0 = BLD.TS[t], b1 = BLD.TS[t + 1];
     var ox = -HALF + jx * 256, oz = -HALF + jz * 256, occ = detail === 2 ? new Uint8Array(128 * 128) : null;
     if (b1 <= b0) return occ;
-    var P = [], N = [], Cc = [], W = [], M = [];
+    var P = [], N = [], Cc = [], W = [], M = [], topH = 99;      /* topH: how high the wall being drawn is, from its floor to the eave */
     function tri(a, b, c, col, wa, wb, wc, flat, mat) {
       var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
@@ -96,7 +98,7 @@
          behind as if from below, which is why many flat roofs used to look almost black */
       if (flat && ny < 0) { nx = -nx; ny = -ny; nz = -nz; var t3 = b; b = c; c = t3; t3 = wb; wb = wc; wc = t3; }
       P.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-      for (var q = 0; q < 3; q++) { N.push(nx, ny, nz); Cc.push(col.r, col.g, col.b); M.push(mat || 0); }
+      for (var q = 0; q < 3; q++) { N.push(nx, ny, nz); Cc.push(col.r, col.g, col.b); M.push(mat || 0, topH); }
       W.push(wa[0], wa[1], wa[2], wb[0], wb[1], wb[2], wc[0], wc[1], wc[2]);
     }
     /* a quad facing out along (nx, nz) with wall coordinates; mat is the surface code */
@@ -113,6 +115,25 @@
         tri([pb[i1], pb[i1 + 1], pb[i1 + 2]], [pb[i2], pb[i2 + 1], pb[i2 + 2]], [pb[i3], pb[i3 + 1], pb[i3 + 2]], col, Z0, Z0, Z0, false, mat || 0);
       }
     }
+    /* the ground each building takes up, before any fence, drive or tree is placed */
+    if (occ) {
+      for (var b2 = b0; b2 < b1; b2++) {
+        if (BLD_SKIP.has(b2) || BLD.OFF[b2]) continue;
+        var n2 = BLD.BN[b2], of2 = BLD.BO[b2], pt = [], mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
+        for (var i2 = 0; i2 < n2; i2++) { var bx2 = ox + BLD.V[of2 + i2 * 2] / 10, bz2 = oz + BLD.V[of2 + i2 * 2 + 1] / 10; pt.push([bx2, bz2]); mnx = Math.min(mnx, bx2); mxx = Math.max(mxx, bx2); mnz = Math.min(mnz, bz2); mxz = Math.max(mxz, bz2); }
+        var gx0 = clamp(Math.floor((mnx - ox) / 2) - 1, 0, 127), gx1 = clamp(Math.ceil((mxx - ox) / 2) + 1, 0, 127);
+        var gz0 = clamp(Math.floor((mnz - oz) / 2) - 1, 0, 127), gz1 = clamp(Math.ceil((mxz - oz) / 2) + 1, 0, 127);
+        for (var gz = gz0; gz <= gz1; gz++) for (var gx = gx0; gx <= gx1; gx++) {
+          var qx = ox + gx * 2 + 1, qz = oz + gz * 2 + 1, cell = gz * 128 + gx;
+          if (occ[cell] === 2) continue;
+          if (pip(pt, qx, qz) || pip(pt, qx + 0.9, qz + 0.9) || pip(pt, qx - 0.9, qz + 0.9) || pip(pt, qx + 0.9, qz - 0.9) || pip(pt, qx - 0.9, qz - 0.9)) occ[cell] = 2;
+          else if (pip(pt, qx + 1.6, qz) || pip(pt, qx - 1.6, qz) || pip(pt, qx, qz + 1.6) || pip(pt, qx, qz - 1.6)) occ[cell] = 1;
+        }
+      }
+      YARD.set(t, occ); if (YARD.size > 400) YARD.delete(YARD.keys().next().value);
+      if (PARKED.size > 400) PARKED.delete(PARKED.keys().next().value);
+    }
+    function occAt(x, z) { var gx = ((x - ox) / 2) | 0, gz = ((z - oz) / 2) | 0; return x < ox || z < oz || gx > 127 || gz > 127 ? 2 : occ[gz * 128 + gx]; }
     var Z0 = [0, 0, 0], wcol = new THREE.Color(), rcol = new THREE.Color();
     for (var b = b0; b < b1; b++) {
       if (BLD_SKIP.has(b)) continue;
@@ -168,10 +189,16 @@
         var ta = topAt(a[0], a[1]), tb = topAt(c[0], c[1]);
         var wcode = len > 2.4 ? code : 0, front = i === frontI ? 1 : 0;
         var u0 = front ? -len / 2 : u, u1 = front ? len / 2 : u + len;
-        if (sgn > 0) quadW(a[0], a[1], c[0], c[1], base, base, ta, tb, u0, u1, gy, wcol, wmat * 10 + front, wcode);
-        else quadW(c[0], c[1], a[0], a[1], base, base, tb, ta, u1, u0, gy, wcol, wmat * 10 + front, wcode);
+        /* the floor of each wall: the front door opens at the ground in front of it, and windows on the uphill side stay clear of the bank */
+        var fy0 = gy;
+        if (detail === 2 && wcode) { var gw = terrainH((a[0] + c[0]) / 2, (a[1] + c[1]) / 2); fy0 = front ? Math.max(gw + 0.1, base + 0.2) : Math.max(gy, gw - 0.25); }
+        topH = Math.min(ta, tb) - par - fy0;
+        if (sgn > 0) quadW(a[0], a[1], c[0], c[1], base, base, ta, tb, u0, u1, fy0, wcol, wmat * 10 + front, wcode);
+        else quadW(c[0], c[1], a[0], a[1], base, base, tb, ta, u1, u0, fy0, wcol, wmat * 10 + front, wcode);
         u += len + 0.7;
       }
+      topH = 99;
+      var trim = hash(b, 21, 1) < 0.6 ? cTrimL : hash(b, 22, 1) < 0.5 ? cTrimD : rcol, soffit = cTrimL;
       /* roof */
       if (shape === 0 || shape === 3) {
         var contour = pts.map(function (p) { return new THREE.Vector2(p[0], p[1]); }), faces = THREE.ShapeUtils.triangulateShape(contour, []);
@@ -212,6 +239,16 @@
           var j = (i + 1) % n, T0 = tops[i], T1 = tops[j];
           var same = Math.abs(T0[0] - T1[0]) + Math.abs(T0[2] - T1[2]) < 0.05;
           var gable = same && shape === 1;
+          if (detail === 2 && !gable) {      /* fascia board and gutter along the eave, and the soffit under it */
+            var ea = rb[i], eb2 = rb[j], fh0 = 0.17, el3 = Math.hypot(eb2[0] - ea[0], eb2[2] - ea[2]);
+            if (el3 > 0.3) {
+              if (sgn > 0) quadW(ea[0], ea[2], eb2[0], eb2[2], ea[1] - fh0, eb2[1] - fh0, ea[1] + 0.015, eb2[1] + 0.015, 0, el3, 0, trim, 0, 0);
+              else quadW(eb2[0], eb2[2], ea[0], ea[2], eb2[1] - fh0, ea[1] - fh0, eb2[1] + 0.015, ea[1] + 0.015, 0, el3, 0, trim, 0, 0);
+              var w0 = [pts[i][0], ea[1] - fh0, pts[i][1]], w1 = [pts[j][0], eb2[1] - fh0, pts[j][1]], o0 = [ea[0], ea[1] - fh0, ea[2]], o1 = [eb2[0], eb2[1] - fh0, eb2[2]];
+              if (sgn > 0) { tri(w0, w1, o1, soffit, Z0, Z0, Z0, false, 0); tri(w0, o1, o0, soffit, Z0, Z0, Z0, false, 0); }
+              else { tri(w0, o1, w1, soffit, Z0, Z0, Z0, false, 0); tri(w0, o0, o1, soffit, Z0, Z0, Z0, false, 0); }
+            }
+          }
           var a0 = gable ? [pts[i][0], eave, pts[i][1]] : rb[i], a1 = gable ? [pts[j][0], eave, pts[j][1]] : rb[j];
           /* roof coordinates: along the eave, and up the slope */
           var exx = a1[0] - a0[0], ezz = a1[2] - a0[2], el2 = Math.hypot(exx, ezz) || 1; exx /= el2; ezz /= el2;
@@ -256,9 +293,44 @@
             boxB(ma[0] + fnx * (adep / 2 - 0.05), ma[1] + fnz * (adep / 2 - 0.05), ftx, ftz, fl / 2, 0.05, ay - 0.05, ay + 0.42, cAwnF, 0);
           }
         }
+        /* shrubs under the front windows */
+        if (st <= 4 && fl > 5 && hash(b, 23, 1) < 0.75) {
+          for (var sb = 0; sb < 7; sb++) {
+            var su = (hash(b, 24, sb) - 0.5) * (fl - 0.8); if (Math.abs(su) < 1.1) continue;
+            var sx = (fa[0] + fc[0]) / 2 + ftx * su + fnx * (0.75 + 0.3 * hash(b, 25, sb)), sz = (fa[1] + fc[1]) / 2 + ftz * su + fnz * (0.75 + 0.3 * hash(b, 25, sb));
+            if ((st === 2 || st === 3) && hgt < 4.6 && hash(b, 13, 1) < 0.6) { sx += fnx * 2.1; sz += fnz * 2.1; }     /* in front of the verandah */
+            if (codeAt(sx, sz) === LAND) GARDEN.push(sx, sz, 0.3 + 0.2 * hash(b, 26, sb));
+          }
+        }
+        /* a drive from the street past the side of the house, two strips of concrete or a full slab, often with a car on it */
+        if (road && road.d < 34 && ((st >= 1 && st <= 4) || st === 9) && hgt < 9) {
+          var sd2 = ((cx - road.x) * -road.tz + (cz - road.z) * road.tx) > 0 ? 1 : -1, dnX = -road.tz * sd2, dnZ = road.tx * sd2, d0 = EW[road.e] / 2 + (ESW[road.e] ? SWW : 0) - 0.05;
+          var m0 = 1e9, m1 = -1e9, nr0 = 1e9;
+          for (i = 0; i < n; i++) { var pa = (pts[i][0] - road.x) * road.tx + (pts[i][1] - road.z) * road.tz; m0 = Math.min(m0, pa); m1 = Math.max(m1, pa); nr0 = Math.min(nr0, (pts[i][0] - road.x) * dnX + (pts[i][1] - road.z) * dnZ); }
+          var ds0 = hash(b, 17, 1) < 0.5 ? m0 - 1.75 : m1 + 1.75, reach = Math.min(nr0 + 7, 32), len0 = 0;
+          for (var dl = d0 + 0.6; dl <= reach; dl += 1) {
+            var clearD = true;
+            for (var wq = -1; wq <= 1; wq++) { var tx2 = road.x + road.tx * (ds0 + wq * 1.25) + dnX * dl, tz2 = road.z + road.tz * (ds0 + wq * 1.25) + dnZ * dl; if (codeAt(tx2, tz2) !== LAND || occAt(tx2, tz2) === 2 || inPad(tx2, tz2, 1)) { clearD = false; break; } }
+            if (!clearD) break; len0 = dl;
+          }
+          if (len0 > d0 + 5) {
+            var slab = hash(b, 27, 1) < 0.55, dcol = hash(b, 28, 1) < 0.75 ? cSlab : cGravelD, lanesD = slab ? [[-1.35, 1.35]] : [[-1.1, -0.45], [0.45, 1.1]];
+            lanesD.forEach(function (w) {
+              var pv = null;
+              for (var dq = d0; dq <= len0 + 0.01; dq += Math.min(1.6, Math.max(0.2, len0 - dq))) {
+                var cu = [];
+                for (var qq = 0; qq < 2; qq++) { var ex = road.x + road.tx * (ds0 + w[qq]) + dnX * dq, ez = road.z + road.tz * (ds0 + w[qq]) + dnZ * dq; cu.push([ex, terrainH(ex, ez) + 0.07, ez]); }
+                if (pv) { tri(pv[0], pv[1], cu[1], dcol, [w[0], dq, 0], [w[1], dq, 0], [w[1], dq + 1, 0], true, 40); tri(pv[0], cu[1], cu[0], dcol, [w[0], dq, 0], [w[1], dq + 1, 0], [w[0], dq + 1, 0], true, 40); }
+                pv = cu; if (dq >= len0) break;
+              }
+            });
+            for (dl = d0; dl <= len0; dl += 1) for (wq = -1; wq <= 1; wq++) { var g1 = ((road.x + road.tx * (ds0 + wq * 1.2) + dnX * dl - ox) / 2) | 0, g2 = ((road.z + road.tz * (ds0 + wq * 1.2) + dnZ * dl - oz) / 2) | 0; if (g1 >= 0 && g2 >= 0 && g1 < 128 && g2 < 128 && !occ[g2 * 128 + g1]) occ[g2 * 128 + g1] = 1; }
+            if (hash(b, 29, 1) < 0.6 && len0 > d0 + 6) { var dm = len0 - 2.6, inw = hash(b, 30, 1) < 0.7 ? 1 : -1; park(t, b, road.x + road.tx * ds0 + dnX * dm, road.z + road.tz * ds0 + dnZ * dm, Math.atan2(-dnZ * inw, dnX * inw)); }
+          }
+        }
         /* a front fence along the footpath, with a gap for the driveway */
         if (road && road.d < 30 && ESW[road.e] && hash(b, 15, 1) < 0.82) {
-          var ft = st === 1 || st === 2 ? (hash(b, 16, 1) < 0.7 ? 6 : 1) : st === 3 ? (hash(b, 16, 1) < 0.6 ? 6 : 8) : st === 4 ? (hash(b, 16, 1) < 0.6 ? 1 : 0) : (hash(b, 16, 1) < 0.5 ? 8 : 0);
+          var ft = hash(b, 19, 1) < 0.2 ? 7 : st === 1 || st === 2 ? (hash(b, 16, 1) < 0.7 ? 6 : 1) : st === 3 ? (hash(b, 16, 1) < 0.6 ? 6 : 8) : st === 4 ? (hash(b, 16, 1) < 0.6 ? 1 : 0) : (hash(b, 16, 1) < 0.5 ? 8 : 0);
           if (ft) {
             var side = ((cx - road.x) * -road.tz + (cz - road.z) * road.tx) > 0 ? 1 : -1;
             var nX = -road.tz * side, nZ = road.tx * side, dOff = EW[road.e] / 2 + SWW + 0.2;
@@ -273,21 +345,14 @@
               var fx0 = road.x + road.tx * s0 + nX * dOff, fz0 = road.z + road.tz * s0 + nZ * dOff, fx1 = road.x + road.tx * s1 + nX * dOff, fz1 = road.z + road.tz * s1 + nZ * dOff;
               if (onRoadArea(fx0, fz0, 0.1) || onRoadArea(fx1, fz1, 0.1) || onRoadArea((fx0 + fx1) / 2, (fz0 + fz1) / 2, 0.1)) continue;
               var h0 = terrainH(fx0, fz0, 4), h1 = terrainH(fx1, fz1, 4);
+              if (ft === 7) {      /* a clipped hedge */
+                var hx2 = (fx0 + fx1) / 2 + nX * 0.45, hz2 = (fz0 + fz1) / 2 + nZ * 0.45, hl2 = Math.hypot(fx1 - fx0, fz1 - fz0) / 2;
+                boxB(hx2, hz2, road.tx, road.tz, hl2 + 0.02, 0.36, Math.min(h0, h1) - 0.2, (h0 + h1) / 2 + 1.05 + 0.12 * hash(b, k, 6), cHedge, 70); continue;
+              }
               quadW(fx0, fz0, fx1, fz1, h0 - 0.1, h1 - 0.1, h0 + fh, h1 + fh, s0, s1, h0, fcol, ft * 10, 0, h1);
               if (ft === 1) { boxB(fx0, fz0, road.tx, road.tz, 0.2, 0.2, h0 - 0.1, h0 + fh + 0.15, fcol, 10); }
             }
           }
-        }
-      }
-      if (occ) {
-        var mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9;
-        for (i = 0; i < n; i++) { mnx = Math.min(mnx, pts[i][0]); mxx = Math.max(mxx, pts[i][0]); mnz = Math.min(mnz, pts[i][1]); mxz = Math.max(mxz, pts[i][1]); }
-        var gx0 = clamp(Math.floor((mnx - ox) / 2) - 1, 0, 127), gx1 = clamp(Math.ceil((mxx - ox) / 2) + 1, 0, 127);
-        var gz0 = clamp(Math.floor((mnz - oz) / 2) - 1, 0, 127), gz1 = clamp(Math.ceil((mxz - oz) / 2) + 1, 0, 127);
-        for (var gz = gz0; gz <= gz1; gz++) for (var gx = gx0; gx <= gx1; gx++) {
-          var qx = ox + gx * 2 + 1, qz = oz + gz * 2 + 1;
-          if (qx < mnx - 2.5 || qx > mxx + 2.5 || qz < mnz - 2.5 || qz > mxz + 2.5) continue;
-          if (pip(pts, qx, qz) || pip(pts, qx + 1.6, qz) || pip(pts, qx - 1.6, qz) || pip(pts, qx, qz + 1.6) || pip(pts, qx, qz - 1.6)) occ[gz * 128 + gx] = 1;
         }
       }
     }
@@ -297,7 +362,7 @@
       g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
       g.setAttribute('aWin', new THREE.Float32BufferAttribute(W, 3));
-      g.setAttribute('aMat', new THREE.Float32BufferAttribute(M, 1));
+      g.setAttribute('aMat', new THREE.Float32BufferAttribute(M, 2));
       var mesh = new THREE.Mesh(g, houseMat);
       mesh.castShadow = detail === 2; mesh.receiveShadow = detail === 2;
       group.add(mesh);
@@ -311,32 +376,61 @@
      garden trees in built-up blocks and street trees along footpaths.
      ========================================================== */
   var cBark = C('#8d857a'), cBarkD = C('#4a3d32'), cEuc = C('#56603f'), cEuc2 = C('#6b7350'), cGarden = C('#4f7234'), cGarden2 = C('#6d8a3c'), cPine = C('#24402c'), cBush = C('#4b5634');
-  function blob(r, sx, sy, sz, x, y, z, col, detailed) {
-    var g = detailed ? new THREE.IcosahedronGeometry(r, 0) : new THREE.OctahedronGeometry(r, 0);
-    var p = g.getAttribute('position');
-    for (var i = 0; i < p.count; i++) {
-      var j = 0.82 + 0.36 * hash(i, Math.round(x * 10), Math.round(y * 10));
-      p.setXYZ(i, p.getX(i) * sx * j + x, p.getY(i) * sy * j + y, p.getZ(i) * sz * j + z);
+  /* a clump of leaves: a crumpled ball of flat facets, dark underneath and inside, catching the light on top.
+     lod 2 for the big clumps close by, 1 for small ones, 0 far off */
+  function blob(r, sx, sy, sz, x, y, z, col, lod) {
+    var g = lod ? new THREE.IcosahedronGeometry(r, lod - 1) : new THREE.OctahedronGeometry(r, 0), p = g.getAttribute('position'), n = p.count, cl = new Float32Array(n * 3), i, q;
+    for (i = 0; i < n; i++) {
+      var ux = p.getX(i), uy = p.getY(i), uz = p.getZ(i), kx = Math.round(ux * 50), ky = Math.round(uy * 50), kz = Math.round(uz * 50);
+      var j = 0.76 + 0.44 * hash(kx + 91 * ky, kz + Math.round(x * 10), Math.round(y * 10));
+      if (uy < -0.3) j *= 0.86;                                /* flatter below */
+      p.setXYZ(i, ux * sx * j + x, uy * sy * j + y, uz * sz * j + z);
     }
-    g.computeVertexNormals();
-    return paint(g, col);
+    for (i = 0; i < n; i += 3) {
+      var my = ((p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3 - y) / sy, f = lerp(0.55, 1.22, sstep(-0.9, 0.95, my)) * (0.88 + 0.24 * hash(i, Math.round(x * 10), 77)), w = sstep(-0.2, 1, my) * 0.16;
+      for (q = 0; q < 3; q++) { cl[(i + q) * 3] = col.r * f * (1 + w); cl[(i + q) * 3 + 1] = col.g * f * (1 + w * 0.5); cl[(i + q) * 3 + 2] = col.b * f * (1 - w); }
+    }
+    g.deleteAttribute('uv'); g.computeVertexNormals();
+    g.setAttribute('color', new THREE.BufferAttribute(cl, 3));
+    return g;
   }
   function trunk(h, r, col, sides) {
     var g = new THREE.CylinderGeometry(r * 0.6, r, h, sides || 5, 1, true); g.translate(0, h / 2 - 0.3, 0);
     return paint(g, col);
   }
+  /* a limb from one point to another */
+  function limb(x0, y0, z0, x1, y1, z1, r0, r1, col) {
+    var d = new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0), l = d.length(), g = new THREE.CylinderGeometry(r1, r0, l, 5, 1, true);
+    g.translate(0, l / 2, 0); g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()))); g.translate(x0, y0, z0);
+    return paint(g, col);
+  }
+  function cone(r, h, y, col, k) {
+    var g = new THREE.ConeGeometry(r, h, k ? 11 : 4, k ? 2 : 1, true).toNonIndexed(), p = g.getAttribute('position'), n = p.count, cl = new Float32Array(n * 3), i;
+    for (i = 0; i < n; i++) {
+      var a = Math.round(Math.atan2(p.getZ(i), p.getX(i)) * 40), t = 0.5 - p.getY(i) / h, j = k ? 0.84 + 0.32 * hash(a, Math.round(p.getY(i) * 10), Math.round(y * 10)) : 1;
+      p.setXYZ(i, p.getX(i) * j, p.getY(i) + y - (k ? t * 0.5 * hash(a, 3, Math.round(y * 7)) : 0), p.getZ(i) * j);
+      var f = lerp(0.62, 1.15, t); cl[i * 3] = col.r * f; cl[i * 3 + 1] = col.g * f; cl[i * 3 + 2] = col.b * f;
+    }
+    g.deleteAttribute('uv'); g.computeVertexNormals(); g.setAttribute('color', new THREE.BufferAttribute(cl, 3));
+    return g;
+  }
   function makeTreeGeos(detailed) {
     var d = detailed, T = [];
-    T.push(mergeGeos(d ? [trunk(7, 0.22, cBark, 6), blob(1, 2.4, 1.5, 2.2, 0.6, 7.6, 0.3, cEuc, d), blob(1, 2.0, 1.4, 2.1, -1.2, 8.8, -0.6, cEuc2, d),
-      blob(1, 1.7, 1.2, 1.8, 0.3, 10.0, 0.9, cEuc, d), blob(1, 1.5, 1.1, 1.4, -0.4, 6.3, -1.4, cEuc2, d)]
-      : [trunk(6, 0.2, cBark, 3), blob(1, 3.0, 2.4, 3.0, 0, 8.4, 0, cEuc, d)]));
-    T.push(mergeGeos(d ? [trunk(3.2, 0.2, cBarkD, 6), blob(1, 2.6, 2.2, 2.6, 0, 4.8, 0, cGarden, d), blob(1, 1.9, 1.7, 1.9, 1.2, 5.9, 0.5, cGarden2, d), blob(1, 1.8, 1.6, 1.8, -1.0, 5.6, -0.8, cGarden, d)]
-      : [trunk(3, 0.2, cBarkD, 3), blob(1, 3.0, 2.6, 3.0, 0, 5.2, 0, cGarden, d)]));
-    var cones = d ? [paint(new THREE.ConeGeometry(2.3, 4.2, 7).translate(0, 3.6, 0), cPine), paint(new THREE.ConeGeometry(1.8, 3.6, 7).translate(0, 6.0, 0), cPine), paint(new THREE.ConeGeometry(1.1, 3.0, 7).translate(0, 8.3, 0), cPine)]
-      : [paint(new THREE.ConeGeometry(2.2, 9.5, 4).translate(0, 5.6, 0), cPine)];
-    T.push(mergeGeos([trunk(2.2, 0.18, cBarkD, d ? 5 : 3)].concat(cones)));
-    T.push(mergeGeos(d ? [trunk(1.2, 0.12, cBarkD, 4), blob(1, 1.8, 1.3, 1.8, 0, 1.9, 0, cBush, d), blob(1, 1.3, 1.1, 1.4, 0.9, 2.5, 0.4, cEuc, d)]
-      : [blob(1, 1.9, 1.5, 1.9, 0, 2.0, 0, cBush, d)]));
+    /* a gum: a pale forked trunk with clumps of leaves held out at the ends of its limbs */
+    T.push(mergeGeos(d ? [limb(0, -0.3, 0, 0.25, 4.4, 0.1, 0.24, 0.17, cBark), limb(0.25, 4.3, 0.1, 1.5, 7.2, 0.5, 0.14, 0.06, cBark), limb(0.2, 3.9, 0.1, -1.5, 7.4, -0.7, 0.14, 0.06, cBark), limb(0.25, 4.4, 0.1, 0.1, 8.8, 0.7, 0.13, 0.05, cBark),
+      blob(1, 1.9, 1.15, 1.7, 1.7, 7.7, 0.5, cEuc, 2), blob(1, 1.8, 1.1, 1.9, -1.7, 7.9, -0.8, cEuc2, 2), blob(1, 1.7, 1.2, 1.7, 0.1, 9.6, 0.8, cEuc, 2),
+      blob(1, 1.2, 0.8, 1.1, -0.6, 8.9, -1.6, cEuc2, 1), blob(1, 1.1, 0.7, 1.2, 1.4, 9.1, -0.7, cEuc2, 1), blob(1, 1.0, 0.7, 1.0, -1.1, 6.7, 0.9, cEuc, 1), blob(1, 0.9, 0.6, 0.9, 1.9, 6.6, -0.9, cEuc, 1)]
+      : [trunk(6, 0.2, cBark, 3), blob(1, 2.9, 1.9, 2.8, 0.3, 8.0, 0, cEuc, 1), blob(1, 2.0, 1.4, 2.0, -0.6, 9.7, 0.3, cEuc2, 0)]));
+    /* a garden tree: round and full */
+    T.push(mergeGeos(d ? [limb(0, -0.3, 0, 0, 3.0, 0, 0.21, 0.15, cBarkD), limb(0, 2.4, 0, 1.0, 4.6, 0.4, 0.1, 0.05, cBarkD), limb(0, 2.5, 0, -0.9, 4.6, -0.6, 0.1, 0.05, cBarkD),
+      blob(1, 2.3, 1.9, 2.3, 0, 4.9, 0, cGarden, 2), blob(1, 1.6, 1.35, 1.6, 1.3, 5.7, 0.6, cGarden2, 2), blob(1, 1.5, 1.3, 1.6, -1.2, 5.6, -0.7, cGarden, 2), blob(1, 1.2, 1.0, 1.2, -0.3, 6.5, 0.6, cGarden2, 1), blob(1, 1.1, 0.8, 1.1, 0.7, 4.1, -1.5, cGarden, 1), blob(1, 1.0, 0.8, 1.0, -1.2, 4.2, 1.3, cGarden, 1)]
+      : [trunk(3, 0.2, cBarkD, 3), blob(1, 2.9, 2.4, 2.9, 0, 5.0, 0, cGarden, 1), blob(1, 1.8, 1.5, 1.8, 0.8, 6.3, 0.4, cGarden2, 0)]));
+    /* a pine */
+    T.push(mergeGeos(d ? [trunk(2.4, 0.2, cBarkD, 5), cone(2.4, 3.4, 2.9, cPine, 1), cone(2.0, 3.0, 4.6, cPine, 1), cone(1.5, 2.8, 6.3, cPine, 1), cone(1.0, 2.6, 8.0, cPine, 1), cone(0.5, 1.8, 9.4, cPine, 1)]
+      : [trunk(2.2, 0.18, cBarkD, 3), cone(2.2, 5.5, 4.0, cPine, 0), cone(1.5, 5.0, 7.4, cPine, 0)]));
+    /* a bush */
+    T.push(mergeGeos(d ? [blob(1, 1.5, 1.2, 1.5, 0, 1.0, 0, cBush, 2), blob(1, 1.1, 1.0, 1.1, 0.9, 1.3, 0.5, cEuc, 1), blob(1, 1.0, 0.9, 1.1, -0.8, 1.2, -0.6, cBush, 1)]
+      : [blob(1, 1.9, 1.5, 1.9, 0, 1.3, 0, cBush, 0)]));
     return T;
   }
   var TREE_HI = makeTreeGeos(true), TREE_LO = makeTreeGeos(false);
@@ -382,7 +476,7 @@
       return !onRoadArea(x, z, pad);
     }
     function put(kind, x, z, s, sink) {
-      if (inPad(x, z, 2)) return;
+      if (inPad(x, z, 2) || (detail > 0 && onRoadArea(x, z, 1.5))) return;
       var h = detail === 0 ? demH(x, z) : terrainH(x, z, 4);
       if (h < 0.5) return;
       L[kind].push(x, h - (sink || 0.25), z, s, hash(Math.round(x * 3), Math.round(z * 3), 1) * 6.283);
@@ -400,6 +494,8 @@
       }
     } else {
       var t = jz * 240 + jx, mapped = TREEB.get(t) || [];
+      for (q = 0; q < GARDEN.length; q += 3) put(3, GARDEN[q], GARDEN[q + 1], GARDEN[q + 2], 0.3);
+      GARDEN.length = 0;
       for (q = 0; q < mapped.length; q += 2) {
         var mk = hash(q, t, 4);
         put(mk < 0.5 ? 1 : mk < 0.8 ? 0 : mk < 0.9 ? 2 : 3, mapped[q], mapped[q + 1], 0.8 + hash(q, t, 5) * 0.45);
@@ -557,7 +653,7 @@
         lines.forEach(function (ln) {
           var mx = cx0 - ap.dx * ln[0], mz = cz0 - ap.dz * ln[0];
           var hl = ln[3] / 2, a = ln[1], c = ln[2], k = mk.length / 3;
-          [[a, -hl], [c, -hl], [c, hl], [a, hl]].forEach(function (p) { var qx = mx + lx * p[0] + ap.dx * p[1], qz = mz + lz * p[0] + ap.dz * p[1]; roadField(qx, qz, false); mk.push(qx, FL.h + 0.02, qz); });
+          [[a, -hl], [c, -hl], [c, hl], [a, hl]].forEach(function (p) { var qx = mx + lx * p[0] + ap.dx * p[1], qz = mz + lz * p[0] + ap.dz * p[1]; roadField(qx, qz, 0); mk.push(qx, FL.h + 0.02, qz); });
           mki.push(k, k + 2, k + 1, k, k + 3, k + 2);
         });
       });

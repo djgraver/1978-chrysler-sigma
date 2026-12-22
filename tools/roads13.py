@@ -129,6 +129,85 @@ def footpaths(n):
     return sw
 
 
+def crossing(n, ls, i, j):
+    """where roads i and j cross, other than at a junction they share"""
+    q = ls[i].intersection(ls[j]); sh = {n.A[i], n.B[i]} & {n.A[j], n.B[j]}
+    for p in (q.geoms if hasattr(q, 'geoms') else [q]):
+        if p.is_empty: continue
+        c = np.array(p.coords[0])
+        if all(np.hypot(*(c - n.V[v])) > 25 for v in sh): return Point(c)
+    return None
+
+
+def long_bridges(n):
+    """The map often marks only the few metres right over a road as bridge, so the ground on both sides would bury the road below.
+    Each bridge is carried on until it has cleared the roads it passes over; a road is cut in two where its bridge now ends."""
+    from shapely.ops import substring
+    n.inc = [list(x) for x in n.inc]; ls = [LineString(p) for p in n.L]; tree = STRtree(ls); NE0 = n.NE; cuts = conv = 0
+    n.par0 = list(range(n.NE))                    # which map road each piece came from
+    arr = {k: list(getattr(n, k)) for k in ('A', 'B', 'F', 'C', 'NM', 'W')}; V = list(n.V)
+    cross = [set() for _ in range(n.NE)]
+    a, b = tree.query(ls, predicate='crosses')
+    for i, j in zip(a, b):
+        if i != j and crossing(n, ls, i, j) is not None: cross[i].add(int(j))
+    level = [(i, j) for i in range(n.NE) for j in cross[i] if i < j and not (n.F[i] | n.F[j]) & 2]
+    log('level crossings of roads that do not meet:', len(level), level[:12])
+    """such a pair: the one with the tunnel mark goes under, else the smaller road goes over"""
+    def split(e, s0):
+        """cut road e at s0 metres; the second part becomes a new road"""
+        l = ls[e]; p1, p2 = substring(l, 0, s0), substring(l, s0, l.length); v = len(V); V.append(np.array(p1.coords[-1])); k = len(ls); n.inc.append([])
+        ls[e] = p1; ls.append(p2); n.L[e] = np.array(p1.coords); n.L.append(np.array(p2.coords)); n.par0.append(n.par0[e]); cross.append(set(cross[e]))
+        for q in arr: arr[q].append(arr[q][e])
+        b = arr['B'][e]; arr['B'][e] = v; arr['A'][k] = v
+        n.inc[b] = [(k, 1) if x == (e, 1) else x for x in n.inc[b]]; n.inc[v] = [(e, 1), (k, 0)]
+        return k
+    def clear(e, end, low):
+        """metres from this end until road e has cleared the roads in low; 0 if it never touches them"""
+        l = ls[e]; L = l.length; s = np.arange(0, min(L, 90) + .01, 1.0); pt = shapely.line_interpolate_point(l, L - s if end else s); far = 0
+        for f in low:
+            d = shapely.distance(pt, ls[f]) - (arr['W'][e] + arr['W'][f]) / 2 - 2.2; w = np.where(d < 0)[0]
+            if len(w) and w[0] < 14:                                   # only the stretch that begins here, not where they meet again further on
+                gap = np.where(np.diff(w) > 1)[0]; far = max(far, s[w[gap[0]] if len(gap) else w[-1]] + 1.5)
+        return far
+    def onward(e, end, low, depth):
+        nonlocal cuts, conv
+        v = arr['B'][e] if end else arr['A'][e]
+        for g, ge in list(n.inc[v]):
+            if g == e or arr['F'][g] & 2 or g in low: continue
+            s = clear(g, ge, low); L = ls[g].length
+            if s <= 0: continue
+            if s > L / 2 and any({arr['A'][g], arr['B'][g]} & {arr['A'][f], arr['B'][f]} for f in low): continue      # it comes down to meet that road
+            if L - s < 9:
+                arr['F'][g] |= 2; conv += 1
+                if depth < 4: onward(g, 1 - ge, low, depth + 1)
+            else:
+                cuts += 1
+                if ge: k = split(g, L - s); arr['F'][k] |= 2
+                else: split(g, s); arr['F'][g] |= 2
+    def lower(e):
+        low = set(f for f in cross[e] if f < NE0 and not (arr['F'][f] & 2 and f > e))
+        for f in list(low):
+            for v in (arr['A'][f], arr['B'][f]):
+                q = [g for g, _x in n.inc[v] if g != f]
+                if len(q) == 1 and not arr['F'][q[0]] & 2: low.add(q[0])
+        return {f for f in low if f in cross[e] or f not in {g for v in (arr['A'][e], arr['B'][e]) for g, _x in n.inc[v]}}
+    for i, j in level:
+        up, dn = (j, i) if arr['F'][i] & 4 else (i, j) if arr['F'][j] & 4 else (i, j) if arr['W'][i] <= arr['W'][j] else (j, i)
+        q = ls[up].intersection(ls[dn]); q = q.geoms[0] if hasattr(q, 'geoms') else q
+        if q.is_empty: continue
+        s = ls[up].project(Point(q.coords[0])); L = ls[up].length; h = (arr['W'][up] + arr['W'][dn]) / 2 + 3
+        if s - h > 9: up = split(up, s - h); L -= s - h; s = h
+        if L - s - h > 9: split(up, s + h)
+        arr['F'][up] |= 2; arr['F'][dn] |= 4; cuts += 1
+    for e in range(len(ls)):
+        if arr['F'][e] & 2 and cross[e]:
+            low = lower(e)
+            if low: onward(e, 0, low, 0); onward(e, 1, low, 0)
+    for q in arr: setattr(n, q, np.array(arr[q]))
+    n.V = np.array(V); n.NV = len(V); n.NE = len(ls)
+    log('bridges carried on: %d roads cut, %d made bridge whole' % (cuts, conv))
+
+
 def dirs(n, v, look=12.0):
     out = []
     for e, end in n.inc[v]:
@@ -234,10 +313,10 @@ def bridge_kinds(n, land):
     real = np.zeros(n.NE, bool)
     for e in br:
         for g in tree.query(ls[e], predicate='crosses'):
-            if g == e or {n.A[e], n.B[e]} & {n.A[g], n.B[g]}: continue
-            if n.F[g] & 2 and g > e: continue
-            q = ls[e].intersection(ls[g]); q = q.geoms[0] if hasattr(q, 'geoms') else q
-            q = Point(q.coords[0]); real[e] = True
+            if g == e or n.F[g] & 2 and g > e: continue
+            q = crossing(n, ls, e, g)
+            if q is None: continue
+            real[e] = True
             n.over.append((e, ls[e].project(q, normalized=True), int(g), ls[g].project(q, normalized=True)))
         p = n.L[e]; s = np.r_[0, plen(p).cumsum()] / max(1e-6, ls[e].length); g = land.h(*p.T)
         chord = max(g[0], 1.5) * (1 - s) + max(g[-1], 1.5) * s
@@ -247,6 +326,21 @@ def bridge_kinds(n, land):
         for v in range(n.NV):
             b = [e for e, _x in n.inc[v] if n.F[e] & 2]
             if len(b) >= 2 and len(b) == len(n.inc[v]) and any(real[b]): real[b] = True
+    """decks that pass over other decks are kept apart as levels"""
+    comp = np.arange(n.NE); 
+    for _ in range(30):
+        ch = False
+        for v in range(n.NV):
+            b = [e for e, _x in n.inc[v] if real[e]]
+            if len(b) > 1 and len({comp[e] for e in b}) > 1: comp[b] = min(comp[e] for e in b); ch = True
+        if not ch: break
+    n.lev = np.zeros(n.NE, int)
+    for _ in range(4):
+        for a, _fa, b, _fb in n.over:
+            if not (real[a] and real[b]) or n.lev[a] > n.lev[b]: continue
+            if comp[a] != comp[b]: n.lev[(comp == comp[a]) & real] = n.lev[b] + 1
+            else: n.lev[a] = n.lev[b] + 1
+    n.lev = np.minimum(n.lev, 2); log('decks over decks:', int((n.lev > 0).sum()))
     n.real = real; n.ls = ls; n.tree = tree
     log('bridges: %d tagged, %d real, %d crossings over another road' % (len(br), real.sum(), len(n.over)))
 
@@ -255,7 +349,7 @@ def heights(n, land):
     """step 2: road heights"""
     I, l, ed = triples(n); M = mass(n); cl = n.C[ed]
     lw = np.where(cl <= 1, 170, np.where(cl <= 4, 125, 85.0)); lw = np.where(n.real[ed], 200, lw)
-    D = sp.diags((lw / (2 * math.pi)) ** 2) @ bend(n, I, l)
+    B2 = bend(n, I, l); D = sp.diags((lw / (2 * math.pi)) ** 2) @ B2
     g = np.maximum(land.h(*n.U.T), 1.6); w = M.copy()
     inbr = np.zeros(n.NU, bool)
     for e in np.where(n.real)[0]: inbr[n.idx[e][1:-1]] = True
@@ -265,7 +359,7 @@ def heights(n, land):
     g[inbr] = np.maximum(g[inbr], 6)
     """junction planes: near a junction every road lies on one tilted plane through it. Two more unknowns each, its slopes."""
     J = [v for v in range(n.NV) if len(n.inc[v]) >= 2]; n.J = np.array(J); jx = {v: n.NU + 2 * k for k, v in enumerate(J)}; N = n.NU + 2 * len(J)
-    r, c, d = [], [], []; k = 0; rj = np.zeros(n.NV)
+    r, c, d = [], [], []; k = 0; rj = np.zeros(n.NV); pdist = []
     for v in J:
         ws = sorted((n.W[e] for e, _x in n.inc[v]), reverse=True); R = ws[0] / 2 + (4.5 if len(ws) > 2 else 1.0); rj[v] = R
         for e, end in n.inc[v]:
@@ -274,27 +368,69 @@ def heights(n, land):
                 dist = m * n.sp[e]
                 if m > 1 and dist > R * 1.7 + 1: break
                 ww = 150.0 * min(1.0, max(0.04, 1 - (dist - R) / (0.8 * R + 1))) ** 2 / (1 if len(ws) > 2 else 4)
-                o = n.U[ix[m]] - n.U[v]; r += [k] * 4; c += [ix[m], v, jx[v], jx[v] + 1]; d += [ww, -ww, -ww * o[0], -ww * o[1]]; k += 1
+                o = n.U[ix[m]] - n.U[v]; r += [k] * 4; pdist.append(dist / R); c += [ix[m], v, jx[v], jx[v] + 1]; d += [ww, -ww, -ww * o[0], -ww * o[1]]; k += 1
     P = sp.csr_matrix((d, (r, c)), (k, N))
+    pd = np.array(d[::4]); pn = np.array(pdist) <= 1.35
     reg = sp.csr_matrix((np.full(2 * len(J), 14.0), (np.arange(2 * len(J)), np.arange(n.NU, N))), (2 * len(J), N))
     """roads side by side stay level with each other"""
     r, c, d = [], [], []; k = 0; hwmax = n.W.max() / 2; seen = 0
     ptE = np.zeros(n.NU, int); ptE[:n.NV] = -1; ptF = np.zeros(n.NU)
     for e in range(n.NE): ptE[n.idx[e][1:-1]] = e; ptF[n.idx[e]] = np.linspace(0, 1, len(n.idx[e]))
     P2 = shapely.points(n.U[n.NV:]); qa, qb = n.tree.query(P2, predicate='dwithin', distance=hwmax * 2 + 3)
-    pe = ptE[n.NV + qa]; ok = (pe != qb) & ~n.real[pe] & ~n.real[qb]; qa, qb, pe = qa[ok], qb[ok], pe[ok]
+    pe = ptE[n.NV + qa]; ok = (pe != qb) & (n.real[pe] == n.real[qb]) & (n.lev[pe] == n.lev[qb]); qa, qb, pe = qa[ok], qb[ok], pe[ok]
+    sep = set()
+    for a, _fa, b, _fb in n.over:                # a bridge and its approaches are on another level than the road below and its ends
+        near = lambda e: {e} | {g for v in (n.A[e], n.B[e]) for g, _x in n.inc[v]}
+        sep |= {(int(i), int(j)) for i in near(a) for j in near(b) if i != j}; sep |= {(j, i) for i, j in sep}
+    ok = np.array([(int(i), int(j)) not in sep for i, j in zip(pe, qb)]); qa, qb, pe = qa[ok], qb[ok], pe[ok]
     LS = np.array(n.ls, dtype=object); dist = shapely.distance(P2[qa], LS[qb]); ok = dist < (n.W[pe] + n.W[qb]) / 2 + 3.0; qa, qb, pe = qa[ok], qb[ok], pe[ok]
     fr = shapely.line_locate_point(LS[qb], P2[qa], normalized=True)
-    for a, b, f in zip(qa + n.NV, qb, fr):
+    for a, b, f, x in zip(qa + n.NV, qb, fr, 5 + 55 * np.clip(((n.W[pe] + n.W[qb]) / 2 + 1.5 - dist[ok]) / 2.5, 0, 1)):
         if f <= 0.0 or f >= 1.0: continue
+        ea = ptE[a]; cv = {n.A[ea], n.B[ea]} & {n.A[b], n.B[b]}      # close to the junction they share, its plane already joins them
+        if any(np.hypot(*(n.U[a] - n.V[v])) < 1.7 * rj[v] + 1 for v in cv): continue
         ix = n.idx[b]; u = f * (len(ix) - 1); i = min(int(u), len(ix) - 2); t = u - i
-        r += [k] * 3; c += [a, ix[i], ix[i + 1]]; d += [6.0, -6.0 * (1 - t), -6.0 * t]; k += 1
-    S = sp.csr_matrix((d, (r, c)), (max(k, 1), N)); log('level pairs', k)
-    pad = sp.csr_matrix((D.shape[0], N - n.NU)); D = sp.hstack([D, pad]).tocsr()
-    K0 = sp.diags(np.r_[w, np.zeros(N - n.NU)]) + D.T @ D + P.T @ P + S.T @ S + reg.T @ reg; b0 = np.r_[w * g, np.zeros(N - n.NU)]
+        r += [k] * 3; c += [a, ix[i], ix[i + 1]]; d += [x, -x * (1 - t), -x * t]; k += 1
+    """the two legs of a tight hairpin"""
+    for e in range(n.NE):
+        ix = n.idx[e]; m = len(ix)
+        if m < 6 or m * n.sp[e] > 1500 or np.hypot(*(n.U[ix[0]] - n.U[ix[-1]])) > 0.8 * m * n.sp[e]: continue
+        q = n.U[ix]; D2 = np.hypot(q[:, None, 0] - q[None, :, 0], q[:, None, 1] - q[None, :, 1]); i, j = np.where(np.triu(D2 < n.W[e] + 2, 1))
+        for a, b in zip(i, j):
+            if (b - a) * n.sp[e] > 3 * n.W[e]: r += [k] * 2; c += [ix[a], ix[b]]; d += [8.0, -8.0]; k += 1
+    """two junctions so close that their corners touch share one slope"""
+    from scipy.spatial import cKDTree
+    kj = 0; JV = np.array(J)
+    for a, b in cKDTree(n.V[JV]).query_pairs(26.0):
+        for v, w_ in ((JV[a], JV[b]), (JV[b], JV[a])):
+            o = n.V[w_] - n.V[v]
+            if np.hypot(*o) > (rj[v] + rj[w_]) * 0.95 or any((int(e), int(f)) in sep for e, _x in n.inc[v] for f, _y in n.inc[w_] if e != f) or all(n.real[e] for e, _x in n.inc[v]) or all(n.real[e] for e, _x in n.inc[w_]): continue
+            x = 60.0; r += [k] * 4; c += [w_, v, jx[v], jx[v] + 1]; d += [x, -x, -x * o[0], -x * o[1]]; k += 1; kj += 1
+            r += [k] * 2; c += [JV[a], JV[b]]; d += [25.0, -25.0]; k += 1
+            x = 160.0 * (1 - np.hypot(*o) / (rj[v] + rj[w_]))
+            for q in (0, 1): r += [k] * 2; c += [jx[v] + q, jx[w_] + q]; d += [x, -x]; k += 1
+    """a road that only passes close by a junction, without joining it, runs in the junction's plane too"""
+    kn = 0; tr = cKDTree(n.U[n.NV:]); near = tr.query_ball_point(n.V[JV], rj[JV] * 1.6 + 1.5)
+    for v, pt in zip(JV, near):
+        inc = [int(e) for e, _x in n.inc[v]]
+        if all(n.real[e] for e in inc): continue
+        for a in pt:
+            a += n.NV; e = int(ptE[a])
+            if e in inc or n.real[e] or any((e, i) in sep for i in inc): continue
+            o = n.U[a] - n.V[v]; x = 70.0 * min(1.0, max(0.15, 1.6 - np.hypot(*o) / rj[v])); r += [k] * 4; c += [a, v, jx[v], jx[v] + 1]; d += [x, -x, -x * o[0], -x * o[1]]; k += 1; kn += 1
+    S = sp.csr_matrix((d, (r, c)), (max(k, 1), N)); log('level pairs', k, 'of them junctions', kj, 'passing points', kn)
+    pad = sp.csr_matrix((D.shape[0], N - n.NU)); D = sp.hstack([D, pad]).tocsr(); B2 = sp.hstack([B2, pad]).tocsr()
+    bs = np.sqrt((np.maximum(l[:, 0], 1) + np.maximum(l[:, 1], 1)) / 2); bl = np.where(cl <= 1, .0035, np.where(cl <= 4, .0055, .0085)); bw = np.zeros(len(I)); bt = np.zeros(len(I)); pw = np.ones(P.shape[0])
+    K0 = sp.diags(np.r_[w, np.zeros(N - n.NU)]) + D.T @ D + S.T @ S + reg.T @ reg; b0 = np.r_[w * g, np.zeros(N - n.NU)]
     """grade limits and bridge clearances, tightened over a few rounds"""
     sa = np.concatenate([ix[:-1] for ix in n.idx]); sb = np.concatenate([ix[1:] for ix in n.idx]); se = np.concatenate([np.full(len(ix) - 1, e) for e, ix in enumerate(n.idx)])
     sl = np.array(n.sp)[se]; lim = np.where(n.C[se] <= 1, .07, np.where(n.C[se] <= 3, .10, np.where(n.C[se] <= 5, .14, .19))); lim = np.where(n.real[se], .06, lim)
+    """hairpins and tight bends are laid nearly level, as real ones are"""
+    tight = []
+    for e in range(n.NE):
+        q = np.diff(n.U[n.idx[e]], axis=0); m = len(q); w = max(1, int(round(6.0 / n.sp[e]))); th = np.unwrap(np.arctan2(q[:, 1], q[:, 0]))
+        i = np.arange(m); tight.append(np.abs(th[np.minimum(m - 1, i + w)] - th[np.maximum(0, i - w)]))
+    tight = np.concatenate(tight); lim = np.where(tight > 1.0, np.minimum(lim, .05), lim); log('tight bends', int((tight > 1.0).sum()))
     gw = np.zeros(len(sa)); gt = np.zeros(len(sa)); cw = np.zeros(len(n.over)); lift = np.zeros(n.NU)
     def at(e, f):
         ix = n.idx[e]; u = f * (len(ix) - 1); i = min(int(u), len(ix) - 2); return ix[i], ix[i + 1], u - i
@@ -308,14 +444,17 @@ def heights(n, land):
             if cw[q]: rr += [q] * 4; cc += [i, j, i2, j2]; x = cw[q]; dd += [x * (1 - t), x * t, -x * (1 - t2), -x * t2]
         X = sp.csr_matrix((dd, (rr, cc)), (max(1, len(OV)), N))
         B = sp.csr_matrix((lbw, (np.arange(len(lowb)), lowb)), (len(lowb), N))
-        K = (K0 + G.T @ G + X.T @ X + B.T @ B).tocsc(); b = b0 + G.T @ (gw * gt) + X.T @ (cw * CLR) + B.T @ (lbw * lb)
+        PW = sp.diags(pw) @ P; BW = sp.diags(bw) @ B2
+        K = (K0 + G.T @ G + X.T @ X + B.T @ B + PW.T @ PW + BW.T @ BW).tocsc(); b = b0 + BW.T @ (bw * bt * bs) + G.T @ (gw * gt) + X.T @ (cw * CLR) + B.T @ (lbw * lb)
         h = solver(K)(b)
         dh = h[sb] - h[sa]; over = np.abs(dh) / sl > lim
         gw = np.where(over | (gw > 0), np.maximum(gw, 1.0) * np.where(over, 3, 1), 0); gw = np.minimum(gw, 400); gt = np.where(over | (gt != 0), np.sign(dh) * lim * sl * 0.97, 0)
+        cu = (B2 @ h) / bs; sharp = np.abs(cu) > bl; bw = np.where(sharp | (bw > 0), np.maximum(bw, 120.0) * np.where(sharp, 1.7, 1), 0); bw = np.minimum(bw, 9000); bt = np.where(sharp | (bt != 0), np.sign(cu) * bl * 0.95, 0)
+        off = np.abs(P @ h) / pd; pw = np.minimum(np.where(pn & (off > .03), pw * 1.5, pw), 12)
         clr = np.array([(h[i] * (1 - t) + h[j] * t) - (h[i2] * (1 - t2) + h[j2] * t2) for i, j, t, i2, j2, t2 in OV])
         bad = clr < CLR - 0.3; cw = np.where(bad | (cw > 0), np.maximum(cw, 4.0) * np.where(bad, 1.8, 1), 0)
         lo = h[lowb] < lb - .1; lbw = np.where(lo | (lbw > 0), np.maximum(lbw, 1.0) * np.where(lo, 2, 1), 0)
-        log('heights round %d: %d over grade (worst %.0f%%), %d low bridges (worst %.1f m)' % (it, over.sum(), 100 * (np.abs(dh) / sl).max(), bad.sum(), clr.min()))
+        log('heights round %d: %d over grade (worst %.0f%%), %d low bridges (worst %.1f m), %d sharp (worst %.3f), %d off their junction plane (worst %.2f m)' % (it, over.sum(), 100 * (np.abs(dh) / sl).max(), bad.sum(), clr.min(), sharp.sum(), np.abs(cu).max(), (pn & (off > .03)).sum(), off[pn].max()))
     q = np.argsort(-np.abs(dh) / sl)[:12]; log('steepest left', [(int(n.C[se[i]]), n.U[sa[i]].round().tolist(), round(float(abs(dh[i]) / sl[i]), 2), int(n.real[se[i]])) for i in q])
     n.H = h[:n.NU]; n.grad = np.zeros((n.NV, 2)); n.grad[J] = h[n.NU:].reshape(-1, 2); n.rj = rj
     n.PH = []
@@ -412,13 +551,26 @@ def end_disc(v):
     return o.buffer(ws[1], quad_segs=5)
 
 
+def grow(g, d, **kw):
+    """buffer, checked: now and then the mitred kind loses whole polygons, so its size is compared with what it must be"""
+    if g.is_empty: return g
+    A, P = g.area, g.length
+    def ok(b): return b.is_valid and (b.area >= A if d > 0 else b.area >= A + d * P * 1.15 - 2)
+    b = g.buffer(d, **kw)
+    if ok(b): return b
+    for f in (lambda: shapely.set_precision(g, 0.01).buffer(d, **kw), lambda: g.simplify(0.02).buffer(d, **kw), lambda: unary_union([q.buffer(d, **kw) for q in polys(g)]), lambda: g.buffer(d, quad_segs=6), lambda: g.simplify(0.05).buffer(d, quad_segs=4)):
+        c = f()
+        if ok(c): return c
+    return g.buffer(0)
+
+
 def tile_job(k):
     n = NET; ix, iz = k % 240, k // 240; x0, z0 = -HALF + ix * 256, -HALF + iz * 256; T = box(x0, z0, x0 + 256, z0 + 256); M = T.buffer(45, join_style='mitre')
     E = [e for e in n.stree.query(M)]
-    gr = [n.strips[e] for e in E if not n.real[e]]; br = [n.strips[e] for e in E if n.real[e]]
+    gr = [n.strips[e] for e in E if not n.real[e]]; br = [[n.strips[e] for e in E if n.real[e] and n.lev[e] == k_] for k_ in range(3)]
     J = n.ptree.query(M); gr += [n.patches[i] for i in J]
     U = unary_union(gr) if gr else Polygon()
-    if not U.is_empty: U = U.buffer(1.2, join_style='mitre', mitre_limit=2).buffer(-1.2, join_style='mitre', mitre_limit=2).buffer(-0.4, join_style='mitre', mitre_limit=2).buffer(0.4, join_style='mitre', mitre_limit=2)
+    for d in (1.2, -1.2, -0.4, 0.4): U = grow(U, d, join_style='mitre', mitre_limit=2)
     isl = []
     keep = []
     for p in polys(U):
@@ -434,7 +586,7 @@ def tile_job(k):
     sw = [e for e in E if n.sw[e] and not n.real[e]]
     if sw:
         Z = [n.swz[e] for e in sw] + [n.pzone[i] for i in J if n.pzone[i] is not None]
-        S = U.buffer(SWW, quad_segs=6).intersection(unary_union(Z)).difference(U)
+        S = grow(U, SWW, quad_segs=6).intersection(unary_union(Z)).difference(U)
         gap = U.buffer(2.6, quad_segs=3).buffer(-2.6, quad_segs=3).difference(U).buffer(-0.3).buffer(0.3, join_style='mitre')
         near = unary_union([n.ls[e].buffer(25) for e in sw])
         I = unary_union([q for q in polys(gap) if q.area > 6 and q.intersects(near) and q.buffer(0.4).intersection(U).area > 0.3 * q.buffer(0.4).difference(q).area])
@@ -457,9 +609,10 @@ def tile_job(k):
     for g in (U, S, I): shapely.prepare(g)
     ln = [l for l in (l.intersection(T) for l in ln) if not l.is_empty]
     if ln: faces(ln, [(0, U), (2, I), (1, S), (4, None)], 0)
-    if br:
-        B = unary_union(br); shapely.prepare(B); b = [l for l in (q.boundary.intersection(T) for q in polys(B.intersection(Tb))) if not l.is_empty]
-        if b: faces(b, [(5, B)], 1)
+    for k_, bk in enumerate(br):
+        if not bk: continue
+        B = grow(grow(unary_union(bk), .3, join_style='mitre', mitre_limit=2), -.3, join_style='mitre', mitre_limit=2); shapely.prepare(B); b = [l for l in (q.boundary.intersection(T) for q in polys(B.intersection(Tb))) if not l.is_empty]
+        if b: faces(b, [(5 + k_, B)], 1)
     res = []
     for code, f in out:
         rings = []
@@ -480,7 +633,11 @@ def surface(n):
     ring = np.array(ring, dtype=object); ring = np.where(shapely.is_valid(ring), ring, shapely.buffer(ring, 0)); n.bld = ring; n.btree = STRtree(ring); log('buildings', len(ring))
     n.ls = [LineString(p) for p in n.L]; n.tree = STRtree(n.ls)
     n.T = [thin(p, n.HW[e]) for e, p in enumerate(n.L)]
-    n.strips = [strip(*t) for t in n.T]; n.stree = STRtree(n.strips)
+    n.strips = [strip(*t) for t in n.T]
+    for e in np.where(n.real)[0]:                # a deck laps 0.4 m over what it joins, so no sliver of ground shows at the joint
+        p, hw = n.T[e]; a, b = p[0] - p[1], p[-1] - p[-2]
+        q = p.copy(); q[0] += a / np.hypot(*a) * .4; q[-1] += b / np.hypot(*b) * .4; n.strips[e] = strip(q, hw)
+    n.stree = STRtree(n.strips)
     """a one-way carriageway with its twin close on the driver's right has no footpath on that side"""
     n.side = np.where(n.sw > 0, 3, 0)
     for e in range(n.NE):
@@ -551,32 +708,38 @@ def main():
     src, o1, o2 = sys.argv[1:4]; keep = os.environ.get('KEEP')      # KEEP=file saves the fit, so only the surface is redone next time
     if keep and os.path.exists(keep): n = pickle.load(open(keep, 'rb'))
     else:
-        land = Land(); n = read_net(src); log('read', n.NE, 'roads')
+        land = Land(); n = read_net(src); log('read', n.NE, 'roads'); long_bridges(n)
         n.sw = footpaths(n); log('footpath streets', int(n.sw.sum())); through(n); grid(n); curves(n); log('curves'); bridge_kinds(n, land); heights(n, land); widths(n); n.tree = n.ls = None
         if keep: pickle.dump(n, open(keep, 'wb'))
-    surface(n)
-    tr = trims(n); log('trims')
+    """the surface depends on the shape of the roads only, so with KEEP it is reused when just the heights have changed"""
+    import hashlib
+    key = hashlib.md5(b''.join(np.ascontiguousarray(a).tobytes() for a in (np.vstack(n.L).round(3), np.concatenate(n.HW), n.real, n.lev, n.sw, n.A, n.B, n.F))).hexdigest() + str(os.environ.get('TILES'))
+    old = pickle.load(open(keep + '.surf', 'rb')) if keep and os.path.exists(keep + '.surf') else {}
+    if old.get('key') == key: n.tiles, n.side, tr, n.bld, n.btree = old['tiles'], old['side'], old['tr'], old['bld'], STRtree(old['bld']); log('surface unchanged')
+    else:
+        surface(n); tr = trims(n); log('trims')
+        if keep: pickle.dump({'key': key, 'tiles': n.tiles, 'side': n.side, 'tr': tr, 'bld': n.bld}, open(keep + '.surf', 'wb'))
     """drop buildings that stand on the road"""
     off = set()
     for k, res in n.tiles:
         x0, z0 = -HALF + (k % 240) * 256, -HALF + (k // 240) * 256
         for code, rings in res:
-            if code not in (0, 5): continue
+            if code in (1, 2, 4): continue
             g = Polygon(rings[0] / 100 + [x0, z0], [r / 100 + [x0, z0] for r in rings[1:]])
             if not g.is_valid: g = g.buffer(0)
             for i in n.btree.query(g, predicate='intersects'):
                 if n.bld[i].intersection(g).area > 0.6: off.add(int(i))
     log('buildings on a road, left out:', len(off))
-    s = n.s; NP = np.array([len(p) for p in n.L], 'u2'); P0 = np.r_[0, (NP.astype(int) - 1).cumsum()[:-1]].astype('u4'); q = [np.round(p * 100).astype(int) for p in n.L]
+    s = n.s; o = np.array(n.par0); NP = np.array([len(p) for p in n.L], 'u2'); P0 = np.r_[0, (NP.astype(int) - 1).cumsum()[:-1]].astype('u4'); q = [np.round(p * 100).astype(int) for p in n.L]
     for e in range(n.NE): q[e][0] = np.round(n.V[n.A[e]] * 100); q[e][-1] = np.round(n.V[n.B[e]] * 100)
-    D = np.concatenate([np.diff(p, axis=0) for p in q]); hq = [np.round(np.maximum(h, 0) * 50).astype(int) for h in n.PH]
-    for e in range(n.NE): hq[e][0] = round(max(0, n.H[n.A[e]]) * 50); hq[e][-1] = round(max(0, n.H[n.B[e]]) * 50)
+    D = np.concatenate([np.diff(p, axis=0) for p in q]); hq = [np.round(np.maximum(h, 0) * 200).astype(int) for h in n.PH]
+    for e in range(n.NE): hq[e][0] = round(max(0, n.H[n.A[e]]) * 200); hq[e][-1] = round(max(0, n.H[n.B[e]]) * 200)
     F = (n.F & ~2) | np.where(n.real, 2, 0)
-    secs = [('A', s['A']), ('B', s['B']), ('P0', P0), ('X0', np.array([p[0, 0] for p in q], 'i4')), ('Z0', np.array([p[0, 1] for p in q], 'i4')),
-            ('DX', D[:, 0].astype('i2')), ('DZ', D[:, 1].astype('i2')), ('NP', NP), ('NM', s['NM']), ('W', s['W']), ('C', s['C']), ('F', F.astype('u1')), ('S', s['S']), ('SG', s['SG']), ('TR', s['TR']),
-            ('H0', np.array([h[0] for h in hq], 'u2')), ('DH', np.concatenate([np.diff(h) for h in hq]).astype('i2')), ('SW', n.side.astype('u1')), ('TM', np.round(tr * 4).astype('u1').ravel()),
+    secs = [('A', n.A.astype(s['A'].dtype)), ('B', n.B.astype(s['B'].dtype)), ('P0', P0), ('X0', np.array([p[0, 0] for p in q], 'i4')), ('Z0', np.array([p[0, 1] for p in q], 'i4')),
+            ('DX', D[:, 0].astype('i2')), ('DZ', D[:, 1].astype('i2')), ('NP', NP), ('NM', s['NM'][o]), ('W', s['W'][o]), ('C', s['C'][o]), ('F', F.astype('u1')), ('S', s['S'][o]), ('SG', s['SG']), ('TR', s['TR']),
+            ('H0', np.array([h[0] for h in hq], 'i4')), ('DH', np.concatenate([np.diff(h) for h in hq]).astype('i2')), ('SW', n.side.astype('u1')), ('DL', n.lev.astype('u1')), ('TM', np.round(tr * 4).astype('u1').ravel()),
             ('GX', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 0].copy()), ('GZ', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 1].copy())]
-    save(o1, secs, {k: v for k, v in n.hdr.items() if k != 'sec'} | {'M': int(len(D)), 'v': 13})
+    save(o1, secs, {k: v for k, v in n.hdr.items() if k != 'sec'} | {'E': n.NE, 'V': n.NV, 'M': int(len(D)), 'v': 13})
     """tiles: per face a class, its rings, and each ring's points as steps"""
     TK, TF, FC, FR, RN, XS, ZS = [], [], [], [], [], [], []
     for k, res in n.tiles:

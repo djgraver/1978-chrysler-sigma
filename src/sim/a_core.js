@@ -191,12 +191,12 @@
   var SIGRAW, TREERAW;
   /* v13: roads.txt holds the finished network: smooth centrelines (cm) and their heights (2 cm steps), which sides have a
      footpath, how far each end's kerb returns reach, and the slope of every junction. See tools/roads13.py. */
-  var ETR, VGX, VGZ, VJR;                                  /* per edge end: start of the plain road, metres; per junction: slope, flat radius */
+  var ETR, VGX, VGZ, VJR, VJO, PM, PT;                                  /* per edge end: start of the plain road, metres; per junction: slope, flat radius */
   function parseRoads(buf) {
     var hdr = unpack(buf);
     NE = hdr.E; NV = hdr.V; NAMES = hdr.names;
     EA = hdr.get('A'); EB = hdr.get('B');
-    var X0 = hdr.get('X0'), Z0 = hdr.get('Z0'), DX = hdr.get('DX'), DZ = hdr.get('DZ'), NP = hdr.get('NP'), H0 = hdr.get('H0'), DH = hdr.get('DH'), TM = hdr.get('TM'), GX = hdr.get('GX'), GZ = hdr.get('GZ');
+    var X0 = hdr.get('X0'), Z0 = hdr.get('Z0'), DX = hdr.get('DX'), DZ = hdr.get('DZ'), NP = hdr.get('NP'), H0 = hdr.get('H0'), DH = hdr.get('DH'), TM = hdr.get('TM'), DL = hdr.get('DL'), GX = hdr.get('GX'), GZ = hdr.get('GZ');
     ENM = hdr.get('NM'); EW = new Float32Array(NE); ECL = hdr.get('C'); EF = hdr.get('F'); ESP = hdr.get('S'); ESW = hdr.get('SW');
     SIGRAW = hdr.get('SG'); TREERAW = hdr.get('TR');
     var W = hdr.get('W'), e, j, total = DX.length + NE, i;
@@ -210,10 +210,10 @@
     var p = 0, k = 0;
     for (e = 0; e < NE; e++) {
       EW[e] = W[e] / 10; ES[e] = p;
-      var xc = X0[e], zc = Z0[e], hc = H0[e], len = 0, br = (EF[e] & 2) ? 1 : 0;
+      var xc = X0[e], zc = Z0[e], hc = H0[e], len = 0, br = (EF[e] & 2) ? 1 + DL[e] : 0;      /* 0 on the ground, else which deck level */
       for (j = 0; j < NP[e]; j++) {
         if (j) { xc += DX[k]; zc += DZ[k]; hc += DH[k]; len += Math.hypot(DX[k], DZ[k]) / 100; k++; }
-        PX[p] = xc / 100; PZ[p] = zc / 100; PH[p] = hc / 50; PL[p] = len; PE[p] = e; PB[p] = br; p++;
+        PX[p] = xc / 100; PZ[p] = zc / 100; PH[p] = hc / 200; PL[p] = len; PE[p] = e; PB[p] = br; p++;
       }
       var a0 = ES[e], b0 = p - 1;
       VX[EA[e]] = PX[a0]; VZ[EA[e]] = PZ[a0]; VH[EA[e]] = PH[a0]; VX[EB[e]] = PX[b0]; VZ[EB[e]] = PZ[b0]; VH[EB[e]] = PH[b0];
@@ -238,6 +238,44 @@
       for (i = VAS[v]; i < VAS[v + 1]; i++) if (!(EF[VAI[i] >> 1] & 2)) ground = true;
       VJR[v] = dg0 >= 2 && ground ? VR[v] + (dg0 > 2 ? 4.5 : 1.0) : 0;
     }
+    /* the slope of the road at each point: with it a street's height is a smooth curve and not a chain of straight ramps */
+    PM = new Float32Array(total);
+    for (e = 0; e < NE; e++) {
+      a = ES[e]; b = ES[e + 1] - 1;
+      for (i = a; i <= b; i++) {
+        var la = i > a ? Math.max(0.05, PL[i] - PL[i - 1]) : 0, lb = i < b ? Math.max(0.05, PL[i + 1] - PL[i]) : 0, sa = la ? (PH[i] - PH[i - 1]) / la : 0, sb = lb ? (PH[i + 1] - PH[i]) / lb : 0;
+        PM[i] = !la ? sb : !lb ? sa : (sa * lb + sb * la) / (la + lb);
+        v = i === a ? EA[e] : i === b ? EB[e] : -1;
+        if (v >= 0 && VJR[v] > 0 && !PB[i]) { var j0 = i === a ? a : b - 1, ll = Math.max(0.05, PL[j0 + 1] - PL[j0]); PM[i] = (VGX[v] * (PX[j0 + 1] - PX[j0]) + VGZ[v] * (PZ[j0 + 1] - PZ[j0])) / ll; }
+      }
+    }
+    /* how far out a junction's plane still counts: further where a street leaves it at another slope, so the change is always gentle */
+    VJO = new Float32Array(NV);
+    for (v = 0; v < NV; v++) {
+      if (!(VJR[v] > 0)) continue;
+      var off = 0;
+      for (i = VAS[v]; i < VAS[v + 1]; i++) {
+        var ge = VAI[i] >> 1, gb = VAI[i] & 1; if (EF[ge] & 2) continue;
+        var ga = ES[ge], gz1 = ES[ge + 1] - 1, gl = PL[gz1];
+        for (var pr = 1; pr <= 2; pr += 0.5) {
+          var gs = Math.min(gl * 0.5, VJR[v] * pr), gi = ga; if (gb) gs = gl - gs;
+          while (gi < gz1 - 1 && PL[gi + 1] < gs) gi++;
+          var gt = (gs - PL[gi]) / ((PL[gi + 1] - PL[gi]) || 1), gx = PX[gi] + (PX[gi + 1] - PX[gi]) * gt - VX[v], gz = PZ[gi] + (PZ[gi + 1] - PZ[gi]) * gt - VZ[v];
+          off = Math.max(off, Math.abs(VH[v] + VGX[v] * gx + VGZ[v] * gz - hAt(gi, gt)) / pr);
+        }
+      }
+      VJO[v] = VJR[v] + clamp(Math.sqrt(480 * off), VJR[v] * 0.8, 18);
+    }
+    /* the lean of each street towards the slope of the junctions at its ends, eased in over the last stretch of the road */
+    PT = new Float32Array(total);
+    for (e = 0; e < NE; e++) {
+      if (EF[e] & 2) continue;
+      a = ES[e]; b = ES[e + 1] - 1; var va = EA[e], vb = EB[e], Lf = PL[b];
+      for (i = a; i <= b; i++) {
+        var fa = VJR[va] > 0 ? 1 - sstep(VJR[va], VJR[va] + 24, PL[i]) : 0, fb = VJR[vb] > 0 ? 1 - sstep(VJR[vb], VJR[vb] + 24, Lf - PL[i]) : 0, fs = Math.max(1, fa + fb);
+        PT[i] = (fa * (VGX[va] * PNX[i] + VGZ[va] * PNZ[i]) + fb * (VGX[vb] * PNX[i] + VGZ[vb] * PNZ[i])) / fs;
+      }
+    }
     /* how far footpaths stop short of a junction */
     for (v = 0; v < NV; v++) {
       var dg = VAS[v + 1] - VAS[v];
@@ -247,6 +285,11 @@
       VTRIM[v] = w1 / 2 + SWW + 2.5;
       VR[v] = Math.max(VR[v], w2 / 2 + 1.2);
     }
+  }
+  /* road height at fraction t of span i */
+  function hAt(i, t) {
+    var l = PL[i + 1] - PL[i], a = PH[i], d = PH[i + 1] - a, m0 = PM[i] * l, m1 = PM[i + 1] * l;
+    return a + t * (m0 + t * (3 * d - 2 * m0 - m1 + t * (m0 + m1 - 2 * d)));
   }
   function buildIndex() {
     var cnt = new Uint32Array(GN * GN + 1), e, i, pass;
@@ -286,7 +329,7 @@
         if (d2 < best) { best = d2; Q.i = i; Q.t = t; found = true; }
       }
     }
-    if (found) { Q.d = Math.sqrt(best); Q.e = PE[Q.i]; Q.h = PH[Q.i] + (PH[Q.i + 1] - PH[Q.i]) * Q.t; }
+    if (found) { Q.d = Math.sqrt(best); Q.e = PE[Q.i]; Q.h = hAt(Q.i, Q.t); }
     return found;
   }
   /* flat forecourts (fuel stations): ground inside a pad is levelled to it, blending out over 8 m */
