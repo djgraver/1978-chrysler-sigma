@@ -577,7 +577,7 @@
       if (sig) {
         var grp = sig.groupOf.get(e * 2 + (o.dir > 0 ? 1 : 0));
         if (grp !== undefined) {
-          var stt = sigState(sig, grp, simTime), stopAt = toEnd - (VR[vEnd] + 5);
+          var stt = sigState(sig, grp, simTime), stopAt = toEnd - (ETR[e * 2 + (o.dir > 0 ? 1 : 0)] + 4.6 + T.L / 2);
           if (stt === 0 || (stt === 1 && stopAt > 6)) { red = true; if (stopAt > -1) target = Math.min(target, Math.max(0, stopAt) * 0.45); }
         }
       }
@@ -643,7 +643,7 @@
       }
       sl = PL[o.i + 1] - PL[o.i] || 1;
       var t = clamp(o.t / sl, 0, 1);
-      o.y = PH[o.i] + (PH[o.i + 1] - PH[o.i]) * t + 0.02;
+      o.y = PH[o.i] + (PH[o.i + 1] - PH[o.i]) * t + 0.01;
       var pt = Math.atan2((PH[o.i + 1] - PH[o.i]) * o.dir, sl) + clamp(-(target - o.v) * 0.004, -0.02, 0.02);
       o.pitch += (pt - o.pitch) * Math.min(1, dt * 5);
     }

@@ -80,7 +80,7 @@
       var F = frameAt(rp, s[0], s[1]);
       if (Math.hypot(F.jx - VX[EA[F.e]], F.jz - VZ[EA[F.e]]) < VTRIM[EA[F.e]] + 2 || Math.hypot(F.jx - VX[EB[F.e]], F.jz - VZ[EB[F.e]]) < VTRIM[EB[F.e]] + 2) return;
       var back = F.hw + (ESW[F.e] ? -0.15 : 1.2), shelter = ESW[F.e] && hash(idx, 3, 1) < 0.5;
-      var st = { x: F.jx + F.nx * (back - 1.5), z: F.jz + F.nz * (back - 1.5), y: F.h + (ESW[F.e] ? KERB : 0.05), fx: -F.nx, fz: -F.nz, tx: F.tx, tz: F.tz,
+      var st = { x: F.jx + F.nx * (back - 1.5), z: F.jz + F.nz * (back - 1.5), y: groundTop(F.jx + F.nx * (back - 1.5), F.jz + F.nz * (back - 1.5)) + (ESW[F.e] ? 0 : 0.03), fx: -F.nx, fz: -F.nz, tx: F.tx, tz: F.tz,
                  bx: F.jx + F.nx * back, bz: F.jz + F.nz * back, px: F.jx + F.nx * (EW[F.e] / 2 + 0.45) + F.tx * 2.6, pz: F.jz + F.nz * (EW[F.e] / 2 + 0.45) + F.tz * 2.6, shelter: shelter, th: Math.atan2(-F.tz, F.tx) };
       if (STOPS_ALL.some(function (o) { return Math.abs(o.x - st.x) < 6 && Math.abs(o.z - st.z) < 6; })) return;
       if (inPad(st.x, st.z, 2)) return;

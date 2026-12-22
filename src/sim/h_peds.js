@@ -122,7 +122,7 @@
       if ((pedOnEdge.get(e) || 0) >= Math.max(2, (PL[ES[e + 1] - 1] - PL[ES[e]]) / 14)) continue;
       var u = urbanAt(PX[i], PZ[i]);
       if (Math.random() > 0.12 + 1.6 * u) continue;
-      p.i = i; p.t = Math.random() * (PL[i + 1] - PL[i]); p.dir = Math.random() < 0.5 ? 1 : -1; p.side = Math.random() < 0.5 ? 1 : -1;
+      p.i = i; p.t = Math.random() * (PL[i + 1] - PL[i]); p.dir = Math.random() < 0.5 ? 1 : -1; p.side = ESW[e] === 3 ? (Math.random() < 0.5 ? 1 : -1) : ESW[e] === 1 ? 1 : -1;
       p.v = 1.05 + Math.random() * 0.6; p.stop = null; p.wait = 0; p.dodge = 0; p.dodgeV = 0;
       pedPos(p);
       if (onCarriageway(p.x, p.z, -1, 0.4)) continue;
@@ -138,8 +138,7 @@
     var nx = PNX[i] + (PNX[i + 1] - PNX[i]) * t, nz = PNZ[i] + (PNZ[i + 1] - PNZ[i]) * t;
     var jx = PX[i] + (PX[i + 1] - PX[i]) * t, jz = PZ[i] + (PZ[i + 1] - PZ[i]) * t;
     p.x = jx + nx * off; p.z = jz + nz * off;
-    var nearJ = Math.hypot(jx - VX[EA[e]], jz - VZ[EA[e]]) < VTRIM[EA[e]] || Math.hypot(jx - VX[EB[e]], jz - VZ[EB[e]]) < VTRIM[EB[e]];
-    p.y = PH[i] + (PH[i + 1] - PH[i]) * t + (nearJ ? 0.03 : KERB);
+    p.y = PH[i] + (PH[i + 1] - PH[i]) * t + (codeAt(p.rx || p.x, p.rz || p.z) === ROAD ? 0.0 : KERB);
   }
   function pedNext(p, v, from) {
     var opts = [];
@@ -149,6 +148,7 @@
     if (pick & 1) { p.i = ES[f2 + 1] - 2; p.t = PL[p.i + 1] - PL[p.i]; p.dir = -1; } else { p.i = ES[f2]; p.t = 0; p.dir = 1; }
     if (f2 === from) p.dir = -p.dir;
     if (Math.random() < 0.3) p.side = -p.side;   /* cross the road at the corner */
+    if (!(ESW[f2] & (p.side > 0 ? 1 : 2))) p.side = -p.side;
     return true;
   }
   var pedTmpCol = new THREE.Color(), pedOnEdge = new Map();

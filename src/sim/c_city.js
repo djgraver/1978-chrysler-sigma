@@ -13,19 +13,10 @@
     BLD.BO = new Uint32Array(h.N + 1);
     for (var i = 0; i < h.N; i++) BLD.BO[i + 1] = BLD.BO[i] + BLD.BN[i] * 2;
     BLD.ROOF = h.ROOF.map(C); BLD.WALL = h.WALL.map(C);
-    /* v8: a footprint that reaches onto a carriageway (the roads were straightened and tidied) is left out,
+    /* a footprint that reaches onto the road surface (listed in surface.txt) is left out,
        both from the scene and from collisions */
     BLD.OFF = new Uint8Array(h.N);
-    for (var t0 = 0; t0 < 240 * 240; t0++) {
-      var ox0 = -HALF + (t0 % 240) * 256, oz0 = -HALF + ((t0 / 240) | 0) * 256;
-      for (var b0 = BLD.TS[t0]; b0 < BLD.TS[t0 + 1]; b0++) {
-        var n0 = BLD.BN[b0], o0 = BLD.BO[b0];
-        for (var k0 = 0; k0 < n0; k0++) {
-          var k1 = (k0 + 1) % n0, xa = ox0 + BLD.V[o0 + k0 * 2] / 10, za = oz0 + BLD.V[o0 + k0 * 2 + 1] / 10, xb = ox0 + BLD.V[o0 + k1 * 2] / 10, zb = oz0 + BLD.V[o0 + k1 * 2 + 1] / 10;
-          if (onCarriageway(xa, za, -1, -0.3) || onCarriageway((xa + xb) / 2, (za + zb) / 2, -1, -0.3)) { BLD.OFF[b0] = 1; break; }
-        }
-      }
-    }
+    for (var q0 = 0; q0 < SRF.OFF.length; q0++) BLD.OFF[SRF.OFF[q0]] = 1;
     /* how much of each 256 m square is under roofs, smoothed: the dense centre gets paved ground */
     var raw = new Float32Array(240 * 240);
     for (var t = 0; t < 240 * 240; t++) for (var b = BLD.TS[t]; b < BLD.TS[t + 1]; b++) {
@@ -280,7 +271,7 @@
             for (k = 0; k < segs; k++) {
               var s0 = mn + (mx - mn) * k / segs, s1 = mn + (mx - mn) * (k + 1) / segs;
               var fx0 = road.x + road.tx * s0 + nX * dOff, fz0 = road.z + road.tz * s0 + nZ * dOff, fx1 = road.x + road.tx * s1 + nX * dOff, fz1 = road.z + road.tz * s1 + nZ * dOff;
-              if (onCarriageway(fx0, fz0, -1, 0.8) || onCarriageway(fx1, fz1, -1, 0.8) || onCarriageway((fx0 + fx1) / 2, (fz0 + fz1) / 2, -1, 0.8)) continue;
+              if (onRoadArea(fx0, fz0, 0.1) || onRoadArea(fx1, fz1, 0.1) || onRoadArea((fx0 + fx1) / 2, (fz0 + fz1) / 2, 0.1)) continue;
               var h0 = terrainH(fx0, fz0, 4), h1 = terrainH(fx1, fz1, 4);
               quadW(fx0, fz0, fx1, fz1, h0 - 0.1, h1 - 0.1, h0 + fh, h1 + fh, s0, s1, h0, fcol, ft * 10, 0, h1);
               if (ft === 1) { boxB(fx0, fz0, road.tx, road.tz, 0.2, 0.2, h0 - 0.1, h0 + fh + 0.15, fcol, 10); }
@@ -440,11 +431,12 @@
             var s0 = Math.ceil(PL[si] / 17) * 17;
             if (s0 >= PL[si + 1] || hash(e, s0, 6) > 0.55 || Math.abs(((s0 + 19) % 38) - 19) < 5) continue;
             var f = (s0 - PL[si]) / ((PL[si + 1] - PL[si]) || 1), side = hash(e, s0, 7) < 0.5 ? 1 : -1, off = EW[e] / 2 + SWW - 0.55;
+            if (!(ESW[e] & (side > 0 ? 1 : 2))) side = -side;
             var sx = PX[si] + (PX[si + 1] - PX[si]) * f + PNX[si] * off * side, sz = PZ[si] + (PZ[si + 1] - PZ[si]) * f + PNZ[si] * off * side;
             if (sx < x0 || sz < z0 || sx >= x0 + 256 || sz >= z0 + 256) continue;
             if (Math.hypot(sx - VX[EA[e]], sz - VZ[EA[e]]) < VTRIM[EA[e]] + 2 || Math.hypot(sx - VX[EB[e]], sz - VZ[EB[e]]) < VTRIM[EB[e]] + 2) continue;
-            if (onCarriageway(sx, sz, e, 0.4) || inPad(sx, sz, 3)) continue;
-            L[1].push(sx, PH[si] + KERB - 0.2, sz, 0.7 + hash(e, s0, 8) * 0.3, hash(e, s0, 9) * 6.283);
+            if (codeAt(sx, sz) !== PATH || onCarriageway(sx, sz, e, 0.4) || inPad(sx, sz, 3)) continue;
+            L[1].push(sx, groundTop(sx, sz) - 0.2, sz, 0.7 + hash(e, s0, 8) * 0.3, hash(e, s0, 9) * 6.283);
           }
         }
       }
@@ -543,9 +535,9 @@
     list.forEach(function (sig) {
       sig.heads = [];
       sig.appr.forEach(function (ap) {
-        var w = EW[ap.e] / 2, setb = sig.crossing ? 0 : VR[sig.v] + 2.2, sideOff = w + (ESW[ap.e] ? SWW * 0.55 : 1.4);
+        var w = EW[ap.e] / 2, setb = sig.crossing ? 0 : ETR[ap.e * 2 + ap.end] + 1.0, sideOff = w + (ESW[ap.e] ? SWW * 0.55 : 1.4);
         var bx = (ap.at ? ap.at[0] : sig.x) - ap.dx * setb + ap.dz * sideOff, bz = (ap.at ? ap.at[1] : sig.z) - ap.dz * setb - ap.dx * sideOff;
-        var by = (sig.crossing ? sig.y : VH[sig.v]) + (ESW[ap.e] ? KERB : 0) - 0.1;
+        var by = groundTop(bx, bz) - 0.1;
         box(bp, bc, bn, bi, bx, bz, ap.dx, ap.dz, 0.07, 0.07, by, by + 3.6, cSigPole, cSigPole);
         box(bp, bc, bn, bi, bx - ap.dx * 0.12, bz - ap.dz * 0.12, ap.dx, ap.dz, 0.12, 0.2, by + 2.7, by + 3.75, cSigHead, cSigHead);
         box(bp, bc, bn, bi, bx - ap.dx * 0.02, bz - ap.dz * 0.02, ap.dx, ap.dz, 0.02, 0.3, by + 2.6, by + 3.85, cSigBack, cSigBack);
@@ -559,14 +551,13 @@
         sig.heads.push(head);
         /* painted lines: two pedestrian crossing lines across the road and a stop line across the approaching lane */
         var cx0 = ap.at ? ap.at[0] : sig.x, cz0 = ap.at ? ap.at[1] : sig.z, lx = ap.dz, lz = -ap.dx, two = !(EF[ap.e] & 1);
-        var d0 = sig.crossing ? -1.6 : VR[sig.v] + 0.6;
+        var d0 = sig.crossing ? -1.6 : ETR[ap.e * 2 + ap.end] + 0.2;
         var lines = [[d0, -w + 0.3, w - 0.3, 0.3], [d0 + 2.8, -w + 0.3, w - 0.3, 0.3], [d0 + 3.6, two ? 0.1 : -w + 0.3, w - 0.3, 0.45]];
         if (sig.crossing) lines.push([-d0 - 2.8, -w + 0.3, w - 0.3, 0.3]);
         lines.forEach(function (ln) {
-          var mx = cx0 - ap.dx * ln[0], mz = cz0 - ap.dz * ln[0], my = nearRoad(mx, mz, 12, 0) ? Q.h + 0.025 : VH[Math.max(0, sig.v)] + 0.025;
+          var mx = cx0 - ap.dx * ln[0], mz = cz0 - ap.dz * ln[0];
           var hl = ln[3] / 2, a = ln[1], c = ln[2], k = mk.length / 3;
-          mk.push(mx + lx * a - ap.dx * hl, my, mz + lz * a - ap.dz * hl, mx + lx * c - ap.dx * hl, my, mz + lz * c - ap.dz * hl,
-                  mx + lx * c + ap.dx * hl, my, mz + lz * c + ap.dz * hl, mx + lx * a + ap.dx * hl, my, mz + lz * a + ap.dz * hl);
+          [[a, -hl], [c, -hl], [c, hl], [a, hl]].forEach(function (p) { var qx = mx + lx * p[0] + ap.dx * p[1], qz = mz + lz * p[0] + ap.dz * p[1]; roadField(qx, qz, false); mk.push(qx, FL.h + 0.02, qz); });
           mki.push(k, k + 2, k + 1, k, k + 3, k + 2);
         });
       });

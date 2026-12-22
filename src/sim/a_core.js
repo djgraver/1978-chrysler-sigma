@@ -23,18 +23,23 @@
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   var GL2 = renderer.capabilities.isWebGL2;
-  var rtMain, rtGlow;
+  var rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, DEPTH_OK = false;
   function makeTargets(w, h) {
-    if (rtMain) { rtMain.dispose(); rtGlow.dispose(); }
+    if (rtMain) [rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB].forEach(function (r) { if (r) r.dispose(); });
     var pw = Math.max(2, Math.round(w * DPR)), ph = Math.max(2, Math.round(h * DPR));
     if (GL2 && THREE.WebGLMultisampleRenderTarget) {
       rtMain = new THREE.WebGLMultisampleRenderTarget(pw, ph, { type: THREE.HalfFloatType, format: THREE.RGBAFormat });
       rtMain.samples = 4;
+      /* the depth of the scene, resolved with the picture, for the soft shading in corners */
+      rtMain.depthTexture = new THREE.DepthTexture(pw, ph, THREE.UnsignedIntType); DEPTH_OK = true;
     } else {
       rtMain = new THREE.WebGLRenderTarget(pw, ph, { type: THREE.UnsignedByteType });
       rtMain.texture.encoding = THREE.sRGBEncoding;
     }
-    rtGlow = new THREE.WebGLRenderTarget(Math.max(2, pw >> 2), Math.max(2, ph >> 2), { type: GL2 ? THREE.HalfFloatType : THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    function small(d, type) { return new THREE.WebGLRenderTarget(Math.max(2, Math.round(pw / d)), Math.max(2, Math.round(ph / d)), { type: type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }); }
+    var hf = GL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    rtGlow = small(4, hf); rtGlowB = small(4, hf); rtHalo = small(16, hf); rtHaloB = small(16, hf);
+    if (DEPTH_OK) { rtAO = small(2, THREE.UnsignedByteType); rtAOB = small(2, THREE.UnsignedByteType); }
   }
   var LINEAR_RT = GL2 && !!THREE.WebGLMultisampleRenderTarget;
   var scene = new THREE.Scene();
@@ -184,40 +189,40 @@
   var GC = 64, GN = 960, CS, CI;
   var SPACING = 8, SWW = 2.2, KERB = 0.13;
   var SIGRAW, TREERAW;
+  /* v13: roads.txt holds the finished network: smooth centrelines (cm) and their heights (2 cm steps), which sides have a
+     footpath, how far each end's kerb returns reach, and the slope of every junction. See tools/roads13.py. */
+  var ETR, VGX, VGZ, VJR;                                  /* per edge end: start of the plain road, metres; per junction: slope, flat radius */
   function parseRoads(buf) {
     var hdr = unpack(buf);
     NE = hdr.E; NV = hdr.V; NAMES = hdr.names;
     EA = hdr.get('A'); EB = hdr.get('B');
-    var P0 = hdr.get('P0'), X0 = hdr.get('X0'), Z0 = hdr.get('Z0'), D = hdr.get('D'), NP = hdr.get('NP');
-    ENM = hdr.get('NM'); EW = new Float32Array(NE); ECL = hdr.get('C'); EF = hdr.get('F'); ESP = hdr.get('S');
+    var X0 = hdr.get('X0'), Z0 = hdr.get('Z0'), DX = hdr.get('DX'), DZ = hdr.get('DZ'), NP = hdr.get('NP'), H0 = hdr.get('H0'), DH = hdr.get('DH'), TM = hdr.get('TM'), GX = hdr.get('GX'), GZ = hdr.get('GZ');
+    ENM = hdr.get('NM'); EW = new Float32Array(NE); ECL = hdr.get('C'); EF = hdr.get('F'); ESP = hdr.get('S'); ESW = hdr.get('SW');
     SIGRAW = hdr.get('SG'); TREERAW = hdr.get('TR');
-    var W = hdr.get('W'), e, j, total = 0;
-    for (e = 0; e < NE; e++) {
-      EW[e] = W[e] / 10;
-      var k = P0[e] * 2; total++;
-      for (j = 1; j < NP[e]; j++, k += 2) total += Math.max(1, Math.ceil(Math.hypot(D[k], D[k + 1]) / 10 / SPACING));
-    }
+    var W = hdr.get('W'), e, j, total = DX.length + NE, i;
+    ETR = new Float32Array(NE * 2); for (i = 0; i < NE * 2; i++) ETR[i] = TM[i] / 4;
     PX = new Float32Array(total); PZ = new Float32Array(total); PH = new Float32Array(total); PL = new Float32Array(total);
     PNX = new Float32Array(total); PNZ = new Float32Array(total); PE = new Uint16Array(total); PB = new Uint8Array(total);
     ES = new Uint32Array(NE + 1);
     VX = new Float32Array(NV); VZ = new Float32Array(NV); VH = new Float32Array(NV); VR = new Float32Array(NV); VTRIM = new Float32Array(NV);
-    var p = 0;
+    VGX = new Float32Array(NV); VGZ = new Float32Array(NV); VJR = new Float32Array(NV);
+    for (i = 0; i < NV; i++) { VGX[i] = GX[i] / 10000; VGZ[i] = GZ[i] / 10000; }
+    var p = 0, k = 0;
     for (e = 0; e < NE; e++) {
-      ES[e] = p;
-      var x = X0[e] / 10, z = Z0[e] / 10, len = 0, kk = P0[e] * 2;
-      PX[p] = x; PZ[p] = z; PL[p] = 0; PE[p] = e; p++;
-      for (j = 1; j < NP[e]; j++, kk += 2) {
-        var dx = D[kk] / 10, dz = D[kk + 1] / 10, sl = Math.hypot(dx, dz), n = Math.max(1, Math.ceil(sl / SPACING));
-        for (var s = 1; s <= n; s++) { PX[p] = x + dx * s / n; PZ[p] = z + dz * s / n; PL[p] = len + sl * s / n; PE[p] = e; p++; }
-        x += dx; z += dz; len += sl;
+      EW[e] = W[e] / 10; ES[e] = p;
+      var xc = X0[e], zc = Z0[e], hc = H0[e], len = 0, br = (EF[e] & 2) ? 1 : 0;
+      for (j = 0; j < NP[e]; j++) {
+        if (j) { xc += DX[k]; zc += DZ[k]; hc += DH[k]; len += Math.hypot(DX[k], DZ[k]) / 100; k++; }
+        PX[p] = xc / 100; PZ[p] = zc / 100; PH[p] = hc / 50; PL[p] = len; PE[p] = e; PB[p] = br; p++;
       }
-      VX[EA[e]] = PX[ES[e]]; VZ[EA[e]] = PZ[ES[e]]; VX[EB[e]] = x; VZ[EB[e]] = z;
+      var a0 = ES[e], b0 = p - 1;
+      VX[EA[e]] = PX[a0]; VZ[EA[e]] = PZ[a0]; VH[EA[e]] = PH[a0]; VX[EB[e]] = PX[b0]; VZ[EB[e]] = PZ[b0]; VH[EB[e]] = PH[b0];
       VR[EA[e]] = Math.max(VR[EA[e]], EW[e] / 2); VR[EB[e]] = Math.max(VR[EB[e]], EW[e] / 2);
     }
     ES[NE] = p;
     for (e = 0; e < NE; e++) {
       var a = ES[e], b = ES[e + 1] - 1;
-      for (var i = a; i <= b; i++) {
+      for (i = a; i <= b; i++) {
         var i0 = Math.max(a, i - 1), i1 = Math.min(b, i + 1), tx = PX[i1] - PX[i0], tz = PZ[i1] - PZ[i0], l = Math.hypot(tx, tz) || 1;
         PNX[i] = tz / l; PNZ[i] = -tx / l;
       }
@@ -228,6 +233,11 @@
     VAS = deg; VAI = new Uint32Array(NE * 2);
     var fill = new Uint32Array(NV);
     for (e = 0; e < NE; e++) { VAI[VAS[EA[e]] + fill[EA[e]]++] = e * 2; VAI[VAS[EB[e]] + fill[EB[e]]++] = e * 2 + 1; }
+    for (v = 0; v < NV; v++) {
+      var dg0 = VAS[v + 1] - VAS[v], ground = false;
+      for (i = VAS[v]; i < VAS[v + 1]; i++) if (!(EF[VAI[i] >> 1] & 2)) ground = true;
+      VJR[v] = dg0 >= 2 && ground ? VR[v] + (dg0 > 2 ? 4.5 : 1.0) : 0;
+    }
     /* how far footpaths stop short of a junction */
     for (v = 0; v < NV; v++) {
       var dg = VAS[v + 1] - VAS[v];
@@ -236,127 +246,6 @@
       for (i = VAS[v]; i < VAS[v + 1]; i++) { var ww = EW[VAI[i] >> 1]; if (ww > w1) { w2 = w1; w1 = ww; } else if (ww > w2) w2 = ww; }
       VTRIM[v] = w1 / 2 + SWW + 2.5;
       VR[v] = Math.max(VR[v], w2 / 2 + 1.2);
-    }
-  }
-  /* Heights: sample the terrain, smooth along each road, average where roads overlap, then span bridges. */
-  /* Road heights: sample the terrain, then smooth over the whole network (across junctions too) so
-     roads run in long even grades with no bumps. Bridges count as straight spans while smoothing. */
-  function smoothNet(iters) {
-    var e, i, v, it, a, b, sum = new Float32Array(NV), cnt = new Uint16Array(NV), tmp = new Float32Array(4096);
-    for (it = 0; it < iters; it++) {
-      sum.fill(0); cnt.fill(0);
-      for (e = 0; e < NE; e++) {
-        a = ES[e]; b = ES[e + 1] - 1;
-        PH[a] = VH[EA[e]]; PH[b] = VH[EB[e]];
-        if (EF[e] & 2) {
-          var L = PL[b] || 1;
-          for (i = a + 1; i < b; i++) PH[i] = PH[a] + (PH[b] - PH[a]) * PL[i] / L;
-        } else {
-          if (b - a + 1 > tmp.length) tmp = new Float32Array(b - a + 1);
-          for (i = a + 1; i < b; i++) {
-            /* pull each point toward the straight line through its neighbours, weighted by real distance */
-            var l1 = PL[i] - PL[i - 1], l2 = PL[i + 1] - PL[i], line = (PH[i - 1] * l2 + PH[i + 1] * l1) / (l1 + l2 || 1);
-            tmp[i - a] = 0.5 * PH[i] + 0.5 * line;
-          }
-          for (i = a + 1; i < b; i++) PH[i] = tmp[i - a];
-        }
-        /* a junction looks one step (about 8 m) along each of its roads */
-        var na = b > a ? PH[a + 1] : PH[b], nb = b > a ? PH[b - 1] : PH[a];
-        sum[EA[e]] += na; cnt[EA[e]]++; sum[EB[e]] += nb; cnt[EB[e]]++;
-      }
-      for (v = 0; v < NV; v++) if (cnt[v]) VH[v] = 0.5 * VH[v] + 0.5 * sum[v] / cnt[v];
-    }
-    for (e = 0; e < NE; e++) { PH[ES[e]] = VH[EA[e]]; PH[ES[e + 1] - 1] = VH[EB[e]]; }
-  }
-  /* smooth each road by real distance along it: a Gaussian on its offset from a straight ramp between its two junctions */
-  function gaussEdges(sigma) {
-    var dv = new Float32Array(4096), out = new Float32Array(4096), R = sigma * 3, k2 = 1 / (2 * sigma * sigma);
-    for (var e = 0; e < NE; e++) {
-      if (EF[e] & 2) continue;
-      var a = ES[e], b = ES[e + 1] - 1, n = b - a + 1, L = PL[b] || 1, i, j;
-      if (n < 3) continue;
-      if (n > dv.length) { dv = new Float32Array(n); out = new Float32Array(n); }
-      for (i = 0; i < n; i++) dv[i] = PH[a + i] - (PH[a] + (PH[b] - PH[a]) * PL[a + i] / L);
-      var j0 = 0, j1 = 0;
-      for (i = 1; i < n - 1; i++) {
-        var s = PL[a + i];
-        while (PL[a + j0] < s - R) j0++;
-        while (j1 < n - 1 && PL[a + j1 + 1] <= s + R) j1++;
-        var ws = 0, vs = 0;
-        for (j = j0; j <= j1; j++) {
-          var ds = PL[a + j] - s, len = 0.5 * ((j < n - 1 ? PL[a + j + 1] : PL[a + j]) - (j > 0 ? PL[a + j - 1] : PL[a + j]));
-          var w = Math.exp(-ds * ds * k2) * len;
-          ws += w; vs += w * dv[j];
-        }
-        /* near the ends, the missing part of the window counts as zero offset, so ends stay at the junction height */
-        var miss = Math.max(0, R - s) + Math.max(0, s + R - L);
-        out[i] = vs / (ws + miss * 0.4 + 1e-6);
-      }
-      for (i = 1; i < n - 1; i++) PH[a + i] = PH[a] + (PH[b] - PH[a]) * PL[a + i] / L + out[i];
-    }
-  }
-  function roadHeights() {
-    var i, v;
-    for (i = 0; i < PH.length; i++) PH[i] = Math.max(1.2, demH(PX[i], PZ[i]));
-    for (v = 0; v < NV; v++) VH[v] = Math.max(1.2, demH(VX[v], VZ[v]));
-    smoothNet(120);
-    gaussEdges(22);
-  }
-  function bridges() {
-    var e, i, v, it, a, b;
-    var inner = [];
-    for (v = 0; v < NV; v++) {
-      var all = VAS[v + 1] - VAS[v] >= 2;
-      for (i = VAS[v]; i < VAS[v + 1] && all; i++) if (!(EF[VAI[i] >> 1] & 2)) all = false;
-      if (all) inner.push(v);
-    }
-    for (it = 0; it < 400 && inner.length; it++) {
-      for (var q = 0; q < inner.length; q++) {
-        v = inner[q]; var ws = 0, hs = 0;
-        for (i = VAS[v]; i < VAS[v + 1]; i++) {
-          e = VAI[i] >> 1; var o = (VAI[i] & 1) ? EA[e] : EB[e], w = 1 / Math.max(1, PL[ES[e + 1] - 1]);
-          ws += w; hs += w * VH[o];
-        }
-        VH[v] = hs / ws;
-      }
-    }
-    for (e = 0; e < NE; e++) {
-      a = ES[e]; b = ES[e + 1] - 1;
-      PH[a] = VH[EA[e]]; PH[b] = VH[EB[e]];
-      if (EF[e] & 2) {
-        var L = PL[b] || 1, lift = Math.min(18, L * 0.04);
-        for (i = a; i <= b; i++) {
-          var f = PL[i] / L;
-          PH[i] = Math.max(4, PH[a] + (PH[b] - PH[a]) * f + lift * 4 * f * (1 - f));
-          if (PH[i] - demH(PX[i], PZ[i]) > 2.5) PB[i] = 1;
-        }
-      }
-    }
-  }
-  /* where two roads overlap (dual carriageways, merges, odd junctions) give them the middle height */
-  function averageOverlaps() {
-    var nh = new Float32Array(PH.length);
-    for (var pass = 0; pass < 1; pass++) {
-      for (var i = 0; i < PX.length; i++) {
-        var e = PE[i]; nh[i] = PH[i];
-        if (PB[i] || i === ES[e] || i === ES[e + 1] - 1) continue;
-        var x = PX[i], z = PZ[i], cx = ((x + HALF) / GC) | 0, cz = ((z + HALF) / GC) | 0, c = cz * GN + cx;
-        if (cx < 0 || cz < 0 || cx >= GN || cz >= GN) continue;
-        var s = PH[i] * 2, w = 2;
-        for (var k = CS[c], ke = CS[c + 1]; k < ke; k++) {
-          var j = CI[k], f = PE[j];
-          if (f === e || PB[j] || PB[j + 1]) continue;
-          var ax = PX[j], az = PZ[j], dx = PX[j + 1] - ax, dz = PZ[j + 1] - az;
-          var t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-          var ex = ax + dx * t - x, ez = az + dz * t - z, d = Math.sqrt(ex * ex + ez * ez), reach = (EW[e] + EW[f]) * 0.5 + 1;
-          if (d > reach) continue;
-          var h = PH[j] + (PH[j + 1] - PH[j]) * t;
-          if (Math.abs(h - PH[i]) > 4) continue;
-          var ww = 1 - d / reach; s += h * ww; w += ww;
-        }
-        nh[i] = s / w;
-      }
-      PH.set(nh);
     }
   }
   function buildIndex() {
@@ -400,120 +289,6 @@
     if (found) { Q.d = Math.sqrt(best); Q.e = PE[Q.i]; Q.h = PH[Q.i] + (PH[Q.i + 1] - PH[Q.i]) * Q.t; }
     return found;
   }
-  /* is (x,z) on some road's carriageway or footpath? (used to keep trees, houses and lamps off roads) */
-  function onRoadArea(x, z, pad) {
-    var cx = ((x + HALF) / GC) | 0, cz = ((z + HALF) / GC) | 0;
-    if (cx < 0 || cz < 0 || cx >= GN || cz >= GN) return false;
-    var c = cz * GN + cx;
-    for (var k = CS[c], ke = CS[c + 1]; k < ke; k++) {
-      var i = CI[k], e = PE[i], ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az;
-      var t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-      var ex = ax + dx * t - x, ez = az + dz * t - z, r = EW[e] * 0.5 + (ESW[e] ? SWW : 0) + pad;
-      if (ex * ex + ez * ez < r * r) return true;
-    }
-    return false;
-  }
-  /* ground height: natural land, graded to meet nearby roads. Where several roads reach a spot the ground
-     follows the most influential one, and where it lies under a roadway it takes the lowest, so it never pokes through. */
-  var capE = new Int32Array(16), capH = new Float32Array(16);
-  function terrainH(x, z, cell) {
-    var b = demH(x, z), r = 62, bestT = 2, bestH = b, coreH = 1e9, bestE = -1, nCap = 0, clr = 0.3 + 1.42 * cell;
-    var x0 = Math.max(0, ((x - r + HALF) / GC) | 0), x1 = Math.min(GN - 1, ((x + r + HALF) / GC) | 0);
-    var z0 = Math.max(0, ((z - r + HALF) / GC) | 0), z1 = Math.min(GN - 1, ((z + r + HALF) / GC) | 0);
-    var pad = Math.max(3, 1.5 * cell);
-    for (var cz = z0; cz <= z1; cz++) for (var cx = x0; cx <= x1; cx++) {
-      var c = cz * GN + cx;
-      for (var k = CS[c], ke = CS[c + 1]; k < ke; k++) {
-        var i = CI[k];
-        if (PB[i] || PB[i + 1]) continue;
-        var ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az;
-        var t = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1);
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
-        var ex = ax + dx * t - x, ez = az + dz * t - z, d = Math.sqrt(ex * ex + ez * ez);
-        if (d > r) continue;
-        var e = PE[i], h = PH[i] + (PH[i + 1] - PH[i]) * t, hw = EW[e] * 0.5;
-        /* v8: the land meets the road flush. Under the carriageway it sits a few centimetres below the
-           surface; beside it the land carries on at the same level (a footpath stands a kerb above it). */
-        var hr = h + (d < hw + 0.3 ? -0.08 : -0.04);
-        var m = hw + (ESW[e] ? SWW + 0.6 : 0) + pad, B = Math.min(clamp(2.5 * Math.abs(hr - b), 5, 40), 61 - m);
-        var f = sstep(m, m + B, d);
-        /* junction discs are road surface too */
-        var jv = i === ES[e] ? EA[e] : i + 1 === ES[e + 1] - 1 ? EB[e] : -1;
-        if (jv >= 0) {
-          var dj = Math.hypot(x - VX[jv], z - VZ[jv]), JJ = JN && JN[jv];
-          if (JJ) { if (dj < JJ.r + 0.6) { var jh = jHeight(JJ, x, z); if (jh !== jh && dj < VR[jv] + 0.6) jh = JJ.h; if (jh === jh && jh - 0.08 < coreH) coreH = jh - 0.08; } }
-          else if (dj < VR[jv] + 0.6 && VH[jv] - 0.08 < coreH) coreH = VH[jv] - 0.08;
-        }
-        /* only the carriageway itself forces the land down (v7 did this across the whole graded platform,
-           which dropped the land beside a road to the level of any lower road nearby and left gaps) */
-        if (d < hw + 0.3 && hr < coreH) coreH = hr;
-        /* nor may the land within a grid cell of another road rise above that road, or the land mesh would
-           slope up across its edge and cover it */
-        if (d < clr + hw && nCap < 16) { capE[nCap] = e; capH[nCap++] = h - 0.06; }
-        var sc = f < 0.001 ? (d - m) * 1e-4 : f;
-        if (sc < bestT) { bestT = sc; bestH = hr + (b - hr) * f; bestE = e; }
-      }
-    }
-    for (var q = 0; q < nCap; q++) if (capE[q] !== bestE && capH[q] < bestH) bestH = capH[q];
-    if (coreH < 1e8) return Math.min(coreH, bestH);
-    return bestH;
-  }
-  var G = { onRoad: false, e: -1, surf: 0 };
-  function groundCands(x, z, refY) {
-    var out = [], r = 9;
-    var x0 = Math.max(0, ((x - r + HALF) / GC) | 0), x1 = Math.min(GN - 1, ((x + r + HALF) / GC) | 0);
-    var z0 = Math.max(0, ((z - r + HALF) / GC) | 0), z1 = Math.min(GN - 1, ((z + r + HALF) / GC) | 0);
-    for (var cz = z0; cz <= z1; cz++) for (var cx = x0; cx <= x1; cx++) {
-      var c = cz * GN + cx;
-      for (var k = CS[c], ke = CS[c + 1]; k < ke; k++) {
-        var i = CI[k], ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az;
-        var t = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1); var tr = t;
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
-        var ex = ax + dx * t - x, ez = az + dz * t - z, d = Math.sqrt(ex * ex + ez * ez), e = PE[i];
-        if (d < 12) out.push([i, e, +tr.toFixed(2), +d.toFixed(2), +EW[e].toFixed(1), +(PH[i] + (PH[i + 1] - PH[i]) * t).toFixed(2), i - ES[e], ES[e + 1] - 1 - i, +(PL[i + 1] - PL[i]).toFixed(1)]);
-      }
-    }
-    return out;
-  }
-  function carGround(x, z, refY) {
-    var r = 9, bestS = 1e9, bh = 0, be = -1, fpS = 1e9, fpH = 0, bdh = 0, fdh = 0;
-    var x0 = Math.max(0, ((x - r + HALF) / GC) | 0), x1 = Math.min(GN - 1, ((x + r + HALF) / GC) | 0);
-    var z0 = Math.max(0, ((z - r + HALF) / GC) | 0), z1 = Math.min(GN - 1, ((z + r + HALF) / GC) | 0);
-    for (var cz = z0; cz <= z1; cz++) for (var cx = x0; cx <= x1; cx++) {
-      var c = cz * GN + cx;
-      for (var k = CS[c], ke = CS[c + 1]; k < ke; k++) {
-        var i = CI[k], ax = PX[i], az = PZ[i], dx = PX[i + 1] - ax, dz = PZ[i + 1] - az;
-        var t = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1);
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
-        var ex = ax + dx * t - x, ez = az + dz * t - z, d = Math.sqrt(ex * ex + ez * ez), e = PE[i];
-        var hw = EW[e] * 0.5, h = PH[i] + (PH[i + 1] - PH[i]) * t;
-        if (d > hw + 0.25) {
-          /* footpath: a kerb's height above the road, except where the footpath stops short of a junction */
-          if (ESW[e] && !PB[i] && d < hw + SWW + 0.1) {
-            /* v12: footpaths stop where the kerb starts to curve round a junction corner, side by side */
-            var sdp = (x - PX[i]) * PNX[i] + (z - PZ[i]) * PNZ[i] > 0 ? 0 : 1, along = PL[i] + (PL[i + 1] - PL[i]) * t;
-            if (along > TRIM[e * 4 + sdp] && PL[ES[e + 1] - 1] - along > TRIM[e * 4 + 2 + sdp]) {
-              var fh = refY === null ? 0 : Math.abs(h + KERB - refY), sf = d + Math.max(0, fh - 1.2) * 6;
-              if (sf < fpS) { fpS = sf; fpH = h + KERB; fdh = fh; }
-            }
-          }
-          continue;
-        }
-        /* the nearest surface wins; height only separates different levels (a bridge over a road) */
-        var dh = refY === null ? 0 : Math.abs(h - refY), s = d + Math.max(0, dh - 1.2) * 6;
-        if (s < bestS) { bestS = s; bh = h; be = e; bdh = dh; }
-      }
-    }
-    /* v12: a junction's own surface (out to its kerb returns) and its corner footpaths */
-    var js = junctionAt(x, z, refY);
-    if (js === 1) { G.onRoad = true; G.e = be >= 0 ? be : JN[JQ.v].legs[0].e; G.surf = 0; return JQ.h + 0.03; }
-    if (js === 2 && !(be >= 0 && bdh < 5)) { G.onRoad = false; G.e = -1; G.surf = 1; return JQ.h; }
-    if (be >= 0 && bdh < 5) { G.onRoad = true; G.e = be; G.surf = 0; return bh + 0.03; }
-    G.onRoad = false; G.e = -1;
-    if (fpS < 1e9 && fdh < 5) { G.surf = 1; return fpH; }
-    G.surf = 2;
-    return padAdjust(x, z, terrainH(x, z, 4));
-  }
   /* flat forecourts (fuel stations): ground inside a pad is levelled to it, blending out over 8 m */
   var PADS = new Map();
   function addPad(p) {
@@ -546,37 +321,12 @@
   var URB = null;
   function buildUrban() {
     var raw = new Float32Array(240 * 240), i, j;
-    for (i = 0; i < PX.length; i++) if (ECL[PE[i]] >= 6) raw[clamp(((PZ[i] + HALF) / 256) | 0, 0, 239) * 240 + clamp(((PX[i] + HALF) / 256) | 0, 0, 239)] += SPACING / 10;
+    for (i = 0; i + 1 < PX.length; i++) if (PE[i + 1] === PE[i] && ECL[PE[i]] >= 6) raw[clamp(((PZ[i] + HALF) / 256) | 0, 0, 239) * 240 + clamp(((PX[i] + HALF) / 256) | 0, 0, 239)] += (PL[i + 1] - PL[i]) / 10;
     URB = new Float32Array(240 * 240);
     for (j = 1; j < 239; j++) for (i = 1; i < 239; i++) {
       var s = 0;
       for (var b = -1; b <= 1; b++) for (var a = -1; a <= 1; a++) s += raw[(j + b) * 240 + i + a];
       URB[j * 240 + i] = s;
-    }
-    ESW = new Uint8Array(NE);
-    for (var e = 0; e < NE; e++) {
-      var mid = (ES[e] + ES[e + 1]) >> 1, u = URB[clamp(((PZ[mid] + HALF) / 256) | 0, 0, 239) * 240 + clamp(((PX[mid] + HALF) / 256) | 0, 0, 239)];
-      var cl = ECL[e], f = EF[e];
-      var want = (f & 32) || (u >= 40 && cl >= 2 && !(f & (2 | 4 | 8)) && !(cl <= 3 && (f & 1) && u < 90));
-      if (f & 64) want = false;
-      ESW[e] = want ? 1 : 0;
-    }
-    /* v12: a street keeps its footpaths from block to block. A block whose neighbours along the same street
-       (by name, at both ends where it has them) both have footpaths gets them too, and one between two blocks
-       without loses its own, unless the map says otherwise for that block */
-    for (var pass = 0; pass < 4; pass++) {
-      var flips = [];
-      for (e = 0; e < NE; e++) {
-        if (!ENM[e] || (EF[e] & (2 | 4 | 8))) continue;
-        var votes = 0, n = 0;
-        [EA[e], EB[e]].forEach(function (v) {
-          for (var q = VAS[v]; q < VAS[v + 1]; q++) { var g = VAI[q] >> 1; if (g !== e && ENM[g] === ENM[e] && !(EF[g] & (2 | 4 | 8))) { votes += ESW[g]; n++; } }
-        });
-        if (n >= 2 && votes === n && !ESW[e] && !(EF[e] & 64)) flips.push(e);
-        else if (n >= 2 && votes === 0 && ESW[e] && !(EF[e] & 32)) flips.push(e);
-      }
-      flips.forEach(function (g) { ESW[g] = 1 - ESW[g]; });
-      if (!flips.length) break;
     }
   }
   function urbanAt(x, z) { return URB[clamp(((z + HALF) / 256) | 0, 0, 239) * 240 + clamp(((x + HALF) / 256) | 0, 0, 239)]; }

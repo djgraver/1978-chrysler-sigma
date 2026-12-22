@@ -1,0 +1,592 @@
+"""v13 roads: builds the real road surface for the whole map, once, ahead of time.
+
+    python3 tools/roads13.py <v12 roads.txt> roads.txt surface.txt
+
+(needs numpy, scipy and shapely; reads terrain.txt, land.txt and buildings.txt beside the repo root)
+
+Up to v12 every street was its own strip of road, laid over its neighbours, with junction patches on top. That is
+where the odd forks, kerb steps, missing corners and bumps came from. Here the streets are merged into ONE surface:
+
+  1. centrelines: every street is re-drawn as a smooth curve by one least-squares fit over the whole network, so a
+     street runs smoothly through its bends, joins and side streets
+  2. heights: one more fit over the whole network finds road heights that follow the land but change grade gently, keep
+     each junction a flat tilted plane, keep side-by-side roads level with each other, limit how steep a road gets,
+     and lift every bridge clear of the road or water below it
+  3. surface: the strips are merged into one shape, street corners are rounded with proper kerb returns, slivers and
+     tiny islands are filled, narrow medians become kerbed islands and dead ends get turning heads
+  4. footpaths are the band around that shape, so they always follow the kerb and wrap every corner
+  5. everything is cut into 256 m tiles in which road, footpath, island and land share the very same edge points,
+     so the page can draw them with no gap, overlap or step
+"""
+import base64, zlib, pickle, json, struct, math, sys, os, time, collections
+from multiprocessing import Pool
+import numpy as np
+import scipy.sparse as sp
+import scipy.sparse.linalg as spl
+from scipy.interpolate import CubicSpline
+import shapely
+from shapely.geometry import LineString, Polygon, Point, box, MultiPolygon
+from shapely.strtree import STRtree
+from shapely.ops import unary_union, polygonize
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HALF, CELL, DN, LN = 30720, 40, 1537, 3073
+SWW = 2.2           # footpath width, as in the page
+STEP = 6.0          # spacing of the fit
+T0 = time.time()
+
+
+def log(*a): print('%6.1fs' % (time.time() - T0), *a, flush=True)
+
+
+def raw(path): return zlib.decompress(base64.b64decode(open(path).read().strip()))
+
+
+def load(path):
+    d = raw(path); hl = struct.unpack('<I', d[:4])[0]; hdr = json.loads(d[4:4 + hl]); base = 4 + hl
+    sec = {n: np.frombuffer(d, dtype=np.dtype(dt), count=size, offset=base + off).copy() for n, (off, size, dt) in hdr['sec'].items()}
+    return hdr, sec
+
+
+def save(path, secs, extra):
+    hdr = dict(extra); hdr['sec'] = {}; off = 0
+    for n, a in secs:
+        hdr['sec'][n] = [off, int(a.size), str(a.dtype)]; off += a.nbytes; off += (-off) % 4
+    hb = json.dumps(hdr, ensure_ascii=False, separators=(',', ':')).encode(); hb += b' ' * ((-len(hb)) % 4)
+    parts = [struct.pack('<I', len(hb)) + hb]
+    for n, a in secs: parts.append(a.tobytes()); parts.append(b'\0' * ((-a.nbytes) % 4))
+    z = base64.b64encode(zlib.compress(b''.join(parts), 9)); open(path, 'wb').write(z)
+    log('wrote', path, '%.2f MB' % (len(z) / 1e6))
+
+
+class Land:
+    """ground heights and water, read the way the page reads them"""
+    def __init__(s):
+        s.dem = np.frombuffer(raw(os.path.join(ROOT, 'terrain.txt')), '<u2', DN * DN).astype(np.float32) / 4 - 500
+        s.w = (np.frombuffer(raw(os.path.join(ROOT, 'land.txt')), 'u1', LN * LN) >> 4) > 0
+        w = s.w.reshape(LN, LN)[::2, ::2].ravel()
+        s.dem = np.where(w, np.minimum(s.dem, -3), np.maximum(s.dem, 0.9)).reshape(DN, DN)
+
+    def h(s, x, z):
+        fx = np.clip((np.asarray(x) + HALF) / CELL, 0, DN - 1.001); fz = np.clip((np.asarray(z) + HALF) / CELL, 0, DN - 1.001)
+        ix = fx.astype(int); iz = fz.astype(int); tx = fx - ix; tz = fz - iz; d = s.dem
+        return (d[iz, ix] * (1 - tx) + d[iz, ix + 1] * tx) * (1 - tz) + (d[iz + 1, ix] * (1 - tx) + d[iz + 1, ix + 1] * tx) * tz
+
+    def water(s, x, z):
+        ix = np.clip(np.round((np.asarray(x) + HALF) / 20).astype(int), 0, LN - 1); iz = np.clip(np.round((np.asarray(z) + HALF) / 20).astype(int), 0, LN - 1)
+        return s.w[iz * LN + ix]
+
+
+def plen(p): return np.hypot(*np.diff(p, axis=0).T)
+
+
+class Net:
+    pass
+
+
+def read_net(src):
+    hdr, s = load(src); n = Net(); n.hdr, n.s = hdr, s
+    n.A, n.B, n.F, n.C, n.NM = s['A'].astype(int), s['B'].astype(int), s['F'].astype(int), s['C'].astype(int), s['NM'].astype(int)
+    n.W = s['W'] / 10.0; n.NE = len(n.A); n.NV = int(max(n.A.max(), n.B.max())) + 1
+    n.L = []
+    for e in range(n.NE):
+        a = int(s['P0'][e]) * 2; d = s['D'][a:a + (int(s['NP'][e]) - 1) * 2].reshape(-1, 2).astype(float).cumsum(0)
+        n.L.append(np.vstack([[0, 0], d]) / 10 + [s['X0'][e] / 10, s['Z0'][e] / 10])
+    n.V = np.zeros((n.NV, 2)); cnt = np.zeros(n.NV)
+    for e in range(n.NE): n.V[n.A[e]] += n.L[e][0]; n.V[n.B[e]] += n.L[e][-1]; cnt[n.A[e]] += 1; cnt[n.B[e]] += 1
+    n.V /= np.maximum(cnt, 1)[:, None]
+    n.inc = [[] for _ in range(n.NV)]
+    for e in range(n.NE): n.inc[n.A[e]].append((e, 0)); n.inc[n.B[e]].append((e, 1))
+    return n
+
+
+def footpaths(n):
+    """which streets have footpaths: the rule the page used up to v12, now baked"""
+    raw_ = np.zeros((240, 240))
+    for e in range(n.NE):
+        if n.C[e] < 6: continue
+        p = n.L[e]; l = plen(p); m = (p[1:] + p[:-1]) / 2
+        i = np.clip(((m[:, 0] + HALF) / 256).astype(int), 0, 239); j = np.clip(((m[:, 1] + HALF) / 256).astype(int), 0, 239)
+        np.add.at(raw_, (j, i), l / 10)
+    urb = np.zeros((240, 240))
+    urb[1:-1, 1:-1] = sum(raw_[1 + b:239 + b, 1 + a:239 + a] for b in (-1, 0, 1) for a in (-1, 0, 1))
+    sw = np.zeros(n.NE, int); n.urb = np.zeros(n.NE)
+    for e in range(n.NE):
+        m = n.L[e][len(n.L[e]) // 2]; u = urb[min(239, max(0, int((m[1] + HALF) / 256))), min(239, max(0, int((m[0] + HALF) / 256)))]
+        cl, f = n.C[e], n.F[e]; n.urb[e] = u
+        w = (f & 32) or (u >= 40 and cl >= 2 and not (f & 14) and not (cl <= 3 and (f & 1) and u < 90))
+        if f & 64: w = False
+        sw[e] = 1 if w else 0
+    for _ in range(6):
+        flips = []
+        for e in range(n.NE):
+            if not n.NM[e] or n.F[e] & 14: continue
+            v = [sw[g] for q in (n.A[e], n.B[e]) for g, _x in n.inc[q] if g != e and n.NM[g] == n.NM[e] and not n.F[g] & 14]
+            if len(v) >= 2 and all(v) and not sw[e] and not n.F[e] & 64: flips.append(e)
+            elif len(v) >= 2 and not any(v) and sw[e] and not n.F[e] & 32: flips.append(e)
+        for e in flips: sw[e] ^= 1
+        if not flips: break
+    return sw
+
+
+def dirs(n, v, look=12.0):
+    out = []
+    for e, end in n.inc[v]:
+        p = n.L[e][::-1] if end else n.L[e]
+        s = np.r_[0, plen(p).cumsum()]; t = min(look, s[-1] * 0.7)
+        q = np.array([np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])]) - p[0]; q /= np.hypot(*q) or 1
+        out.append((e, end, q))
+    return out
+
+
+def through(n):
+    """at each junction, the pairs of roads that carry straight on through it"""
+    n.thru = {}
+    for v in range(n.NV):
+        d = dirs(n, v); k = len(d)
+        if k < 2: continue
+        c = []
+        for i in range(k):
+            for j in range(i + 1, k):
+                if d[i][0] == d[j][0]: continue
+                cs = -float(d[i][2] @ d[j][2]); lim = 0.5 if k == 2 else 0.88
+                if cs < lim: continue
+                a, b = d[i][0], d[j][0]
+                c.append((cs + 0.25 * (n.NM[a] == n.NM[b] and n.NM[a] > 0) - 0.03 * (n.C[a] + n.C[b]) - 0.05 * abs(n.C[a] - n.C[b]), i, j))
+        used = set(); pr = []
+        for _s, i, j in sorted(c, reverse=True):
+            if i in used or j in used: continue
+            used |= {i, j}; pr.append((d[i][0], d[i][1], d[j][0], d[j][1]))
+        if pr: n.thru[v] = pr
+
+
+def grid(n):
+    """fit points: unknown 0..NV-1 are the junctions, then the inside points of each road"""
+    k = n.NV; n.idx = []; n.sp = []; pts = [n.V]
+    for e in range(n.NE):
+        p = n.L[e]; s = np.r_[0, plen(p).cumsum()]; m = max(2, int(round(s[-1] / STEP))); t = np.linspace(0, s[-1], m + 1)
+        q = np.c_[np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])]
+        n.idx.append(np.r_[n.A[e], np.arange(k, k + m - 1), n.B[e]]); k += m - 1; pts.append(q[1:-1]); n.sp.append(max(s[-1] / m, 0.05))
+    n.NU = k; n.U = np.vstack(pts)
+
+
+def triples(n):
+    """(i0,i1,i2,l1,l2,edge) for every three neighbouring fit points, through the junctions too"""
+    I = []; lens = []; ed = []
+    for e in range(n.NE):
+        ix = n.idx[e]; I.append(np.c_[ix[:-2], ix[1:-1], ix[2:]]); lens.append(np.full((len(ix) - 2, 2), n.sp[e])); ed.append(np.full(len(ix) - 2, e))
+    ti, tl, te = [], [], []
+    for v, pr in n.thru.items():
+        for a, ea, b, eb in pr:
+            ti.append((n.idx[a][-2 if ea else 1], v, n.idx[b][-2 if eb else 1])); tl.append((n.sp[a], n.sp[b])); te.append(a)
+    return np.vstack(I + [np.array(ti)]), np.vstack(lens + [np.array(tl)]), np.concatenate(ed + [np.array(te)])
+
+
+def bend(n, I, l):
+    r = np.arange(len(I)); l1, l2 = np.maximum(l[:, 0], 1.0), np.maximum(l[:, 1], 1.0); c = 2 / (l1 + l2); w = np.sqrt((l1 + l2) / 2)
+    return sp.csr_matrix((np.r_[c / l1 * w, -c * (1 / l1 + 1 / l2) * w, c / l2 * w], (np.r_[r, r, r], np.r_[I[:, 0], I[:, 1], I[:, 2]])), (len(I), n.NU))
+
+
+def mass(n):
+    m = np.full(n.NU, 0.01)
+    for e in range(n.NE): m[n.idx[e]] += n.sp[e]
+    return m
+
+
+def solver(K): return spl.splu(K, permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0, options={'SymmetricMode': True}).solve
+
+
+def curves(n):
+    """step 1: smooth centrelines"""
+    I, l, ed = triples(n); D = bend(n, I, l); M = mass(n)
+    lam = (24 / (2 * math.pi)) ** 4
+    wt = np.full(n.NU, 1.0); dg = np.array([len(x) for x in n.inc]); wt[:n.NV][dg == 1] = 50
+    K = (sp.diags(M * wt) + lam * (D.T @ D)).tocsc(); f = solver(K)
+    U = np.c_[f(M * wt * n.U[:, 0]), f(M * wt * n.U[:, 1])]
+    log('centrelines moved: mean %.2f m, max %.2f m' % (np.hypot(*(U - n.U).T).mean(), np.hypot(*(U - n.U).T).max()))
+    n.U = U; n.V = U[:n.NV]
+    """back to polylines: a spline through the fit points, thinned to what the curve needs, no span over 7.8 m"""
+    tan = {}
+    for v, pr in n.thru.items():
+        for a, ea, b, eb in pr:
+            pa, pb = U[n.idx[a][-2 if ea else 1]], U[n.idx[b][-2 if eb else 1]]; t = pb - pa; t = t / (np.hypot(*t) or 1)
+            tan[(a, ea)] = t if ea else -t; tan[(b, eb)] = -t if eb else t       # along each road's own direction
+    log('fitted'); n.L = []; n.par = []
+    for e in range(n.NE):
+        q = U[n.idx[e]]; s = np.r_[0, np.maximum(plen(q), 1e-3).cumsum()]
+        bc = ((1, tan[(e, 0)]) if (e, 0) in tan else (2, np.zeros(2)), (1, tan[(e, 1)]) if (e, 1) in tan else (2, np.zeros(2)))
+        cs = CubicSpline(s, q, bc_type=bc); m = max(2, int(math.ceil(s[-1] / 1.5))); t = np.linspace(0, s[-1], m + 1); d = cs(t)
+        keep = [0]; i = 0
+        while i < m:
+            j = i + 1
+            while j < m and t[j + 1] - t[i] <= 7.7:
+                seg = d[j + 1] - d[i]; L = np.hypot(*seg) or 1e-9; mid = d[i + 1:j + 1] - d[i]
+                if np.abs(mid[:, 0] * seg[1] - mid[:, 1] * seg[0]).max() / L > 0.035: break
+                j += 1
+            keep.append(j); i = j
+        n.L.append(d[keep]); n.par.append(t[keep] / s[-1])
+
+
+def bridge_kinds(n, land):
+    """a road tagged as a bridge is drawn as one only if there is something to span: water, another road, or a real drop"""
+    ls = [LineString(p) for p in n.L]; tree = STRtree(ls); br = [e for e in range(n.NE) if n.F[e] & 2]
+    n.over = []                                  # (upper road, its fraction, lower road, its fraction)
+    real = np.zeros(n.NE, bool)
+    for e in br:
+        for g in tree.query(ls[e], predicate='crosses'):
+            if g == e or {n.A[e], n.B[e]} & {n.A[g], n.B[g]}: continue
+            if n.F[g] & 2 and g > e: continue
+            q = ls[e].intersection(ls[g]); q = q.geoms[0] if hasattr(q, 'geoms') else q
+            q = Point(q.coords[0]); real[e] = True
+            n.over.append((e, ls[e].project(q, normalized=True), int(g), ls[g].project(q, normalized=True)))
+        p = n.L[e]; s = np.r_[0, plen(p).cumsum()] / max(1e-6, ls[e].length); g = land.h(*p.T)
+        chord = max(g[0], 1.5) * (1 - s) + max(g[-1], 1.5) * s
+        if (chord - g).max() > 2.2 or land.water(*p.T).any(): real[e] = True
+    """a run of joined bridge pieces is one bridge"""
+    for _ in range(6):
+        for v in range(n.NV):
+            b = [e for e, _x in n.inc[v] if n.F[e] & 2]
+            if len(b) >= 2 and len(b) == len(n.inc[v]) and any(real[b]): real[b] = True
+    n.real = real; n.ls = ls; n.tree = tree
+    log('bridges: %d tagged, %d real, %d crossings over another road' % (len(br), real.sum(), len(n.over)))
+
+
+def heights(n, land):
+    """step 2: road heights"""
+    I, l, ed = triples(n); M = mass(n); cl = n.C[ed]
+    lw = np.where(cl <= 1, 170, np.where(cl <= 4, 125, 85.0)); lw = np.where(n.real[ed], 200, lw)
+    D = sp.diags((lw / (2 * math.pi)) ** 2) @ bend(n, I, l)
+    g = np.maximum(land.h(*n.U.T), 1.6); w = M.copy()
+    inbr = np.zeros(n.NU, bool)
+    for e in np.where(n.real)[0]: inbr[n.idx[e][1:-1]] = True
+    for v in range(n.NV):
+        if all(n.real[e] for e, _x in n.inc[v]): inbr[v] = True
+    w[inbr] *= 1e-4
+    g[inbr] = np.maximum(g[inbr], 6)
+    """junction planes: near a junction every road lies on one tilted plane through it. Two more unknowns each, its slopes."""
+    J = [v for v in range(n.NV) if len(n.inc[v]) >= 2]; n.J = np.array(J); jx = {v: n.NU + 2 * k for k, v in enumerate(J)}; N = n.NU + 2 * len(J)
+    r, c, d = [], [], []; k = 0; rj = np.zeros(n.NV)
+    for v in J:
+        ws = sorted((n.W[e] for e, _x in n.inc[v]), reverse=True); R = ws[0] / 2 + (4.5 if len(ws) > 2 else 1.0); rj[v] = R
+        for e, end in n.inc[v]:
+            ix = n.idx[e][::-1] if end else n.idx[e]
+            for m in range(1, len(ix) - (0 if len(ix) > 2 else 1)):
+                dist = m * n.sp[e]
+                if m > 1 and dist > R * 1.7 + 1: break
+                ww = 150.0 * min(1.0, max(0.04, 1 - (dist - R) / (0.8 * R + 1))) ** 2 / (1 if len(ws) > 2 else 4)
+                o = n.U[ix[m]] - n.U[v]; r += [k] * 4; c += [ix[m], v, jx[v], jx[v] + 1]; d += [ww, -ww, -ww * o[0], -ww * o[1]]; k += 1
+    P = sp.csr_matrix((d, (r, c)), (k, N))
+    reg = sp.csr_matrix((np.full(2 * len(J), 14.0), (np.arange(2 * len(J)), np.arange(n.NU, N))), (2 * len(J), N))
+    """roads side by side stay level with each other"""
+    r, c, d = [], [], []; k = 0; hwmax = n.W.max() / 2; seen = 0
+    ptE = np.zeros(n.NU, int); ptE[:n.NV] = -1; ptF = np.zeros(n.NU)
+    for e in range(n.NE): ptE[n.idx[e][1:-1]] = e; ptF[n.idx[e]] = np.linspace(0, 1, len(n.idx[e]))
+    P2 = shapely.points(n.U[n.NV:]); qa, qb = n.tree.query(P2, predicate='dwithin', distance=hwmax * 2 + 3)
+    pe = ptE[n.NV + qa]; ok = (pe != qb) & ~n.real[pe] & ~n.real[qb]; qa, qb, pe = qa[ok], qb[ok], pe[ok]
+    LS = np.array(n.ls, dtype=object); dist = shapely.distance(P2[qa], LS[qb]); ok = dist < (n.W[pe] + n.W[qb]) / 2 + 3.0; qa, qb, pe = qa[ok], qb[ok], pe[ok]
+    fr = shapely.line_locate_point(LS[qb], P2[qa], normalized=True)
+    for a, b, f in zip(qa + n.NV, qb, fr):
+        if f <= 0.0 or f >= 1.0: continue
+        ix = n.idx[b]; u = f * (len(ix) - 1); i = min(int(u), len(ix) - 2); t = u - i
+        r += [k] * 3; c += [a, ix[i], ix[i + 1]]; d += [6.0, -6.0 * (1 - t), -6.0 * t]; k += 1
+    S = sp.csr_matrix((d, (r, c)), (max(k, 1), N)); log('level pairs', k)
+    pad = sp.csr_matrix((D.shape[0], N - n.NU)); D = sp.hstack([D, pad]).tocsr()
+    K0 = sp.diags(np.r_[w, np.zeros(N - n.NU)]) + D.T @ D + P.T @ P + S.T @ S + reg.T @ reg; b0 = np.r_[w * g, np.zeros(N - n.NU)]
+    """grade limits and bridge clearances, tightened over a few rounds"""
+    sa = np.concatenate([ix[:-1] for ix in n.idx]); sb = np.concatenate([ix[1:] for ix in n.idx]); se = np.concatenate([np.full(len(ix) - 1, e) for e, ix in enumerate(n.idx)])
+    sl = np.array(n.sp)[se]; lim = np.where(n.C[se] <= 1, .07, np.where(n.C[se] <= 3, .10, np.where(n.C[se] <= 5, .14, .19))); lim = np.where(n.real[se], .06, lim)
+    gw = np.zeros(len(sa)); gt = np.zeros(len(sa)); cw = np.zeros(len(n.over)); lift = np.zeros(n.NU)
+    def at(e, f):
+        ix = n.idx[e]; u = f * (len(ix) - 1); i = min(int(u), len(ix) - 2); return ix[i], ix[i + 1], u - i
+    OV = [at(a, fa) + at(b, fb) for a, fa, b, fb in n.over]; CLR = 5.6
+    lowb = np.where(inbr)[0]; lbw = np.zeros(len(lowb)); wat = land.water(*n.U[lowb].T) | (land.h(*n.U[lowb].T) < 0)
+    lb = np.where(wat, 5.0, land.h(*n.U[lowb].T) + 1.5)
+    for it in range(20):
+        G = sp.csr_matrix((np.r_[-gw, gw], (np.r_[np.arange(len(sa)), np.arange(len(sa))], np.r_[sa, sb])), (len(sa), N))
+        rr, cc, dd, tt = [], [], [], []
+        for q, (i, j, t, i2, j2, t2) in enumerate(OV):
+            if cw[q]: rr += [q] * 4; cc += [i, j, i2, j2]; x = cw[q]; dd += [x * (1 - t), x * t, -x * (1 - t2), -x * t2]
+        X = sp.csr_matrix((dd, (rr, cc)), (max(1, len(OV)), N))
+        B = sp.csr_matrix((lbw, (np.arange(len(lowb)), lowb)), (len(lowb), N))
+        K = (K0 + G.T @ G + X.T @ X + B.T @ B).tocsc(); b = b0 + G.T @ (gw * gt) + X.T @ (cw * CLR) + B.T @ (lbw * lb)
+        h = solver(K)(b)
+        dh = h[sb] - h[sa]; over = np.abs(dh) / sl > lim
+        gw = np.where(over | (gw > 0), np.maximum(gw, 1.0) * np.where(over, 3, 1), 0); gw = np.minimum(gw, 400); gt = np.where(over | (gt != 0), np.sign(dh) * lim * sl * 0.97, 0)
+        clr = np.array([(h[i] * (1 - t) + h[j] * t) - (h[i2] * (1 - t2) + h[j2] * t2) for i, j, t, i2, j2, t2 in OV])
+        bad = clr < CLR - 0.3; cw = np.where(bad | (cw > 0), np.maximum(cw, 4.0) * np.where(bad, 1.8, 1), 0)
+        lo = h[lowb] < lb - .1; lbw = np.where(lo | (lbw > 0), np.maximum(lbw, 1.0) * np.where(lo, 2, 1), 0)
+        log('heights round %d: %d over grade (worst %.0f%%), %d low bridges (worst %.1f m)' % (it, over.sum(), 100 * (np.abs(dh) / sl).max(), bad.sum(), clr.min()))
+    q = np.argsort(-np.abs(dh) / sl)[:12]; log('steepest left', [(int(n.C[se[i]]), n.U[sa[i]].round().tolist(), round(float(abs(dh[i]) / sl[i]), 2), int(n.real[se[i]])) for i in q])
+    n.H = h[:n.NU]; n.grad = np.zeros((n.NV, 2)); n.grad[J] = h[n.NU:].reshape(-1, 2); n.rj = rj
+    n.PH = []
+    for e in range(n.NE):
+        hh = n.H[n.idx[e]]; t = np.linspace(0, 1, len(hh)); s = np.r_[0, plen(n.L[e]).cumsum()]; s /= s[-1]
+        n.PH.append(CubicSpline(t, hh)(s) if len(hh) > 3 else np.interp(s, t, hh))
+    n.cut = np.abs(n.H - np.maximum(land.h(*n.U.T), 1.6))[~inbr]
+    log('roads sit off the natural land by %.2f m on average, 99%% within %.1f m' % (n.cut.mean(), np.percentile(n.cut, 99)))
+
+
+def widths(n):
+    """half width at every point: a street that changes width where it carries on through a junction tapers there"""
+    n.HW = [np.full(len(p), n.W[e] / 2) for e, p in enumerate(n.L)]
+    for v, pr in n.thru.items():
+        for a, ea, b, eb in pr:
+            if abs(n.W[a] - n.W[b]) < 0.15: continue
+            m = (n.W[a] + n.W[b]) / 4
+            for e, end in ((a, ea), (b, eb)):
+                p = n.L[e]; s = np.r_[0, plen(p).cumsum()]; d = s[-1] - s if end else s; T = min(6 + 9 * abs(n.W[e] / 2 - m), s[-1] * 0.48)
+                k = np.clip(1 - d / T, 0, 1); k = k * k * (3 - 2 * k); n.HW[e] = np.maximum(1.6, n.HW[e] + (m - n.W[e] / 2) * k)
+
+
+def thin(p, hw, tol=0.025):
+    """leave out points a straight line does without; the outline of a road needs far fewer than its centreline"""
+    keep = [0]; i = 0; m = len(p) - 1
+    while i < m:
+        j = i + 1
+        while j < m and hw[j] == hw[i] == hw[j + 1]:
+            seg = p[j + 1] - p[i]; L = np.hypot(*seg) or 1e-9; mid = p[i + 1:j + 1] - p[i]
+            if L > 90 or np.abs(mid[:, 0] * seg[1] - mid[:, 1] * seg[0]).max() / L > tol: break
+            j += 1
+        keep.append(j); i = j
+    return p[keep], hw[keep]
+
+
+def strip(p, hw, extra=0.0, side=0):
+    """the band a road covers; side 1 or -1 gives only one side of it"""
+    out = []; i = 0; m = len(p)
+    while i < m - 1:
+        if abs(hw[i] - hw[i + 1]) < 1e-6:
+            j = i + 1
+            while j < m - 1 and abs(hw[j + 1] - hw[i]) < 1e-6: j += 1
+            l = LineString(p[i:j + 1]); w = hw[i] + extra
+            out.append(l.buffer(w * side, single_sided=True, join_style='mitre', mitre_limit=3) if side else l.buffer(w, cap_style='flat', join_style='mitre', mitre_limit=3)); i = j
+        else:
+            a = max(0, i - 1); t0 = p[i + 1] - p[a]; t1 = p[min(m - 1, i + 2)] - p[i]; n0 = np.array([-t0[1], t0[0]]) / (np.hypot(*t0) or 1); n1 = np.array([-t1[1], t1[0]]) / (np.hypot(*t1) or 1)
+            w0, w1 = hw[i] + extra, hw[i + 1] + extra; lo = 0 if side == 1 else -1; hi = 0 if side == -1 else 1
+            q = Polygon([p[i] + n0 * w0 * hi, p[i + 1] + n1 * w1 * hi, p[i + 1] + n1 * w1 * lo, p[i] + n0 * w0 * lo]); out.append(q if q.is_valid else q.buffer(0)); i += 1
+    return out[0] if len(out) == 1 else unary_union(out)
+
+
+def polys(g):
+    if g.is_empty: return []
+    if g.geom_type == 'Polygon': return [g]
+    return [q for q in getattr(g, 'geoms', []) for q in polys(q)] if hasattr(g, 'geoms') else []
+
+
+NET = None
+
+
+def junction_patch(v):
+    """the kerb returns of one junction: fill each corner between two roads to a curve that suits it"""
+    n = NET; legs = n.inc[v]
+    near = [e for e in n.tree.query(Point(n.V[v]).buffer(45)) if not n.real[e]]
+    if not near: return None
+    o = Point(n.V[v]); hw = max(n.W[e] for e, _x in legs) / 2; cl = min(n.C[e] for e, _x in legs); u = max(n.urb[e] for e, _x in legs)
+    r = 5.0 if cl >= 5 else 6.5 if cl >= 3 else 8.0
+    if u > 150: r = min(r, 4.5)                         # tight city corners
+    out = []
+    todo = [r, r * .65, r * .42, r * .25]; done = None
+    for q in todo:
+        R = hw + q * 1.25 + 2.5; disc = o.buffer(R + q * 2, quad_segs=12); U = unary_union([n.strips[e] for e in near] + [n.disc[v]] if n.disc[v] is not None else [n.strips[e] for e in near]).intersection(disc)
+        if done is not None: U = U.union(done)
+        F = U.buffer(q, quad_segs=6).buffer(-q, quad_segs=6).difference(U); lim = o.buffer(R, quad_segs=12)
+        for f in polys(F):
+            if f.area > 0.05 and lim.contains(f): out.append(f.buffer(0.02, join_style='mitre'))
+        done = unary_union(out) if out else None
+    return done
+
+
+def end_disc(v):
+    """the round join under a junction, and the turning head of a dead end"""
+    n = NET; legs = n.inc[v]
+    if any(n.real[e] for e, _x in legs) and len(legs) < 3: return None
+    ws = sorted((n.HW[e][-1 if end else 0] for e, end in legs), reverse=True); o = Point(n.V[v])
+    if len(legs) == 1:
+        e = legs[0][0]
+        if not n.sw[e] or n.C[e] < 5: return o.buffer(ws[0], quad_segs=5)
+        for r in (7.2, 5.8, 4.8):
+            c = o.buffer(r + SWW)
+            if len(n.btree.query(c, predicate='intersects')) or any(g != e and n.strips[g].intersects(c) for g in n.tree.query(c)) or n.ls[e].length < 3 * r: continue
+            return o.buffer(r, quad_segs=8)
+        return o.buffer(ws[0], quad_segs=5)
+    return o.buffer(ws[1], quad_segs=5)
+
+
+def tile_job(k):
+    n = NET; ix, iz = k % 240, k // 240; x0, z0 = -HALF + ix * 256, -HALF + iz * 256; T = box(x0, z0, x0 + 256, z0 + 256); M = T.buffer(45, join_style='mitre')
+    E = [e for e in n.stree.query(M)]
+    gr = [n.strips[e] for e in E if not n.real[e]]; br = [n.strips[e] for e in E if n.real[e]]
+    J = n.ptree.query(M); gr += [n.patches[i] for i in J]
+    U = unary_union(gr) if gr else Polygon()
+    if not U.is_empty: U = U.buffer(1.2, join_style='mitre', mitre_limit=2).buffer(-1.2, join_style='mitre', mitre_limit=2).buffer(-0.4, join_style='mitre', mitre_limit=2).buffer(0.4, join_style='mitre', mitre_limit=2)
+    isl = []
+    keep = []
+    for p in polys(U):
+        holes = []
+        for h in p.interiors:
+            q = Polygon(h)
+            if q.area < 14 or q.buffer(-0.55).is_empty: continue
+            holes.append(h)
+        keep.append(Polygon(p.exterior, holes))
+    U = unary_union(keep) if keep else Polygon()
+    """narrow land between two carriageways: a kerbed island in town, plain ground outside it"""
+    S = Polygon(); I = Polygon()
+    sw = [e for e in E if n.sw[e] and not n.real[e]]
+    if sw:
+        Z = [n.swz[e] for e in sw] + [n.pzone[i] for i in J if n.pzone[i] is not None]
+        S = U.buffer(SWW, quad_segs=6).intersection(unary_union(Z)).difference(U)
+        gap = U.buffer(2.6, quad_segs=3).buffer(-2.6, quad_segs=3).difference(U).buffer(-0.3).buffer(0.3, join_style='mitre')
+        near = unary_union([n.ls[e].buffer(25) for e in sw])
+        I = unary_union([q for q in polys(gap) if q.area > 6 and q.intersects(near) and q.buffer(0.4).intersection(U).area > 0.3 * q.buffer(0.4).difference(q).area])
+        S = S.difference(I.buffer(0.02)).buffer(-0.45, join_style='mitre').buffer(0.45, join_style='mitre', mitre_limit=2.5).difference(U)
+        S = unary_union([q for q in polys(S) if q.area > 7])
+        """tiny scraps of ground closed in by footpaths become footpath"""
+        US = unary_union([U, S, I]); fill = [Polygon(h) for p in polys(US) for h in p.interiors if Polygon(h).area < 25]
+        if fill: S = unary_union([S] + [f.difference(U) for f in fill])
+    out = []
+    def faces(lines, classes, x):
+        if not lines: return
+        net = shapely.union_all(shapely.set_precision(lines + [T.exterior], 0.01), grid_size=0.01)
+        for f in polygonize(net):
+            c = f.representative_point()
+            if not T.contains(c): continue
+            for code, g in classes:
+                if g is None or shapely.contains(g, c): out.append((code, f)); break
+    Tb = T.buffer(0.5, join_style='mitre')
+    ln = [q.boundary for g in (U, S, I) for q in polys(g.intersection(Tb))]
+    for g in (U, S, I): shapely.prepare(g)
+    ln = [l for l in (l.intersection(T) for l in ln) if not l.is_empty]
+    if ln: faces(ln, [(0, U), (2, I), (1, S), (4, None)], 0)
+    if br:
+        B = unary_union(br); shapely.prepare(B); b = [l for l in (q.boundary.intersection(T) for q in polys(B.intersection(Tb))) if not l.is_empty]
+        if b: faces(b, [(5, B)], 1)
+    res = []
+    for code, f in out:
+        rings = []
+        for r in [f.exterior] + list(f.interiors):
+            q = np.round((np.array(r.coords)[:-1] - [x0, z0]) * 100).astype(int)
+            d = np.any(q != np.roll(q, 1, axis=0), axis=1); q = np.clip(q[d], 0, 25600)
+            if len(q) >= 3: rings.append(q)
+        if rings and f.area > 0.02: res.append((code, rings))
+    return k, res
+
+
+def surface(n):
+    global NET
+    NET = n
+    _h, bs = load(os.path.join(ROOT, 'buildings.txt')); TS, BN, V = bs['TS'], bs['BN'].astype(int), bs['V'].astype(float) / 10; o = np.r_[0, (BN * 2).cumsum()]
+    b = np.arange(len(BN)); t = np.searchsorted(TS, b, 'right') - 1; ring = []
+    for i in b: ring.append(Polygon(V[o[i]:o[i + 1]].reshape(-1, 2) + [-HALF + (t[i] % 240) * 256, -HALF + (t[i] // 240) * 256]))
+    ring = np.array(ring, dtype=object); ring = np.where(shapely.is_valid(ring), ring, shapely.buffer(ring, 0)); n.bld = ring; n.btree = STRtree(ring); log('buildings', len(ring))
+    n.ls = [LineString(p) for p in n.L]; n.tree = STRtree(n.ls)
+    n.T = [thin(p, n.HW[e]) for e, p in enumerate(n.L)]
+    n.strips = [strip(*t) for t in n.T]; n.stree = STRtree(n.strips)
+    """a one-way carriageway with its twin close on the driver's right has no footpath on that side"""
+    n.side = np.where(n.sw > 0, 3, 0)
+    for e in range(n.NE):
+        if not n.sw[e] or not n.F[e] & 1 or n.F[e] & 16: continue
+        l = n.ls[e]; hit = tot = 0
+        for f in np.linspace(.1, .9, 7):
+            q = np.array(l.interpolate(f, normalized=True).coords[0]); q2 = np.array(l.interpolate(min(1, f + .02), normalized=True).coords[0]); tt = q2 - q; tt /= np.hypot(*tt) or 1
+            a = q + np.array([-tt[1], tt[0]]) * (n.W[e] / 2 + .6); c = q + np.array([-tt[1], tt[0]]) * (n.W[e] / 2 + 16); pr = LineString([a, c]); tot += 1
+            for g in n.stree.query(pr, predicate='intersects'):
+                if g != e and n.F[g] & 1 and abs(np.dot(n.L[g][-1] - n.L[g][0], tt)) > .8 * np.hypot(*(n.L[g][-1] - n.L[g][0])): hit += 1; break
+        if hit * 2 > tot: n.side[e] = 1
+    log('one-sided footpaths', int((n.side == 1).sum()))
+    n.swz = [None] * n.NE
+    for e in range(n.NE):
+        if n.sw[e] and not n.real[e]: n.swz[e] = strip(*n.T[e], SWW + .02) if n.side[e] == 3 else unary_union([strip(*n.T[e], SWW + .02, -1), n.strips[e]])
+    with Pool(4) as p: n.disc = p.map(end_disc, range(n.NV), 200)
+    log('junction joins'); J = [v for v in range(n.NV) if len(n.inc[v]) >= 2 and not (len(n.inc[v]) == 2 and v in n.thru) and any(not n.real[e] for e, _x in n.inc[v])]
+    NET = n
+    with Pool(4) as p: pt = p.map(junction_patch, J, 50)
+    P, Z = [], []
+    for v in range(n.NV):
+        if n.disc[v] is None: continue
+        P.append(n.disc[v]); e = n.inc[v][0][0]; Z.append(n.disc[v].buffer(SWW + .02) if (len(n.inc[v]) == 1 and n.sw[e]) or (len(n.inc[v]) >= 2 and all(n.sw[e] for e, _x in n.inc[v])) else None)
+    np_ = 0
+    for v, q in zip(J, pt):
+        if q is None: continue
+        for f in polys(q):
+            np_ += 1; P.append(f); hit = [e for e, _x in n.inc[v] if n.sw[e] and n.strips[e].distance(f) < .3]; tot = [e for e, _x in n.inc[v] if n.strips[e].distance(f) < .3]
+            Z.append(f.buffer(SWW + .3) if len(hit) >= 2 or (len(hit) == 1 and len(tot) == 1) else None)
+    n.patches, n.pzone = P, Z; n.ptree = STRtree(P); log('kerb returns', np_)
+    ks = set()
+    for g in n.strips + P:
+        a, b_, c, d = g.bounds
+        for i in range(int((a - 3 + HALF) // 256), int((c + 3 + HALF) // 256) + 1):
+            for j in range(int((b_ - 3 + HALF) // 256), int((d + 3 + HALF) // 256) + 1):
+                if 0 <= i < 240 and 0 <= j < 240: ks.add(j * 240 + i)
+    ks = sorted(ks); NET = n
+    only = os.environ.get('TILES')
+    if only: a, b_, c, d = map(float, only.split(',')); ks = [k for k in ks if a <= -HALF + (k % 240) * 256 <= c and b_ <= -HALF + (k // 240) * 256 <= d]
+    log('tiles', len(ks))
+    with Pool(4) as p: res = p.map(tile_job, ks, 20)
+    n.tiles = res; log('tiles cut')
+
+
+def trim_job(v):
+    """how far each road's own plain stretch starts from this junction: past the kerb returns"""
+    n = NET; out = []
+    for e, end in n.inc[v]:
+        l = n.ls[e]; L = l.length; mx = min(30, L * .46); t = 0.0; near = [n.strips[g] for g, _x in n.inc[v] if g != e and not n.real[g]] + [n.patches[i] for i in n.ptree.query(l) if n.patches[i].distance(Point(n.V[v])) < 40]
+        for s in np.arange(0, mx + .01, .5):
+            d = L - s if end else s; q = np.array(l.interpolate(d).coords[0]); q2 = np.array(l.interpolate(d - .5 if d + .5 > L else d + .5).coords[0]); tt = q2 - q; tt /= np.hypot(*tt) or 1
+            o = np.array([-tt[1], tt[0]]) * (n.W[e] / 2 + .35)
+            if any(g.intersects(Point(q + o)) or g.intersects(Point(q - o)) for g in near): t = s + .5
+            elif s > t + 4: break
+        out.append((e, end, min(t, mx)))
+    return out
+
+
+def trims(n):
+    out = np.zeros((n.NE, 2))
+    with Pool(4) as p: res = p.map(trim_job, [v for v in range(n.NV) if len(n.inc[v]) >= 3], 50)
+    for r in res:
+        for e, end, t in r: out[e, end] = t
+    return out
+
+
+def main():
+    src, o1, o2 = sys.argv[1:4]; keep = os.environ.get('KEEP')      # KEEP=file saves the fit, so only the surface is redone next time
+    if keep and os.path.exists(keep): n = pickle.load(open(keep, 'rb'))
+    else:
+        land = Land(); n = read_net(src); log('read', n.NE, 'roads')
+        n.sw = footpaths(n); log('footpath streets', int(n.sw.sum())); through(n); grid(n); curves(n); log('curves'); bridge_kinds(n, land); heights(n, land); widths(n); n.tree = n.ls = None
+        if keep: pickle.dump(n, open(keep, 'wb'))
+    surface(n)
+    tr = trims(n); log('trims')
+    """drop buildings that stand on the road"""
+    off = set()
+    for k, res in n.tiles:
+        x0, z0 = -HALF + (k % 240) * 256, -HALF + (k // 240) * 256
+        for code, rings in res:
+            if code not in (0, 5): continue
+            g = Polygon(rings[0] / 100 + [x0, z0], [r / 100 + [x0, z0] for r in rings[1:]])
+            if not g.is_valid: g = g.buffer(0)
+            for i in n.btree.query(g, predicate='intersects'):
+                if n.bld[i].intersection(g).area > 0.6: off.add(int(i))
+    log('buildings on a road, left out:', len(off))
+    s = n.s; NP = np.array([len(p) for p in n.L], 'u2'); P0 = np.r_[0, (NP.astype(int) - 1).cumsum()[:-1]].astype('u4'); q = [np.round(p * 100).astype(int) for p in n.L]
+    for e in range(n.NE): q[e][0] = np.round(n.V[n.A[e]] * 100); q[e][-1] = np.round(n.V[n.B[e]] * 100)
+    D = np.concatenate([np.diff(p, axis=0) for p in q]); hq = [np.round(np.maximum(h, 0) * 50).astype(int) for h in n.PH]
+    for e in range(n.NE): hq[e][0] = round(max(0, n.H[n.A[e]]) * 50); hq[e][-1] = round(max(0, n.H[n.B[e]]) * 50)
+    F = (n.F & ~2) | np.where(n.real, 2, 0)
+    secs = [('A', s['A']), ('B', s['B']), ('P0', P0), ('X0', np.array([p[0, 0] for p in q], 'i4')), ('Z0', np.array([p[0, 1] for p in q], 'i4')),
+            ('DX', D[:, 0].astype('i2')), ('DZ', D[:, 1].astype('i2')), ('NP', NP), ('NM', s['NM']), ('W', s['W']), ('C', s['C']), ('F', F.astype('u1')), ('S', s['S']), ('SG', s['SG']), ('TR', s['TR']),
+            ('H0', np.array([h[0] for h in hq], 'u2')), ('DH', np.concatenate([np.diff(h) for h in hq]).astype('i2')), ('SW', n.side.astype('u1')), ('TM', np.round(tr * 4).astype('u1').ravel()),
+            ('GX', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 0].copy()), ('GZ', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 1].copy())]
+    save(o1, secs, {k: v for k, v in n.hdr.items() if k != 'sec'} | {'M': int(len(D)), 'v': 13})
+    """tiles: per face a class, its rings, and each ring's points as steps"""
+    TK, TF, FC, FR, RN, XS, ZS = [], [], [], [], [], [], []
+    for k, res in n.tiles:
+        TK.append(k); TF.append(len(res)); px = pz = 0
+        for code, rings in res:
+            FC.append(code); FR.append(len(rings))
+            for r in rings:
+                RN.append(len(r)); a = np.vstack([[px, pz], r]); d = np.diff(a, axis=0); XS.append(d[:, 0]); ZS.append(d[:, 1]); px, pz = r[-1]
+    XS, ZS = np.concatenate(XS), np.concatenate(ZS); log('faces', len(FC), 'points', len(XS), collections.Counter(FC))
+    save(o2, [('TK', np.array(TK, 'u2')), ('TF', np.array(TF, 'u2')), ('FC', np.array(FC, 'u1')), ('FR', np.array(FR, 'u2')), ('RN', np.array(RN, 'u2')), ('X', XS.astype('i2')), ('Z', ZS.astype('i2')), ('OFF', np.array(sorted(off), 'u4'))], {'v': 13})
+
+
+if __name__ == '__main__': main()

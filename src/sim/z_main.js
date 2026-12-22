@@ -91,6 +91,7 @@
      ========================================================== */
   var camPos = new THREE.Vector3(), look = new THREE.Vector3();
   function stepCamera(dt) {
+    if (DBG.cam) { var D = DBG.cam; camera.position.set(D[0], D[1], D[2]); camera.up.set(0, 1, 0); camera.lookAt(D[3], D[4], D[5]); return; }
     if (camMode === 1) {
       carG.updateMatrixWorld();
       camPos.set(0.02, 1.2, 0.36).applyMatrix4(carG.matrixWorld);
@@ -237,7 +238,7 @@
   })();
   $('fuelSel').addEventListener('change', function () { fuelFactor = +this.value; });
   $('pedSel').addEventListener('change', function () { pedCount = +this.value; });
-  $('shadowSel').addEventListener('change', function () { setShadows(+this.value); });
+  $('shadowSel').addEventListener('change', function () { setShadows(+this.value); film.ao = +this.value > 0; });
   $('soundBtn').addEventListener('click', function () { var on = Sound.toggle(); this.setAttribute('aria-pressed', String(on)); this.textContent = on ? 'Sound on' : 'Sound off'; canvas.focus(); });
   $('trafficSel').addEventListener('change', function () { trafficCount = +this.value; });
 
@@ -400,11 +401,11 @@
     /* sun and moon follow the car so its shadow stays sharp */
     /* the shadow box is snapped to whole shadow-map texels so edges do not crawl as the car moves */
     shF.set(-sdir.x, -Math.max(sdir.y, 0.05), -sdir.z).normalize(); shR.crossVectors(shF, yAxis).normalize(); shU.crossVectors(shR, shF);
-    var texel = 2 * SHR / SHMAP, cfx = car.x + Math.cos(car.h) * 8, cfz = car.z - Math.sin(car.h) * 8;
+    var texel = 2 * SHR / SHMAP, cfx = car.x + Math.cos(car.h) * SHR * 0.42, cfz = car.z - Math.sin(car.h) * SHR * 0.42;
     shC.set(cfx, car.y, cfz);
     var pr = shC.dot(shR), pu = shC.dot(shU);
     shC.addScaledVector(shR, Math.round(pr / texel) * texel - pr).addScaledVector(shU, Math.round(pu / texel) * texel - pu);
-    sun.target.position.copy(shC); sun.position.copy(shC).addScaledVector(shF, -150);
+    sun.target.position.copy(shC); sun.position.copy(shC).addScaledVector(shF, -220);
     moon.position.set(car.x - 30, car.y + 50, car.z + 20); moon.target.position.set(car.x, car.y, car.z);
     /* headlights at dusk, at night and in rain or fog */
     var lightsOn = LIT.uNight.value > 0.05 || W.rain > 0.5 || W.ff < 1200;
@@ -433,7 +434,7 @@
           if (d > 0.15) { var dj = Math.min(PL[i] - PL[a], PL[b] - PL[i]); if (dj < 30) near++; else mid++; if (list.length < 8 && dj >= 30) list.push([Math.round(PX[i]), Math.round(PZ[i]), +d.toFixed(2), Math.round(PL[b]), ECL[e], EF[e]]); }
         } }
       return { nearJunction: near, midRoad: mid, sample: list };
-    }, smoothNet: smoothNet, worst: function (k) { var out = []; for (var e = 0; e < NE; e++) { if (EF[e] & 2) continue; for (var i = ES[e] + 1; i < ES[e + 1] - 1; i++) { var l1 = PL[i] - PL[i - 1], l2 = PL[i + 1] - PL[i]; if (l1 < 1 || l2 < 1) continue; var g = Math.abs((PH[i + 1] - PH[i]) / l2 - (PH[i] - PH[i - 1]) / l1); out.push([g, i, e]); } } out.sort(function (a, b) { return b[0] - a[0]; }); return out.slice(0, k).map(function (o) { var i = o[1], e = o[2]; return [+(o[0] * 100).toFixed(1), Math.round(PX[i]), Math.round(PZ[i]), +PH[i - 1].toFixed(1), +PH[i].toFixed(1), +PH[i + 1].toFixed(1), i - ES[e], ES[e + 1] - 1 - i, ECL[e], EF[e], +(PL[i] - PL[i - 1]).toFixed(1), +(PL[i + 1] - PL[i]).toFixed(1)]; }); }, roadStats: function () {
+    }, worst: function (k) { var out = []; for (var e = 0; e < NE; e++) { if (EF[e] & 2) continue; for (var i = ES[e] + 1; i < ES[e + 1] - 1; i++) { var l1 = PL[i] - PL[i - 1], l2 = PL[i + 1] - PL[i]; if (l1 < 1 || l2 < 1) continue; var g = Math.abs((PH[i + 1] - PH[i]) / l2 - (PH[i] - PH[i - 1]) / l1); out.push([g, i, e]); } } out.sort(function (a, b) { return b[0] - a[0]; }); return out.slice(0, k).map(function (o) { var i = o[1], e = o[2]; return [+(o[0] * 100).toFixed(1), Math.round(PX[i]), Math.round(PZ[i]), +PH[i - 1].toFixed(1), +PH[i].toFixed(1), +PH[i + 1].toFixed(1), i - ES[e], ES[e + 1] - 1 - i, ECL[e], EF[e], +(PL[i] - PL[i - 1]).toFixed(1), +(PL[i + 1] - PL[i]).toFixed(1)]; }); }, roadStats: function () {
       /* bump height: how far each point sits off the straight line between the road 10 m either side of it */
       var n = 0, sum = 0, mx = 0, big = 0, steep = 0;
       for (var e = 0; e < NE; e++) { if (EF[e] & 2) continue; var a = ES[e], b = ES[e + 1] - 1, j0 = a, j1 = a;
@@ -446,50 +447,30 @@
           if (i > a && PL[i] - PL[i - 1] > 0.5 && Math.abs(PH[i] - PH[i - 1]) / (PL[i] - PL[i - 1]) > 0.3) steep++;
         } }
       return { bumpMeanCm: +(100 * sum / n).toFixed(2), bumpMaxCm: +(100 * mx).toFixed(1), over15cm: big, steeper30pct: steep, n: n };
-    }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, book: MapBook, finalPass: finalPass, setCam: setCam, cands: groundCands, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); }, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
-    jn: function () { return JN; }, roadAudit: function (every) {
-      /* v12: checks run over every road. Heights: bumps along a road, steps where a road meets a junction, land showing
-         through a road or a footpath. Footpaths: urban streets whose footpaths stop and start between blocks. */
-      every = every || 4;
-      var out = { junctionSteps: 0, junctions: 0, landThroughRoad: 0, landThroughPath: 0, sampled: 0, pathSampled: 0, swFlips: 0, worstStep: 0, samples: [] };
-      for (var v = 0; v < NV; v++) {
-        var J = JN[v]; if (!J) continue; out.junctions++;
-        J.legs.forEach(function (L) {
-          if (L.bridge) return;
-          /* where the road meets the junction surface, across its width */
-          for (var sd = -1; sd <= 1; sd++) {
-            var o = sd * (L.h - 0.1), d = L.trimM - 0.02, x = J.cx + L.dx * d - L.dz * o, z = J.cz + L.dz * d + L.dx * o, jh = jHeight(J, x, z);
-            if (jh !== jh) continue;
-            var st = Math.abs(legH(L, L.trimM) - jh);
-            if (st > 0.03) { out.junctionSteps++; if (out.samples.length < 6) out.samples.push(['seam', Math.round(x), Math.round(z), +st.toFixed(2)]); }
-            out.worstStep = Math.max(out.worstStep, st);
+    }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, book: MapBook, finalPass: finalPass, setCam: setCam, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, net: function () { return { PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length) buildSome(1000); } plan(car.x, car.z); }, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
+    /* drives both lanes of every road (part k of n) and reports steps, bumps, steep spots and places that are not road */
+    roadAudit: function (part, of) {
+      var out = { samples: 0, step: 0, bump: 0, steep: 0, off: 0, max: 0, km: 0, bad: [] };
+      function note(kind, x, z, v, e) { out[kind]++; if (out.bad.length < 400) out.bad.push([kind, Math.round(x), Math.round(z), +v.toFixed(3), ECL[e], EF[e], e]); }
+      for (var e = part; e < NE; e += of) {
+        var L = PL[ES[e + 1] - 1], w = EW[e], lanes = [w / 4, -w / 4]; out.km += L / 1000;
+        for (var q = 0; q < 2; q++) {
+          var h0 = NaN, h1 = NaN, ref = PH[ES[e]];
+          for (var s = 0.3; s < L; s += 2) {
+            var p = pointOn(e, s, lanes[q]), h = carGround(p[0], p[1], ref); ref = h; out.samples++;
+            if (!G.onRoad) note('off', p[0], p[1], s, e);
+            if (h0 === h0) {
+              var g = Math.abs(h - h0) / 2; if (g > out.max) out.max = g;
+              if (g > 0.26) note('steep', p[0], p[1], g, e);
+              if (h1 === h1) { var b = Math.abs(h - 2 * h0 + h1); if (b > 0.12) note('step', p[0], p[1], b, e); else if (b > 0.05) note('bump', p[0], p[1], b, e); }
+            }
+            h1 = h0; h0 = h;
           }
-        });
-      }
-      for (var i = 0; i < PX.length - 1; i += every) {
-        var e = PE[i]; if (PE[i + 1] !== e || PB[i] || PB[i + 1] || (EF[e] & 4)) continue;
-        for (var sd = -1; sd <= 1; sd++) {
-          var o = sd * (EW[e] / 2 - 0.3), x = PX[i] + PNX[i] * o, z = PZ[i] + PNZ[i] * o;
-          var land = padAdjust(x, z, terrainH(x, z, 1)); out.sampled++;
-          if (land > PH[i] - 0.01) { out.landThroughRoad++; if (out.samples.length < 12) out.samples.push(['land', Math.round(x), Math.round(z), +(land - PH[i]).toFixed(2)]); }
-        }
-        if (ESW[e]) for (sd = -1; sd <= 1; sd += 2) {
-          var o2 = sd * (EW[e] / 2 + SWW - 0.2), x2 = PX[i] + PNX[i] * o2, z2 = PZ[i] + PNZ[i] * o2;
-          if (onCarriageway(x2, z2, e, 0.3)) continue;
-          var land2 = padAdjust(x2, z2, terrainH(x2, z2, 1)); out.pathSampled++;
-          if (land2 > PH[i] + KERB + 0.02) out.landThroughPath++;
-        }
-      }
-      /* footpaths along a named street: count blocks whose footpath choice differs from both neighbours' */
-      for (var v2 = 0; v2 < NV; v2++) {
-        if (VAS[v2 + 1] - VAS[v2] < 2) continue;
-        for (var q = VAS[v2]; q < VAS[v2 + 1]; q++) for (var r = q + 1; r < VAS[v2 + 1]; r++) {
-          var e1 = VAI[q] >> 1, e2 = VAI[r] >> 1;
-          if (ENM[e1] && ENM[e1] === ENM[e2] && ESW[e1] !== ESW[e2]) out.swFlips++;
         }
       }
       return out;
-    }, roadStats0: null,
+    },
+    codeAt: codeAt, groundTop: groundTop, field: function (x, z, d) { roadField(x, z, d); return Object.assign({}, FL); }, pointOn: pointOn, ETR: function () { return ETR; }, cam: camera,
     sat: satBoxes, simTraffic: function (n, dt) { for (var k = 0; k < n; k++) { simTime += dt; updateSignals(simTime); stepTraffic(dt); } },
     trafficOverlaps: function () { var n = 0, list = []; for (var a = 0; a < others.length; a++) for (var b = a + 1; b < others.length; b++) { var A = others[a], B = others[b]; if (A.i < 0 || B.i < 0 || Math.abs(A.x - B.x) > 14 || Math.abs(A.z - B.z) > 14) continue; var TA = TYPES[A.type], TB = TYPES[B.type]; var r = satBoxes(A.x, A.z, A.h, TA.L / 2, TA.W / 2, B.x, B.z, B.h, TB.L / 2, TB.W / 2); if (r && r[0] > 0.05) { n++; if (list.length < 6) list.push([Math.round(A.x), Math.round(A.z), +r[0].toFixed(2), A.ghost > 0 || B.ghost > 0]); } } return { n: n, list: list, active: others.filter(function (o) { return o.i >= 0; }).length, moving: others.filter(function (o) { return o.i >= 0 && o.v > 1; }).length }; },
     sound: Sound, bld: function () { return BLD; }, onRoadArea: onRoadArea, onCw: onCarriageway,
@@ -506,14 +487,14 @@
     });
   }
   var extraP = fetch('extra.json').then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; });
-  Promise.all([loadData('terrain.txt'), loadData('land.txt'), loadImage('ground.jpg'), loadData('roads.txt'), loadData('buildings.txt'), extraP])
+  Promise.all([loadData('terrain.txt'), loadData('land.txt'), loadImage('ground.jpg'), loadData('roads.txt'), loadData('buildings.txt'), extraP, loadData('surface.txt')])
     .then(function (im) {
       loadMsg.textContent = 'Reading heights, streets, 152,000 buildings and 79 petrol stations…';
       return new Promise(function (ok, bad) {
         setTimeout(function () {
           try {
             decodeLand(im[0], im[1], im[2]);
-            parseRoads(im[3]); roadHeights(); buildIndex(); averageOverlaps(); smoothNet(40); gaussEdges(16); bridges(); buildUrban(); junctionShapes();
+            parseRoads(im[3]); buildIndex(); buildUrban(); parseSurface(im[6]);
             parseBuildings(im[4]); bucketTrees(); setupSignals();
             setupFuel(im[5] || {});
             ok();
