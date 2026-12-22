@@ -165,15 +165,15 @@
   var G = { onRoad: false, e: -1, surf: 0 };
   function carGround(x, z, refY) {
     var c = codeAt(x, z), h, e = -1;
-    var T = tileAt(x, z), hd = 0, ed = -1, far = 1e9;
+    var T = tileAt(x, z), hd = 0, ed = -1, far = 1e9, walkD = false;
     if (T) for (var lv = 1; lv < 4; lv++) {
       if (!T.rows[DECK + lv - 1] || !onDeck(x, z, lv) || !roadField(x, z, lv)) continue;
       var off = refY === null || refY === undefined ? 0 : Math.abs(FL.h - refY);
-      if (off < far) { far = off; hd = FL.h; ed = FL.e; }
+      if (off < far) { far = off; hd = FL.h; ed = FL.e; walkD = ESW[ed] && FL.d > EW[ed] / 2; }
     }
     if (ed >= 0) {
       h = groundTop(x, z);
-      if (refY !== null && refY !== undefined && Math.abs(hd - refY) <= Math.abs(h - refY) || c === LAND && !(refY < hd - 2.5)) { G.onRoad = true; G.e = ed; G.surf = 0; return hd; }
+      if (refY !== null && refY !== undefined && Math.abs(hd - refY) <= Math.abs(h - refY) || c === LAND && !(refY < hd - 2.5)) { G.onRoad = !walkD; G.e = walkD ? -1 : ed; G.surf = walkD ? 1 : 0; return walkD ? hd + KERB : hd; }
     }
     if (c === LAND) { G.onRoad = false; G.e = -1; G.surf = 2; return padAdjust(x, z, terrainH(x, z)); }
     roadField(x, z, 0); e = FL.e;
@@ -426,6 +426,34 @@
             }
           }
         });
+      });
+    }
+    /* footpaths across a bridge: a raised strip along each side of the deck */
+    if (T.deck) {
+      var seenD = ++stampId, dl = [];
+      for (k = 0; k < 16; k++) { var cg = ((((z0 + HALF) / GC) | 0) + (k >> 2)) * GN + (((x0 + HALF) / GC) | 0) + (k & 3); for (i = CS[cg]; i < CS[cg + 1]; i++) { var de = PE[CI[i]]; if (PB[CI[i]] && ESW[de] && fPaint(de, seenD)) dl.push(de); } }
+      dl.forEach(function (e) {
+        var L = PL[ES[e + 1] - 1], n = Math.max(1, Math.ceil(L / 2.4)), hw = EW[e] / 2, lev = PB[ES[e]];
+        for (var sd = 1; sd >= -1; sd -= 2) if (ESW[e] & (sd > 0 ? 1 : 2)) {
+          var prev = null;
+          for (var q = 0; q < n; q++) {
+            var pm = pointOn(e, (q + 0.5) * L / n, (hw + SWW / 2) * sd), mx = pm[0], mz = pm[1], ok = mx >= x0 && mx < x0 + 256 && mz >= z0 && mz < z0 + 256 && onDeck(mx, mz, lev);
+            if (ok) { roadField(mx, mz, lev); ok = FL.e === e || FL.d > EW[FL.e] / 2; }
+            if (!ok) { prev = null; continue; }
+            if (!prev) prev = across(q * L / n);
+            var cur = across((q + 1) * L / n);
+            dq(walk, prev.t0, cur.t0, prev.t1, cur.t1); dq(walk, prev.k0, cur.k0, prev.k1, cur.k1); dq(dec, prev.c0, cur.c0, prev.c1, cur.c1); dq(dec, prev.g0, cur.g0, prev.g1, cur.g1);
+            if (hi) dq(dec, vert(dec, cur.jx, cur.jy, cur.jz, UP, cJoint, 0.7), vert(dec, cur.jx + cur.ux, cur.jy, cur.jz + cur.uz, UP, cJoint, 0.7), vert(dec, cur.kx, cur.ky, cur.kz, UP, cJoint, 0.7), vert(dec, cur.kx + cur.ux, cur.ky, cur.kz + cur.uz, UP, cJoint, 0.7));
+            prev = cur;
+          }
+        }
+        function across(s) {
+          function at(o) { var p = pointOn(e, s, o * sd); roadField(p[0], p[1], lev); p[4] = FL.h; return p; }
+          var a = at(hw), b = at(hw + SWW), c = at(hw + 0.16), g = at(hw - 0.28), I = [-a[2] * sd, 0, -a[3] * sd];
+          return { t0: vert(walk, a[0], a[4] + KERB, a[1], UP, cFoot), t1: vert(walk, b[0], b[4] + KERB, b[1], UP, cFoot), k0: vert(walk, a[0], a[4] + KERB, a[1], I, cKerbF), k1: vert(walk, a[0], a[4] - 0.03, a[1], I, cKerbF),
+            c0: vert(dec, a[0], a[4] + KERB + 0.004, a[1], UP, cKerbT, 1), c1: vert(dec, c[0], c[4] + KERB + 0.004, c[1], UP, cKerbT, 1), g0: vert(dec, a[0], a[4] + 0.006, a[1], UP, cKerbF, 0.9), g1: vert(dec, g[0], g[4] + 0.006, g[1], UP, cKerbF, 0.9),
+            jx: a[0], jy: a[4] + KERB + 0.006, jz: a[1], kx: b[0], ky: b[4] + KERB + 0.006, kz: b[1], ux: -a[3] * 0.024, uz: a[2] * 0.024 };
+        }
       });
     }
     geoMesh(land, landMat, group, true); geoMesh(road, roadMat, group, true); geoMesh(walk, builtMat, group, true);

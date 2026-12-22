@@ -424,7 +424,7 @@
     drawHud(dt);
     renderFrame();
   }
-  window.__sim = { dem: demH, where: function () {
+  window.__sim = { dem: demH, cov: coverAt, where: function () {
       var near = 0, mid = 0, list = [];
       for (var e = 0; e < NE; e++) { if (EF[e] & 2) continue; var a = ES[e], b = ES[e + 1] - 1, j0 = a, j1 = a;
         for (var i = a; i <= b; i++) {
@@ -473,7 +473,7 @@
     },
     codeAt: codeAt, groundTop: groundTop, field: function (x, z, d) { roadField(x, z, +d || 0); return Object.assign({}, FL); }, pointOn: pointOn, ETR: function () { return ETR; }, cam: camera,
     sat: satBoxes, simTraffic: function (n, dt) { for (var k = 0; k < n; k++) { simTime += dt; updateSignals(simTime); stepTraffic(dt); } },
-    trafficOverlaps: function () { var n = 0, list = []; for (var a = 0; a < others.length; a++) for (var b = a + 1; b < others.length; b++) { var A = others[a], B = others[b]; if (A.i < 0 || B.i < 0 || Math.abs(A.x - B.x) > 14 || Math.abs(A.z - B.z) > 14) continue; var TA = TYPES[A.type], TB = TYPES[B.type]; var r = satBoxes(A.x, A.z, A.h, TA.L / 2, TA.W / 2, B.x, B.z, B.h, TB.L / 2, TB.W / 2); if (r && r[0] > 0.05) { n++; if (list.length < 6) list.push([Math.round(A.x), Math.round(A.z), +r[0].toFixed(2), A.ghost > 0 || B.ghost > 0]); } } return { n: n, list: list, active: others.filter(function (o) { return o.i >= 0; }).length, moving: others.filter(function (o) { return o.i >= 0 && o.v > 1; }).length }; },
+    trafficOverlaps: function () { var n = 0, list = []; for (var a = 0; a < others.length; a++) for (var b = a + 1; b < others.length; b++) { var A = others[a], B = others[b]; if (A.i < 0 || B.i < 0 || Math.abs(A.x - B.x) > 14 || Math.abs(A.z - B.z) > 14 || Math.abs(A.y - B.y) > 3.5) continue; var TA = TYPES[A.type], TB = TYPES[B.type]; var r = satBoxes(A.x, A.z, A.h, TA.L / 2, TA.W / 2, B.x, B.z, B.h, TB.L / 2, TB.W / 2); if (r && r[0] > 0.05) { n++; if (list.length < 6) list.push([Math.round(A.x), Math.round(A.z), +r[0].toFixed(2), A.ghost > 0 || B.ghost > 0]); } } return { n: n, list: list, active: others.filter(function (o) { return o.i >= 0; }).length, moving: others.filter(function (o) { return o.i >= 0 && o.v > 1; }).length }; },
     sound: Sound, bld: function () { return BLD; }, onRoadArea: onRoadArea, onCw: onCarriageway,
     tH: function (x, z, c) { return padAdjust(x, z, terrainH(x, z, c)); },
     stats: function () { return { edges: NE, points: PX ? PX.length : 0, buildings: BLD ? BLD.N : 0, signals: SIGS.length, chunks: chunks.size, queue: queue.length, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; } };

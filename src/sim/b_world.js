@@ -19,11 +19,16 @@
       '  /* grass: lush in the hollows and dry on the rises, mottled at every scale; how green the ground is says how much of it is grass */',
       '  float green = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92) * 14.0, 0.0, 1.0);',
       '  float dry = smoothstep(0.3, 0.62, macro * 0.7 + mid * 0.45);',
+      '  float top = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), paved = (1.0 - smoothstep(0.2, 0.3, (top - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b))) / max(top, 0.001))) * smoothstep(0.08, 0.13, top) * smoothstep(0.9, 0.97, ny) * (1.0 - smoothstep(260.0, 320.0, vWP.y));',
+      '  vec3 pave = diffuseColor.rgb;',
       '  diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(0.74, 0.95, 0.52), vec3(1.1, 1.0, 0.66), dry), 0.35 + 0.65 * green);',
       '  diffuseColor.rgb *= 0.78 + 0.5 * mid;',
       '  diffuseColor.rgb *= 0.55 + 0.9 * micro;',
       '  float dirt = smoothstep(0.62, 0.78, dfbm(vWP.xz * 0.09 + 11.0)) * 0.4;',
       '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.125, 0.08) * (0.7 + 0.6 * micro), dirt * (1.0 - smoothstep(600.0, 800.0, vWP.y)));',
+      '  /* forecourts and lanes: big old concrete slabs, stained and patched */',
+      '  if (paved > 0.0) { vec2 sp = vWP.xz / 2.4, sf = abs(fract(sp) - 0.5) * 2.4; float jo = smoothstep(1.17, 1.19, max(sf.x, sf.y)) * (1.0 - smoothstep(0.02, 0.09, px)), slab = hh(floor(sp)) * (1.0 - smoothstep(0.5, 1.4, px));',
+      '    pave *= (0.8 + 0.12 * slab + 0.34 * mid * mix(0.7, 1.0, macro)) * (0.86 + 0.28 * micro) * (1.0 - 0.45 * jo); diffuseColor.rgb = mix(diffuseColor.rgb, pave, paved); }',
       '  float rock = smoothstep(0.82, 0.62, ny);',
       '  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.115, 0.1) * (0.8 + 0.4 * micro), rock * 0.75);',
       '  sn = smoothstep(uSnowline - 40.0, uSnowline + 60.0, vWP.y + (n - 0.5) * 140.0) * smoothstep(0.6, 0.88, ny) * smoothstep(0.5, 0.68, vnoise(vWP.xz * 0.05) * 0.75 + vnoise(vWP.xz * 0.21) * 0.25 + (vWP.y - uSnowline) * 0.0012);',
@@ -262,7 +267,7 @@
     /* under the gums the ground is bark, leaf litter and dry tussock, not the dark canopy the satellite sees */
     var tcv = treeCover(x, z); if (tcv > 0.15 && h < 900) tc.lerp(cLitter, sstep(0.15, 0.8, tcv) * 0.7);
     tc.lerp(cLawn, Math.max(u > 30 ? clamp((u - 30) / 120, 0, 0.45) : 0, clamp(cov * 4.5, 0, 0.55)));
-    if (cov > 0.16) tc.lerp(cPave, clamp((cov - 0.16) * 3.2, 0, 0.82) * (0.85 + 0.3 * hash(Math.round(x / 12), Math.round(z / 12), 4)));
+    if (cov > 0.27) tc.lerp(cPave, sstep(0.27, 0.38, cov));      /* the middle of town is paved between the buildings */
     /* kunanyi / Mt Wellington: dark brown and grey dolerite above the forest */
     var n = hash(Math.round(x / 30), Math.round(z / 30), 11), n2 = hash(Math.round(x / 9), Math.round(z / 9), 5);
     var rock = sstep(560, 820, h + (n - 0.5) * 160);

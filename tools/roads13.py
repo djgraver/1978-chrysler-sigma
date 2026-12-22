@@ -25,6 +25,7 @@ import scipy.sparse as sp
 import scipy.sparse.linalg as spl
 from scipy.interpolate import CubicSpline
 import shapely
+from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Polygon, Point, box, MultiPolygon
 from shapely.strtree import STRtree
 from shapely.ops import unary_union, polygonize
@@ -100,8 +101,27 @@ def read_net(src):
     return n
 
 
+def footprints():
+    """building footprints in metres, one array of corners each"""
+    _h, bs = load(os.path.join(ROOT, 'buildings.txt')); TS, BN, V = bs['TS'], bs['BN'].astype(int), bs['V'].astype(float) / 10; o = np.r_[0, (BN * 2).cumsum()]
+    b = np.arange(len(BN)); t = np.searchsorted(TS, b, 'right') - 1
+    return [V[o[i]:o[i + 1]].reshape(-1, 2) + [-HALF + (t[i] % 240) * 256, -HALF + (t[i] // 240) * 256] for i in b]
+
+
+def frontage(n):
+    """how much of each road has a building close beside it, 0 to 1"""
+    f = footprints(); T = cKDTree(np.vstack([np.vstack([p, (p + np.roll(p, -1, 0)) / 2]) for p in f])); q, own = [], []
+    for e in range(n.NE):
+        s = np.r_[0, plen(n.L[e]).cumsum()]; t = (np.arange(max(1, round(s[-1] / 8))) + .5) / max(1, round(s[-1] / 8)) * s[-1]
+        q.append(np.c_[np.interp(t, s, n.L[e][:, 0]), np.interp(t, s, n.L[e][:, 1])]); own.append(np.full(len(t), e))
+    own = np.concatenate(own); d = T.query(np.vstack(q), distance_upper_bound=60)[0]
+    return np.bincount(own, d < n.W[own] / 2 + 22, n.NE) / np.bincount(own, minlength=n.NE)
+
+
 def footpaths(n):
-    """which streets have footpaths: the rule the page used up to v12, now baked"""
+    """which streets have footpaths: close streets around, or buildings along it; never a motorway or a ramp"""
+    front = frontage(n); names = n.hdr.get('names')
+    away = np.array([bool(names) and any(k in (names[n.NM[e]] or '') for k in ('Highway', 'Outlet', 'Freeway', 'Bypass', 'Arterial')) for e in range(n.NE)])
     raw_ = np.zeros((240, 240))
     for e in range(n.NE):
         if n.C[e] < 6: continue
@@ -110,22 +130,35 @@ def footpaths(n):
         np.add.at(raw_, (j, i), l / 10)
     urb = np.zeros((240, 240))
     urb[1:-1, 1:-1] = sum(raw_[1 + b:239 + b, 1 + a:239 + a] for b in (-1, 0, 1) for a in (-1, 0, 1))
-    sw = np.zeros(n.NE, int); n.urb = np.zeros(n.NE)
+    no = np.zeros(n.NE, bool); sw = np.zeros(n.NE, int); n.urb = np.zeros(n.NE)
     for e in range(n.NE):
         m = n.L[e][len(n.L[e]) // 2]; u = urb[min(239, max(0, int((m[1] + HALF) / 256))), min(239, max(0, int((m[0] + HALF) / 256)))]
         cl, f = n.C[e], n.F[e]; n.urb[e] = u
         w = (f & 32) or (u >= 40 and cl >= 2 and not (f & 14) and not (cl <= 3 and (f & 1) and u < 90))
-        if f & 64: w = False
+        long = plen(n.L[e]).sum() > 24
+        if front[e] >= (.5 if u >= 15 or cl >= 2 else .62) and long and u >= 8 and cl >= 1 and not f & 30 and not (away[e] and (f & 1 or front[e] < .75 or u < 15)): w = True
+        if f & 64 and not (u >= 40 and front[e] >= .6 and cl >= 4): w = False; no[e] = True      # the map says there is none; a street lined with houses gets one all the same
         sw[e] = 1 if w else 0
     for _ in range(6):
         flips = []
         for e in range(n.NE):
             if not n.NM[e] or n.F[e] & 14: continue
             v = [sw[g] for q in (n.A[e], n.B[e]) for g, _x in n.inc[q] if g != e and n.NM[g] == n.NM[e] and not n.F[g] & 14]
-            if len(v) >= 2 and all(v) and not sw[e] and not n.F[e] & 64: flips.append(e)
-            elif len(v) >= 2 and not any(v) and sw[e] and not n.F[e] & 32: flips.append(e)
+            if len(v) >= 2 and all(v) and not sw[e] and not no[e]: flips.append(e)
+            elif any(v) and not sw[e] and not no[e] and plen(n.L[e]).sum() <= 24: flips.append(e)
+            elif len(v) >= 2 and not any(v) and sw[e] and not n.F[e] & 32 and front[e] < .5: flips.append(e)
         for e in flips: sw[e] ^= 1
         if not flips: break
+    """a bridge in a street that has footpaths at both ends carries them across"""
+    br = lambda e: n.F[e] & 2 and not n.F[e] & 12 and n.C[e] >= 1 and not no[e] and not away[e]
+    def lands(v, e, seen):
+        for g, _x in n.inc[v]:
+            if g == e or g in seen: continue
+            if sw[g] and not n.F[g] & 2: return True
+            if br(g) and lands(n.B[g] if n.A[g] == v else n.A[g], g, seen | {g}): return True
+        return False
+    new = [e for e in range(n.NE) if br(e) and not sw[e] and lands(n.A[e], e, {e}) and lands(n.B[e], e, {e})]
+    sw[new] = 1
     return sw
 
 
@@ -377,12 +410,20 @@ def heights(n, land):
     ptE = np.zeros(n.NU, int); ptE[:n.NV] = -1; ptF = np.zeros(n.NU)
     for e in range(n.NE): ptE[n.idx[e][1:-1]] = e; ptF[n.idx[e]] = np.linspace(0, 1, len(n.idx[e]))
     P2 = shapely.points(n.U[n.NV:]); qa, qb = n.tree.query(P2, predicate='dwithin', distance=hwmax * 2 + 3)
-    pe = ptE[n.NV + qa]; ok = (pe != qb) & (n.real[pe] == n.real[qb]) & (n.lev[pe] == n.lev[qb]); qa, qb, pe = qa[ok], qb[ok], pe[ok]
+    pe = ptE[n.NV + qa]; ok = (pe != qb) & (n.real[pe] == n.real[qb])
+    def level(a, e, f): return n.lev[e] == n.lev[f] or any(np.hypot(*(n.U[a] - n.V[v])) < 70 for v in {n.A[e], n.B[e]} & {n.A[f], n.B[f]})      # decks parting at a fork part side by side first
+    ok &= np.array([o and level(a + n.NV, e, f) for o, a, e, f in zip(ok, qa, pe, qb)]); qa, qb, pe = qa[ok], qb[ok], pe[ok]
     sep = set()
     for a, _fa, b, _fb in n.over:                # a bridge and its approaches are on another level than the road below and its ends
-        near = lambda e: {e} | {g for v in (n.A[e], n.B[e]) for g, _x in n.inc[v]}
+        def near(e):
+            out = {e}; todo = [e]
+            while todo:
+                for g in {g for v in (n.A[todo[-1]], n.B[todo.pop()]) for g, _x in n.inc[v]} - out:
+                    out.add(g)
+                    if n.real[g] and len(out) < 40: todo.append(g)
+            return out
         sep |= {(int(i), int(j)) for i in near(a) for j in near(b) if i != j}; sep |= {(j, i) for i, j in sep}
-    ok = np.array([(int(i), int(j)) not in sep for i, j in zip(pe, qb)]); qa, qb, pe = qa[ok], qb[ok], pe[ok]
+    ok = np.array([(int(i), int(j)) not in sep or bool(n.real[i] and n.real[j] and {n.A[i], n.B[i]} & {n.A[j], n.B[j]}) for i, j in zip(pe, qb)]); qa, qb, pe = qa[ok], qb[ok], pe[ok]
     LS = np.array(n.ls, dtype=object); dist = shapely.distance(P2[qa], LS[qb]); ok = dist < (n.W[pe] + n.W[qb]) / 2 + 3.0; qa, qb, pe = qa[ok], qb[ok], pe[ok]
     fr = shapely.line_locate_point(LS[qb], P2[qa], normalized=True)
     for a, b, f, x in zip(qa + n.NV, qb, fr, 5 + 55 * np.clip(((n.W[pe] + n.W[qb]) / 2 + 1.5 - dist[ok]) / 2.5, 0, 1)):
@@ -399,7 +440,6 @@ def heights(n, land):
         for a, b in zip(i, j):
             if (b - a) * n.sp[e] > 3 * n.W[e]: r += [k] * 2; c += [ix[a], ix[b]]; d += [8.0, -8.0]; k += 1
     """two junctions so close that their corners touch share one slope"""
-    from scipy.spatial import cKDTree
     kj = 0; JV = np.array(J)
     for a, b in cKDTree(n.V[JV]).query_pairs(26.0):
         for v, w_ in ((JV[a], JV[b]), (JV[b], JV[a])):
@@ -409,6 +449,12 @@ def heights(n, land):
             r += [k] * 2; c += [JV[a], JV[b]]; d += [25.0, -25.0]; k += 1
             x = 160.0 * (1 - np.hypot(*o) / (rj[v] + rj[w_]))
             for q in (0, 1): r += [k] * 2; c += [jx[v] + q, jx[w_] + q]; d += [x, -x]; k += 1
+    """a deck is level from side to side, so the junction at its end is too"""
+    for v in JV:
+        for e, end in n.inc[v]:
+            if n.real[e]:
+                ix = n.idx[e]; o = n.U[ix[-2 if end else 1]] - n.V[v]; o = o / (np.hypot(*o) or 1)
+                r += [k] * 2; c += [jx[v], jx[v] + 1]; d += [-300.0 * o[1], 300.0 * o[0]]; k += 1
     """a road that only passes close by a junction, without joining it, runs in the junction's plane too"""
     kn = 0; tr = cKDTree(n.U[n.NV:]); near = tr.query_ball_point(n.V[JV], rj[JV] * 1.6 + 1.5)
     for v, pt in zip(JV, near):
@@ -595,6 +641,8 @@ def tile_job(k):
         """tiny scraps of ground closed in by footpaths become footpath"""
         US = unary_union([U, S, I]); fill = [Polygon(h) for p in polys(US) for h in p.interiors if Polygon(h).area < 25]
         if fill: S = unary_union([S] + [f.difference(U) for f in fill])
+        cap = [n.caps[i] for i in n.ctree.query(T)]
+        if cap: S = S.difference(unary_union(cap)); S = unary_union([q for q in polys(S) if q.area > 1])
     out = []
     def faces(lines, classes, x):
         if not lines: return
@@ -627,16 +675,20 @@ def tile_job(k):
 def surface(n):
     global NET
     NET = n
-    _h, bs = load(os.path.join(ROOT, 'buildings.txt')); TS, BN, V = bs['TS'], bs['BN'].astype(int), bs['V'].astype(float) / 10; o = np.r_[0, (BN * 2).cumsum()]
-    b = np.arange(len(BN)); t = np.searchsorted(TS, b, 'right') - 1; ring = []
-    for i in b: ring.append(Polygon(V[o[i]:o[i + 1]].reshape(-1, 2) + [-HALF + (t[i] % 240) * 256, -HALF + (t[i] // 240) * 256]))
+    ring = [Polygon(p) for p in footprints()]
     ring = np.array(ring, dtype=object); ring = np.where(shapely.is_valid(ring), ring, shapely.buffer(ring, 0)); n.bld = ring; n.btree = STRtree(ring); log('buildings', len(ring))
     n.ls = [LineString(p) for p in n.L]; n.tree = STRtree(n.ls)
     n.T = [thin(p, n.HW[e]) for e, p in enumerate(n.L)]
     n.strips = [strip(*t) for t in n.T]
+    n.caps = []                                  # where a bridge lands, its own footpaths take over from those on the ground
+    for e in np.where(n.real)[0]:
+        for v in (n.A[e], n.B[e]):
+            if any(not n.real[g] for g, _x in n.inc[v]): n.caps.append(strip(*n.T[e], SWW if n.sw[e] else 0).intersection(Point(n.V[v]).buffer(9)))
+    n.ctree = STRtree(n.caps)
     for e in np.where(n.real)[0]:                # a deck laps 0.4 m over what it joins, so no sliver of ground shows at the joint
         p, hw = n.T[e]; a, b = p[0] - p[1], p[-1] - p[-2]
         q = p.copy(); q[0] += a / np.hypot(*a) * .4; q[-1] += b / np.hypot(*b) * .4; n.strips[e] = strip(q, hw)
+        if n.sw[e]: n.strips[e] = strip(q, hw, SWW) if not n.F[e] & 1 else unary_union([n.strips[e], strip(q, hw, SWW, -1)])      # its footpaths are part of the deck
     n.stree = STRtree(n.strips)
     """a one-way carriageway with its twin close on the driver's right has no footpath on that side"""
     n.side = np.where(n.sw > 0, 3, 0)
@@ -649,6 +701,7 @@ def surface(n):
             for g in n.stree.query(pr, predicate='intersects'):
                 if g != e and n.F[g] & 1 and abs(np.dot(n.L[g][-1] - n.L[g][0], tt)) > .8 * np.hypot(*(n.L[g][-1] - n.L[g][0])): hit += 1; break
         if hit * 2 > tot: n.side[e] = 1
+    n.side[n.real & (n.sw > 0) & ((n.F & 1) > 0)] = 1
     log('one-sided footpaths', int((n.side == 1).sum()))
     n.swz = [None] * n.NE
     for e in range(n.NE):

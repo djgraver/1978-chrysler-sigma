@@ -314,12 +314,12 @@
             if (!clearD) break; len0 = dl;
           }
           if (len0 > d0 + 5) {
-            var slab = hash(b, 27, 1) < 0.55, dcol = hash(b, 28, 1) < 0.75 ? cSlab : cGravelD, lanesD = slab ? [[-1.35, 1.35]] : [[-1.1, -0.45], [0.45, 1.1]];
+            var slab = hash(b, 27, 1) < 0.55, dcol = hash(b, 28, 1) < 0.75 ? cSlab : cGravelD, lanesD = slab ? [[-1.35, -0.45], [-0.45, 0.45], [0.45, 1.35]] : [[-1.1, -0.45], [0.45, 1.1]];
             lanesD.forEach(function (w) {
               var pv = null;
-              for (var dq = d0; dq <= len0 + 0.01; dq += Math.min(1.6, Math.max(0.2, len0 - dq))) {
+              for (var dq = d0; dq <= len0 + 0.01; dq += Math.min(1.1, Math.max(0.2, len0 - dq))) {
                 var cu = [];
-                for (var qq = 0; qq < 2; qq++) { var ex = road.x + road.tx * (ds0 + w[qq]) + dnX * dq, ez = road.z + road.tz * (ds0 + w[qq]) + dnZ * dq; cu.push([ex, terrainH(ex, ez) + 0.07, ez]); }
+                for (var qq = 0; qq < 2; qq++) { var ex = road.x + road.tx * (ds0 + w[qq]) + dnX * dq, ez = road.z + road.tz * (ds0 + w[qq]) + dnZ * dq; cu.push([ex, terrainH(ex, ez) + 0.09, ez]); }
                 if (pv) { tri(pv[0], pv[1], cu[1], dcol, [w[0], dq, 0], [w[1], dq, 0], [w[1], dq + 1, 0], true, 40); tri(pv[0], cu[1], cu[0], dcol, [w[0], dq, 0], [w[1], dq + 1, 0], [w[0], dq + 1, 0], true, 40); }
                 pv = cu; if (dq >= len0) break;
               }

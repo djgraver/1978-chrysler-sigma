@@ -483,7 +483,7 @@
       for (var k = 0; k < others.length && clear; k++) {
         var p = others[k];
         if (p === o || p.i < 0) continue;
-        if (Math.hypot(p.x - o.nxp, p.z - o.nzp) < (T.L + TYPES[p.type].L) / 2 + 6) clear = false;
+        if (Math.hypot(p.x - o.nxp, p.z - o.nzp) < (T.L + TYPES[p.type].L) / 2 + 6 && Math.abs(p.y - PH[i]) < 3.5) clear = false;
       }
       if (!clear) { o.i = si; o.t = st; o.dir = sdr; continue; }
       o.v = ESP[e] / 3.6 * o.k * 0.7; o.stun = 0; o.book = -1; o.nx = -1; o.nxV = -1; o.fromV = -1; o.wait = 0; o.ghost = 0; o.stuck = 0;
@@ -519,12 +519,35 @@
      to where it leaves. It may go only if no car already in the junction has a movement that crosses or merges with
      it. Cars coming from the same road follow each other in; opposing cars going straight pass side by side. */
   var JBOOK = new Map();
+  /* how far left of the centreline a car drives at s metres along road e. Where a pair of one-way carriageways joins
+     a two-way road they run to one point, so each side moves over to its own half of the road as it gets there. */
+  var EOFF = null;
+  function laneOff(e, s, o) {
+    var w = EW[e]; if (!(EF[e] & 1)) return Math.max(w / 4, 1.25);
+    if (!EOFF) EOFF = new Map();
+    var J = EOFF.get(e), off = w >= 7 ? o.lane * w / 4 : 0, L = PL[ES[e + 1] - 1];
+    if (J === undefined) {
+      J = [0, 0];
+      for (var q = 0; q < 2; q++) {
+        var v = q ? EB[e] : EA[e], best = 0.8, opp = false;
+        for (var i = VAS[v]; i < VAS[v + 1]; i++) {
+          var g = VAI[i] >> 1; if (g === e) continue;
+          if (EF[g] & 1) { if ((VAI[i] & 1) !== q && turnCos(VAI[i], e * 2 + q) < -0.8) opp = true; continue; }
+          var c = turnCos(e * 2 + q, VAI[i]); if (c > best) { best = c; J[q] = Math.max(EW[g] / 4, 1.25); }
+        }
+        if (!opp) J[q] = 0;
+      }
+      EOFF.set(e, J);
+    }
+    for (var z = 0; z < 2; z++) if (J[z]) { var d = z ? L - s : s, D = Math.min(65, L * 0.6); if (d < D) off = lerp(J[z], off, sstep(0, D, d)); }
+    return off;
+  }
   function laneEnd(e, atEnd, outward, o) {
     /* a point at the rim of the junction on the left-hand side of the road, for a car leaving (outward) or arriving */
     var w = EW[e], v = atEnd ? EB[e] : EA[e], p0 = atEnd ? ES[e + 1] - 1 : ES[e], p1 = atEnd ? p0 - 1 : p0 + 1;
     var dx = PX[p1] - PX[p0], dz = PZ[p1] - PZ[p0], l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;   /* pointing away from the junction */
-    var r = Math.min(VR[v] + 1, PL[ES[e + 1] - 1] * 0.45), sx = outward ? dx : -dx, sz = outward ? dz : -dz;   /* direction of travel */
-    var off = (EF[e] & 1) ? (w >= 7 ? o.lane * w / 4 : 0) : w / 4;
+    var r = Math.min(Math.max(VR[v] + 1, VAS[v + 1] - VAS[v] > 2 ? ETR[e * 2 + (atEnd ? 1 : 0)] : 0), PL[ES[e + 1] - 1] * 0.45), sx = outward ? dx : -dx, sz = outward ? dz : -dz;   /* direction of travel */
+    var off = laneOff(e, atEnd ? PL[ES[e + 1] - 1] - r : r, o);
     return [PX[p0] + dx * r + sz * off, PZ[p0] + dz * r - sx * off, sx, sz];
   }
   function segX(a, b, c, d) {
@@ -549,7 +572,10 @@
     var oe = o.nx >> 1, oEnd = o.nx & 1, A = laneEnd(e, atEnd, false, o), B = laneEnd(oe, oEnd === 1, true, o);
     var mv = { car: o, inKey: e * 2 + (atEnd ? 1 : 0), out: oe, a: [A[0], A[1]], b: [B[0], B[1]] };
     var list = JBOOK.get(v) || [];
-    if (o.wait < 9) for (var k = 0; k < list.length; k++) if (list[k].car !== o && conflicts(mv, list[k])) return false;
+    /* a short road between two junctions: only go if there is room to stop on it, so the junction is never blocked */
+    if (o.wait < 14 && PL[ES[oe + 1] - 1] < 32) for (var j = 0; j < others.length; j++) { var c2 = others[j]; if (c2 !== o && c2.i >= 0 && c2.v < 2 && PE[c2.i] === oe && c2.dir === (oEnd ? -1 : 1)) return false; }
+    /* after a long wait it goes anyway, but never while another car is still in the middle */
+    if (o.wait < 25) for (var k = 0; k < list.length; k++) { var c3 = list[k].car; if (c3 !== o && conflicts(mv, list[k]) && (o.wait < 9 || Math.hypot(c3.x - VX[v], c3.z - VZ[v]) < VR[v] + 4)) return false; }
     list.push(mv); JBOOK.set(v, list); o.book = v;
     return true;
   }
@@ -563,12 +589,17 @@
   function boxHit(ax, az, ah, al, aw, bx, bz, bh, bl, bw) {
     return satBoxes(ax, az, ah, al / 2 + 0.35, aw / 2 + 0.15, bx, bz, bh, bl / 2 + 0.35, bw / 2 + 0.15) !== null;
   }
+  /* how straight the way through a junction is: 1 straight on, 0 a right angle, -1 back the way it came */
+  function turnCos(inK, outK) {
+    function dir(k) { var g = k >> 1, end = k & 1, a = end ? ES[g + 1] - 1 : ES[g], b = end ? Math.max(ES[g], a - 2) : Math.min(ES[g + 1] - 1, a + 2), dx = PX[b] - PX[a], dz = PZ[b] - PZ[a], l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; }
+    var A = dir(inK), B = dir(outK); return -(A[0] * B[0] + A[1] * B[1]);
+  }
   var simTime = 0, trafficCount = 90;
   function placeOther(o, e) {
     var sl = PL[o.i + 1] - PL[o.i] || 1, w = EW[e];
     var t = clamp(o.t / sl, 0, 1), dx = (PX[o.i + 1] - PX[o.i]) / sl * o.dir, dz = (PZ[o.i + 1] - PZ[o.i]) / sl * o.dir;
     /* two-way roads: keep left, at least far enough over that opposing cars pass clear of each other */
-    var off = (EF[e] & 1) ? (w >= 7 ? o.lane * w / 4 : 0) : Math.max(w / 4, 1.25);
+    var off = laneOff(e, PL[o.i] + clamp(o.t, 0, sl), o);
     o.nxp = PX[o.i] + (PX[o.i + 1] - PX[o.i]) * t + dz * off; o.nzp = PZ[o.i] + (PZ[o.i + 1] - PZ[o.i]) * t - dx * off;
     o.hy = Math.atan2(-dz, dx); o.tt = t; o.sl = sl;
   }
@@ -580,8 +611,13 @@
       if (o.i < 0 || Math.hypot(o.x - car.x, o.z - car.z) > 440) { release(o); spawnOther(o, false); if (o.i < 0) continue; }
       var e = PE[o.i], a = ES[e], b = ES[e + 1] - 1, sl, T = TYPES[o.type];
       var toEnd = o.dir > 0 ? PL[b] - PL[o.i] - o.t : PL[o.i] + o.t, target = ESP[e] / 3.6 * o.k * (T.bus || T.truck ? 0.85 : 1);
-      if (toEnd < 16) target = Math.min(target, 5 + toEnd * 0.4);
-      var vEnd = o.dir > 0 ? EB[e] : EA[e], sig = SIGV.get(vEnd), red = false;
+      var vEnd = o.dir > 0 ? EB[e] : EA[e], endK = e * 2 + (o.dir > 0 ? 1 : 0), legs = VAS[vEnd + 1] - VAS[vEnd];
+      /* slow for the turn it is about to make: not at all to carry straight on, to a crawl for a sharp corner */
+      if (toEnd < 45 && (legs > 2 || legs < 2)) {
+        if (o.nx < 0 || o.nxV !== vEnd) { o.nx = pickNext(o, vEnd, e); o.nxV = vEnd; }
+        var bendy = legs < 2 || o.nx < 0 ? 1 : 1 - turnCos(endK, o.nx); if (bendy > 0.05) target = Math.min(target, lerp(16, 5, clamp(bendy, 0, 1)) + Math.max(0, toEnd - 6) * 0.35);
+      }
+      var sig = SIGV.get(vEnd), red = false;
       if (sig) {
         var grp = sig.groupOf.get(e * 2 + (o.dir > 0 ? 1 : 0));
         if (grp !== undefined) {
@@ -590,26 +626,32 @@
         }
       }
       /* book the junction ahead once close to it; wait at its edge if the way through is not clear */
-      var hold = VR[vEnd] + 2.5 + T.L / 2;
-      if (!red && toEnd < hold + 9 && o.book !== vEnd) {
+      var hold = Math.max(VR[vEnd] + 1, legs > 2 ? ETR[endK] : 0) + 1.5 + T.L / 2;     /* where roads run together at a shallow angle, before they touch */
+      if (!red && toEnd < hold + 9 + o.v * o.v * 0.11 && o.book !== vEnd) {
         if (!tryBook(o, vEnd, e, o.dir > 0)) { target = Math.min(target, Math.max(0, toEnd - hold) * 0.6); o.wait += dt; }
         else o.wait = 0;
       }
       /* let go of the junction behind once the whole car is clear of it */
       if (o.book >= 0 && o.book !== vEnd && o.fromV === o.book) {
         var gone = o.dir > 0 ? PL[o.i] + o.t - PL[a] : PL[b] - PL[o.i] - o.t;
-        if (gone > VR[o.book] + T.L + 1) release(o);
+        if (gone > Math.max(VR[o.book], VAS[o.book + 1] - VAS[o.book] > 2 ? ETR[e * 2 + (o.dir > 0 ? 0 : 1)] : 0) + T.L / 2 + 1.5) release(o);
       } else if (o.book >= 0 && o.book !== vEnd && o.fromV !== o.book) release(o);
       var fxo = Math.cos(o.h), fzo = -Math.sin(o.h), myL = T.L;
-      function follow(px, pz, pv, ph, pl) {
+      var facing = false;
+      function follow(px, pz, pv, ph, pl, pw) {
         var dxp = px - o.x, dzp = pz - o.z, ahead = dxp * fxo + dzp * fzo, side = Math.abs(dxp * fzo - dzp * fxo);
-        if (ahead > 0 && ahead < 30 && side < 2.4) {
+        /* one coming the other way only matters if it is really in this car's path */
+        var opp = fxo * Math.cos(ph) - fzo * Math.sin(ph) < 0.2;
+        if (ahead > 0 && ahead < (opp ? 14 : 30) && side < (opp ? (T.W + pw) / 2 + 0.15 : 2.4)) {
+          if (opp && ahead < 12) facing = true;
           var along = Math.max(0, pv * (fxo * Math.cos(ph) - fzo * Math.sin(ph))), gap = ahead - (myL + pl) / 2 - 2.5;
           target = Math.min(target, along + Math.max(0, gap) * 0.55);
         }
       }
-      follow(car.x, car.z, car.vx, car.h, 4.3);
-      for (var k2 = 0; k2 < others.length; k2++) if (k2 !== q && others[k2].i >= 0) { var p = others[k2]; if (Math.abs(p.x - o.x) < 30 && Math.abs(p.z - o.z) < 30) follow(p.x, p.z, p.v, p.h, TYPES[p.type].L); }
+      if (Math.abs(car.y - o.y) < 3.5) follow(car.x, car.z, car.vx, car.h, 4.3, 1.6);
+      for (var k2 = 0; k2 < others.length; k2++) if (k2 !== q && others[k2].i >= 0) { var p = others[k2]; if (Math.abs(p.x - o.x) < 30 && Math.abs(p.z - o.z) < 30 && Math.abs(p.y - o.y) < 3.5 && !(o.ghost > 0 && Math.hypot(p.x - o.x, p.z - o.z) < 9)) follow(p.x, p.z, p.v, p.h, TYPES[p.type].L, TYPES[p.type].W); }
+      /* two cars nose to nose would wait for each other for ever: after a while one eases past */
+      if (facing && o.v < 0.3 && !red) { o.jam = (o.jam || 0) + dt; if (o.jam > 5 + (q % 5)) { o.ghost = 3; o.jam = 0; } } else o.jam = 0;
       if (o.stun > 0) { o.stun -= dt; target = 0; }
       o.braking = target < o.v - 0.4;
       o.v += clamp(Math.max(0, target) - o.v, -6.5 * dt, (T.bus || T.truck ? 1.2 : 2.0) * dt);
@@ -631,11 +673,11 @@
       else for (k2 = 0; k2 < others.length && !blocked; k2++) {
         if (k2 === q) continue;
         p = others[k2];
-        if (p.i < 0 || Math.abs(p.x - o.nxp) > 14 || Math.abs(p.z - o.nzp) > 14) continue;
+        if (p.i < 0 || Math.abs(p.x - o.nxp) > 14 || Math.abs(p.z - o.nzp) > 14 || Math.abs(p.y - o.y) > 3.5) continue;     /* one over a bridge, one under it */
         var P2 = TYPES[p.type];
         if (!boxHit(o.nxp, o.nzp, nh, myL, T.W, p.x, p.z, p.h, P2.L, P2.W)) continue;
-        /* only the car behind gives way: the other car's centre is ahead of this one's */
-        if ((p.x - o.x) * Math.cos(nh) - (p.z - o.z) * Math.sin(nh) > -0.5) {
+        /* the car behind gives way, and no car may move into another beside it */
+        if (!boxHit(o.x, o.z, o.h, myL, T.W, p.x, p.z, p.h, P2.L, P2.W) || (p.x - o.x) * Math.cos(nh) - (p.z - o.z) * Math.sin(nh) > -0.5) {
           blocked = true;
           /* each in front of the other (bad road shapes can do this): nobody can give way, so ease through sooner */
           if ((o.x - p.x) * Math.cos(p.h) - (o.z - p.z) * Math.sin(p.h) > -0.5) o.stuck = (o.stuck || 0) + dt * 3;
