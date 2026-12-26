@@ -269,8 +269,10 @@
       if (detail === 2 && frontI >= 0) {
         var fa = pts[frontI], fc = pts[(frontI + 1) % n], fl = Math.hypot(fc[0] - fa[0], fc[1] - fa[1]);
         var fnx = sgn * (fc[1] - fa[1]) / fl, fnz = -sgn * (fc[0] - fa[0]) / fl, ftx = (fc[0] - fa[0]) / fl, ftz = (fc[1] - fa[1]) / fl;
-        /* a verandah across the front of older single-storey houses */
-        if ((st === 2 || st === 3) && hgt < 4.6 && fl > 5 && hash(b, 13, 1) < 0.6) {
+        /* a verandah across the front of older single-storey houses, unless it would stand on the road */
+        var porch = (st === 2 || st === 3) && hgt < 4.6 && fl > 5 && hash(b, 13, 1) < 0.6;
+        for (var pk = 0; pk < 5 && porch; pk++) if (codeAt(fa[0] + (fc[0] - fa[0]) * pk / 4 + fnx * 2.6, fa[1] + (fc[1] - fa[1]) * pk / 4 + fnz * 2.6) === ROAD) porch = false;
+        if (porch) {
           var dep = 2.2, vy0 = eave - 0.3, vy1 = Math.max(gy + 2.45, eave - 0.85), inset = 0.3;
           var va = [fa[0] + ftx * inset, fa[1] + ftz * inset], vc = [fc[0] - ftx * inset, fc[1] - ftz * inset];
           var vao = [va[0] + fnx * dep, va[1] + fnz * dep], vco = [vc[0] + fnx * dep, vc[1] + fnz * dep];
@@ -300,7 +302,7 @@
           for (var sb = 0; sb < 7; sb++) {
             var su = (hash(b, 24, sb) - 0.5) * (fl - 0.8); if (Math.abs(su) < 1.1) continue;
             var sx = (fa[0] + fc[0]) / 2 + ftx * su + fnx * (0.75 + 0.3 * hash(b, 25, sb)), sz = (fa[1] + fc[1]) / 2 + ftz * su + fnz * (0.75 + 0.3 * hash(b, 25, sb));
-            if ((st === 2 || st === 3) && hgt < 4.6 && hash(b, 13, 1) < 0.6) { sx += fnx * 2.1; sz += fnz * 2.1; }     /* in front of the verandah */
+            if (porch) { sx += fnx * 2.1; sz += fnz * 2.1; }     /* in front of the verandah */
             if (codeAt(sx, sz) === LAND) GARDEN.push(sx, sz, 0.3 + 0.2 * hash(b, 26, sb));
           }
         }

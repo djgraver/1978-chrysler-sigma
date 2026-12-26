@@ -318,6 +318,26 @@
     }
     return out;
   }
+  /* the walls along one ring of a deck, edge by edge. A piece of only a few metres that joins nothing (the tip of the gap where
+     two carriageways part) would be a block of concrete in the middle of the road: it is left out */
+  function ringWalls(P, sg, x0, z0, level) {
+    var n = P.length / 2, W = [], q, s, runs = [], run = null;
+    for (q = 0; q < n; q++) {
+      var w = (q + 1) % n, ax = P[q * 2], az = P[q * 2 + 1], bx = P[w * 2], bz = P[w * 2 + 1], L = Math.hypot(bx - ax, bz - az), edge = ax === bx && (ax === 0 || ax === 256) || az === bz && (az === 0 || az === 256), S = [];
+      if (edge || L < 0.02) { if (edge) { if (run) run.len = 1e9; run = { len: 1e9, at: [] }; } W.push(S); continue; }
+      S = wallSpans(ax + x0, az + z0, bx + x0, bz + z0, -(bz - az) / L * sg, (bx - ax) / L * sg, level); W.push(S);
+      if (!S.length || S[0] > 1e-6) run = null;
+      for (s = 0; s < S.length; s += 2) {
+        if (s || !run) run = { len: 0, at: [], first: q === 0 && S[s] < 1e-6 };
+        if (runs.indexOf(run) < 0) runs.push(run);
+        run.len += (S[s + 1] - S[s]) * L; run.at.push([q, s]);
+        if (S[s + 1] < 1 - 1e-6) run = null;
+      }
+    }
+    if (run && runs.length > 1 && runs[0].first && runs[0] !== run) { var tot = run.len + runs[0].len; run.len = runs[0].len = tot; }      /* round the start of the ring */
+    runs.forEach(function (r) { if (r.len < 4.5) r.at.forEach(function (a) { W[a[0]][a[1]] = W[a[0]][a[1] + 1] = -1; }); });
+    return W.map(function (S) { return S.filter(function (v) { return v >= 0; }); });
+  }
   function ringArea(P) { var A = 0, n = P.length; for (var q = 0; q < n; q += 2) { var w = (q + 2) % n; A += P[q] * P[w + 1] - P[w] * P[q + 1]; } return A; }
   /* every wall of a tile, for the collisions: [x0, z0, x1, z1, inward x, inward z, height] */
   function deckWalls(t) {
@@ -327,11 +347,11 @@
     T.faces.forEach(function (F) {
       if (F.c < DECK) return;
       F.rings.forEach(function (P, ri) {
-        var n = P.length / 2, sg = (ringArea(P) > 0) === (ri === 0) ? 1 : -1;
+        var n = P.length / 2, sg = (ringArea(P) > 0) === (ri === 0) ? 1 : -1, RW = ringWalls(P, sg, x0, z0, F.c - DECK + 1);
         for (var q = 0; q < n; q++) {
           var w = (q + 1) % n, ax = P[q * 2], az = P[q * 2 + 1], bx = P[w * 2], bz = P[w * 2 + 1], L = Math.hypot(bx - ax, bz - az);
           if (L < 0.02 || ax === bx && (ax === 0 || ax === 256) || az === bz && (az === 0 || az === 256)) continue;
-          var ix = -(bz - az) / L * sg, iz = (bx - ax) / L * sg, S = wallSpans(ax + x0, az + z0, bx + x0, bz + z0, ix, iz, F.c - DECK + 1);
+          var ix = -(bz - az) / L * sg, iz = (bx - ax) / L * sg, S = RW[q];
           for (var s = 0; s < S.length; s += 2) {
             var c = Math.max(1, Math.ceil((S[s + 1] - S[s]) * L / 12));      /* short pieces, so each has its own height */
             for (var k = 0; k < c; k++) {
@@ -463,8 +483,9 @@
               if (prev) dq(walk, prev.b, cur.b, prev.a, cur.a, sg);
               if (kerb) {
                 cur.c = vert(dec, x, h + KERB + 0.004, z, nr, cKerbT, 1); cur.d = vert(dec, x + mx * 0.16, h + KERB + 0.004, z + mz * 0.16, nr, cKerbT, 1);
-                cur.e = vert(dec, x, h + 0.006, z, nr, cKerbF, 0.9); cur.f = vert(dec, x - mx * 0.28, h + 0.006, z - mz * 0.28, nr, cKerbF, 0.9);
-                cur.g = vert(dec, x - mx * 0.28, h + 0.007, z - mz * 0.28, nr, cDirt, 0.45); cur.k = vert(dec, x - mx * 0.8, h + 0.007, z - mz * 0.8, nr, cDirt, 0);
+                roadField(x - mx * 0.8, z - mz * 0.8, 0); var hk = FL.h, hf = h + (hk - h) * 0.35;      /* the gutter follows the road, which may fall away from the kerb or rise */
+                cur.e = vert(dec, x, h + 0.006, z, nr, cKerbF, 0.9); cur.f = vert(dec, x - mx * 0.28, hf + 0.006, z - mz * 0.28, nr, cKerbF, 0.9);
+                cur.g = vert(dec, x - mx * 0.28, hf + 0.007, z - mz * 0.28, nr, cDirt, 0.45); cur.k = vert(dec, x - mx * 0.8, hk + 0.007, z - mz * 0.8, nr, cDirt, 0);
                 if (prev) { dq(dec, prev.d, cur.d, prev.c, cur.c, -sg * -1); dq(dec, prev.e, cur.e, prev.f, cur.f, sg); dq(dec, prev.g, cur.g, prev.k, cur.k, sg); }
               }
             }
@@ -497,11 +518,11 @@
         if (F.c !== DECK + lvl - 1) return;
         cutFace(F, cell, function (gx, gz, P) { fan(road, dv, P); var R = []; for (var q = P.length - 2; q >= 0; q -= 2) R.push(P[q], P[q + 1]); fan(walk, uv, R); });
         F.rings.forEach(function (P, ri) {
-          var n = P.length / 2, sg = (area2(P) > 0) === (ri === 0) ? 1 : -1, M = mitres(P, sg);
+          var n = P.length / 2, sg = (area2(P) > 0) === (ri === 0) ? 1 : -1, M = mitres(P, sg), RW = ringWalls(P, sg, x0, z0, lvl);
           for (var q = 0; q < n; q++) {
             var w = (q + 1) % n, ax = P[q * 2], az = P[q * 2 + 1], bx = P[w * 2], bz = P[w * 2 + 1], L = Math.hypot(bx - ax, bz - az);
             if (L < 0.02 || border(ax, az, bx, bz)) continue;
-            var ix = -(bz - az) / L * sg, iz = (bx - ax) / L * sg, spans = wallSpans(ax + x0, az + z0, bx + x0, bz + z0, ix, iz, lvl), O = [-ix, 0, -iz], I = [ix, 0, iz];
+            var ix = -(bz - az) / L * sg, iz = (bx - ax) / L * sg, spans = RW[q], O = [-ix, 0, -iz], I = [ix, 0, iz];
             /* the edge as pieces with and without a wall */
             var pieces = [], at = 0; for (var sp = 0; sp < spans.length; sp += 2) { if (spans[sp] > at) pieces.push([at, spans[sp], false]); pieces.push([spans[sp], spans[sp + 1], true]); at = spans[sp + 1]; } if (at < 1) pieces.push([at, 1, false]);
             var grid = cutSeg(ax, az, bx, bz, cell);

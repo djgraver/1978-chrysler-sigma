@@ -950,6 +950,18 @@ def tile_job(k):
         if fill: S = unary_union([S] + [f.difference(U) for f in fill])
         cap = [n.caps[i] for i in n.ctree.query(T)]
         if cap: cap = unary_union(cap).buffer(.05); S, I = (unary_union([q for q in polys(g.difference(cap)) if q.area > 1]) for g in (S, I))
+    """the decks"""
+    Bs = [None] * 3
+    for k_, bk in enumerate(br):
+        if not bk: continue
+        B = grow(grow(unary_union(bk), .3, join_style='mitre', mitre_limit=2), -.3, join_style='mitre', mitre_limit=2); be = [e for e in E if n.real[e] and n.lev[e] == k_]
+        gap = [f.buffer(.03, join_style='mitre') for f in chunks(B.buffer(3, quad_segs=4).buffer(-3, quad_segs=4).difference(B)) if f.area > .05 and same_level(f, be, .7)]      # where a bridge forks, the wedge between its two arms is deck as well
+        Bs[k_] = unary_union([B] + gap)
+    """a few square metres of ground closed in between a bridge and the road it lands on are paved too"""
+    if Bs[0] is not None:
+        hole = [f for f in (Polygon(h) for p in polys(unary_union([U, Bs[0]])) for h in p.interiors) if .02 < f.area < 14 or f.buffer(-.55).is_empty]
+        hole = [f for f in hole if same_level(f, E, .7)]
+        if hole: hole = unary_union(hole).buffer(.03, join_style='mitre'); U = unary_union([U, hole]); S, I = S.difference(hole), I.difference(hole)
     out = []
     def faces(lines, classes, x):
         if not lines: return
@@ -964,11 +976,8 @@ def tile_job(k):
     for g in (U, S, I): shapely.prepare(g)
     ln = [l for l in (l.intersection(T) for l in ln) if not l.is_empty]
     if ln: faces(ln, [(0, U), (2, I), (1, S), (4, None)], 0)
-    for k_, bk in enumerate(br):
-        if not bk: continue
-        B = grow(grow(unary_union(bk), .3, join_style='mitre', mitre_limit=2), -.3, join_style='mitre', mitre_limit=2); be = [e for e in E if n.real[e] and n.lev[e] == k_]
-        gap = [f.buffer(.03, join_style='mitre') for f in chunks(B.buffer(3, quad_segs=4).buffer(-3, quad_segs=4).difference(B)) if f.area > .05 and same_level(f, be, .7)]      # where a bridge forks, the wedge between its two arms is deck as well
-        if gap: B = unary_union([B] + gap)
+    for k_, B in enumerate(Bs):
+        if B is None: continue
         shapely.prepare(B); b = [l for l in (q.boundary.intersection(T) for q in polys(B.intersection(Tb))) if not l.is_empty]
         if b: faces(b, [(5 + k_, B)], 1)
     res = []
