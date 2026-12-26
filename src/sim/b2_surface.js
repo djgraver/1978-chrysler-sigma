@@ -644,7 +644,7 @@
         var v = ends[q], dg = VAS[v + 1] - VAS[v]; if (dg < 3) continue;
         var M = majorAt(v), key = e * 2 + q, sig = SIGV.has(v);
         if (!sig && M && (M[0] === key || M[1] === key)) continue;
-        cut[q] = ETR[key] + (sig ? 4.4 : 0.6); side[q] = !sig && !!M;
+        cut[q] = ETR[key] + (sig ? 4.4 + SBK[key] : 0.6); side[q] = !sig && !!M;
       }
       var s0 = cut[0], s1 = L - cut[1];
       /* give-way line: a broken bar across the approach lane of a side street */

@@ -78,7 +78,7 @@
     credits: [
       ['Driver', 'You'],
       ['The car', 'A 1978 Chrysler Sigma, modelled from photographs of the real one'],
-      ['Hobart', '152,000 buildings and 3,000 km of streets from OpenStreetMap contributors, under the Open Database Licence'],
+      ['Hobart', '152,000 buildings and 2,880 km of streets from OpenStreetMap contributors and the Overture Maps Foundation, under the Open Database Licence'],
       ['The ground', 'Elevation from the Mapzen terrain tiles. Colour from Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016)'],
       ['The radio', 'Music composed in the browser as you drive. None of it was ever recorded, and none of it will be again'],
       ['Rendering', 'three.js'],

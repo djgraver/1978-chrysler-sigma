@@ -620,6 +620,16 @@
   var LAMP_OFF = [new THREE.MeshBasicMaterial({ color: C('#2a0b09') }), new THREE.MeshBasicMaterial({ color: C('#2a1d07') }), new THREE.MeshBasicMaterial({ color: C('#0a2116') })];
   var lensGeo = new THREE.CircleGeometry(0.13, 14);
   var cSigPole = C('#2c302d'), cSigHead = C('#1b1d1c'), cSigBack = C('#d8c64a');
+  /* the post stands on the kerb left of the stop line; where another road runs in there, a little further out or back, or across the road */
+  function polePlace(sig, ap) {
+    var key = ap.e * 2 + ap.end, w = EW[ap.e] / 2, setb = sig.crossing ? 0 : ETR[key] + SBK[key] + 1.0, side = w + (ESW[ap.e] ? SWW * 0.55 : 1.4), X = ap.at ? ap.at[0] : sig.x, Z = ap.at ? ap.at[1] : sig.z;
+    function free(x, z) { for (var a = 0; a < 6; a++) { var qx = x + Math.cos(a * 1.05) * 0.35, qz = z + Math.sin(a * 1.05) * 0.35; if (codeAt(qx, qz) === ROAD || onDeck(qx, qz, 0.2)) return false; } return true; }
+    for (var back = 0; back < 13; back += 2) for (var o = 0; o < 10; o++) {
+      var off = o < 5 ? side + o * 0.9 : EF[ap.e] & 1 ? -side - (o - 5) * 0.9 : 0; if (!off) break;
+      var x = X - ap.dx * (setb + back) + ap.dz * off, z = Z - ap.dz * (setb + back) - ap.dx * off; if (free(x, z)) return [x, z];
+    }
+    return null;
+  }
   function buildSignals(group, x0, z0, info) {
     var tk = clamp(((z0 + 128 + HALF) / 256) | 0, 0, 239) * 240 + clamp(((x0 + 128 + HALF) / 256) | 0, 0, 239), list = SIGT.get(tk);
     if (!list) return;
@@ -627,23 +637,25 @@
     list.forEach(function (sig) {
       sig.heads = [];
       sig.appr.forEach(function (ap) {
-        var w = EW[ap.e] / 2, setb = sig.crossing ? 0 : ETR[ap.e * 2 + ap.end] + 1.0, sideOff = w + (ESW[ap.e] ? SWW * 0.55 : 1.4);
-        var bx = (ap.at ? ap.at[0] : sig.x) - ap.dx * setb + ap.dz * sideOff, bz = (ap.at ? ap.at[1] : sig.z) - ap.dz * setb - ap.dx * sideOff;
-        var by = groundTop(bx, bz) - 0.1;
-        box(bp, bc, bn, bi, bx, bz, ap.dx, ap.dz, 0.07, 0.07, by, by + 3.6, cSigPole, cSigPole);
-        box(bp, bc, bn, bi, bx - ap.dx * 0.12, bz - ap.dz * 0.12, ap.dx, ap.dz, 0.12, 0.2, by + 2.7, by + 3.75, cSigHead, cSigHead);
-        box(bp, bc, bn, bi, bx - ap.dx * 0.02, bz - ap.dz * 0.02, ap.dx, ap.dz, 0.02, 0.3, by + 2.6, by + 3.85, cSigBack, cSigBack);
-        var head = { grp: ap.grp, lamps: [] };
-        for (var q = 0; q < 3; q++) {
-          var m = new THREE.Mesh(lensGeo, LAMP_OFF[q]);
-          m.position.set(bx - ap.dx * 0.25, by + 3.52 - q * 0.33, bz - ap.dz * 0.25);
-          m.rotation.y = Math.atan2(-ap.dx, -ap.dz);
-          group.add(m); head.lamps.push(m);
+        var w = EW[ap.e] / 2, spot = ap.pole === undefined ? ap.pole = polePlace(sig, ap) : ap.pole;
+        if (spot) {
+          var bx = spot[0], bz = spot[1];
+          var by = groundTop(bx, bz) - 0.1;
+          box(bp, bc, bn, bi, bx, bz, ap.dx, ap.dz, 0.07, 0.07, by, by + 3.6, cSigPole, cSigPole);
+          box(bp, bc, bn, bi, bx - ap.dx * 0.12, bz - ap.dz * 0.12, ap.dx, ap.dz, 0.12, 0.2, by + 2.7, by + 3.75, cSigHead, cSigHead);
+          box(bp, bc, bn, bi, bx - ap.dx * 0.02, bz - ap.dz * 0.02, ap.dx, ap.dz, 0.02, 0.3, by + 2.6, by + 3.85, cSigBack, cSigBack);
+          var head = { grp: ap.grp, lamps: [] };
+          for (var q = 0; q < 3; q++) {
+            var m = new THREE.Mesh(lensGeo, LAMP_OFF[q]);
+            m.position.set(bx - ap.dx * 0.25, by + 3.52 - q * 0.33, bz - ap.dz * 0.25);
+            m.rotation.y = Math.atan2(-ap.dx, -ap.dz);
+            group.add(m); head.lamps.push(m);
+          }
+          sig.heads.push(head);
         }
-        sig.heads.push(head);
         /* painted lines: two pedestrian crossing lines across the road and a stop line across the approaching lane */
         var cx0 = ap.at ? ap.at[0] : sig.x, cz0 = ap.at ? ap.at[1] : sig.z, lx = ap.dz, lz = -ap.dx, two = !(EF[ap.e] & 1);
-        var d0 = sig.crossing ? -1.6 : ETR[ap.e * 2 + ap.end] + 0.2;
+        var d0 = sig.crossing ? -1.6 : ETR[ap.e * 2 + ap.end] + SBK[ap.e * 2 + ap.end] + 0.2;
         var lines = [[d0, -w + 0.3, w - 0.3, 0.3], [d0 + 2.8, -w + 0.3, w - 0.3, 0.3], [d0 + 3.6, two ? 0.1 : -w + 0.3, w - 0.3, 0.45]];
         if (sig.crossing) lines.push([-d0 - 2.8, -w + 0.3, w - 0.3, 0.3]);
         lines.forEach(function (ln) {

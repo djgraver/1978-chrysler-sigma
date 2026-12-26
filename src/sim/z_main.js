@@ -501,7 +501,7 @@
           try {
             decodeLand(im[0], im[1], im[2]);
             parseRoads(im[3]); buildIndex(); buildUrban(); parseSurface(im[6]);
-            parseBuildings(im[4]); bucketTrees(); buildJunctions(); setupSignals();
+            parseBuildings(im[4]); bucketTrees(); buildJunctions(); setupSignals(); setBacks();
             setupFuel(im[5] || {});
             ok();
           } catch (err) { bad(err); }

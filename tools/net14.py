@@ -331,7 +331,9 @@ def tidy(E):
             twin = next((g for o, g in seen.get(k, []) if shapely.Point(m).distance(o) < 7 and l.hausdorff_distance(o) < 9), None)
             if twin:
                 nd += 1
-                if twin['f'] & e['f'] & 1 and twin['a'] == e['b']: twin['f'] &= ~1       # there and back: one street, both ways
+                if (twin['f'] ^ e['f']) & LINK and min(twin['c'], e['c']) <= 1:           # a ramp along its highway: the highway stays as it is
+                    if twin['f'] & LINK: seen[k] = [(o, g) if g is not twin else (l, e) for o, g in seen[k]]; keep = [g if g is not twin else e for g in keep]
+                elif twin['f'] & e['f'] & 1 and twin['a'] == e['b']: twin['f'] &= ~1; twin['two'] = twin['n'] == e['n']      # there and back: one street, both ways
                 elif twin['f'] & 1 and not e['f'] & 1: twin['f'] &= ~1
                 continue
             seen.setdefault(k, []).append((l, e)); keep.append(e)
@@ -384,12 +386,12 @@ def lanes(E, old):
     for e in E:
         p = e['p']; q = np.r_[0, plen(p).cumsum()]; n = max(3, min(40, int(q[-1] // 8))); t = (np.arange(n) + .5) * q[-1] / n
         m = np.c_[np.interp(t, q, p[:, 0]), np.interp(t, q, p[:, 1])]; d = np.c_[np.interp(t + 1, q, p[:, 0]) - np.interp(t - 1, q, p[:, 0]), np.interp(t + 1, q, p[:, 1]) - np.interp(t - 1, q, p[:, 1])]; d /= np.maximum(1e-9, np.hypot(*d.T))[:, None]
-        D, J = K.query(m, k=6, distance_upper_bound=9); vote = collections.Counter()
+        D, J = K.query(m, k=6, distance_upper_bound=9); vote = collections.Counter(); two = bool(e.get('two') and not e['f'] & 1)      # two: made of two one-way roads
         for a in range(n):
             for dd, j in zip(D[a], J[a]):
                 if j >= len(X) or not np.isfinite(dd): break
                 o = own[j]; c = d[a] @ T[j]
-                if (s['F'][o] & 1) != (e['f'] & 1) or (c < .8 if e['f'] & 1 else abs(c) < .8): continue
+                if (s['F'][o] & 1) != (e['f'] & 1 or two) or (c < .8 if e['f'] & 1 else abs(c) < .8): continue
                 vote[(int(s['W'][o]), int(s['C'][o]), int(s['F'][o]) & (PATHS | NOPATHS))] += 1; break
         one = e['f'] & 1; c = e['c']; W = None
         if vote and sum(vote.values()) * 2 >= n:
@@ -399,7 +401,7 @@ def lanes(E, old):
         n_ = round((W - .8) / 3.3) if W else None
         if e['f'] & ROUND: nf, nb = 1, 0
         elif one: nf, nb = (min(4, max(1, n_)) if n_ else 1 if e['f'] & LINK or c >= 5 else 2), 0
-        else: nf = nb = max(1, min(2, (n_ or 2) // 2))
+        else: nf = nb = max(1, min(2, n_ or 1 if two else (n_ or 2) // 2))
         e['lf'], e['lb'] = nf, nb; stat[(nf, nb)] += 1
     log('lanes: roads with no match in the older map', miss, dict(stat))
     """Tasman Bridge has two lanes each way and a fifth that changes sides; four are drawn, with a double line between them"""
@@ -428,18 +430,42 @@ def lanes(E, old):
             if not m: break
             max(m, key=lambda e: e['lf'])['lf'] -= 1; cut += 1
     log('lanes taken off just before roads join', cut)
-    for e in E:
-        c, n = e['c'], e['lf'] + e['lb']; lw = 3.5 if c <= 1 else 3.3; sh = 1.4 if c <= 1 else .9
-        if e['f'] & ROUND: e['w'] = 7.2
-        elif e['f'] & 1: e['w'] = (5.6 if e['f'] & LINK else 5.0) if n == 1 else n * lw + sh
-        else: e['w'] = TWO[c] if n == 2 else n * lw + sh
-        e['w'] = min(16.0, e['w'])
+    for e in E: e['w'] = width(e)
     return h, s
+
+
+def width(e):
+    c, n = e['c'], e['lf'] + e['lb']; lw = 3.5 if c <= 1 else 3.3; sh = 1.4 if c <= 1 else .9
+    if e['f'] & ROUND: return 7.2
+    if e['f'] & 1: return (5.6 if e['f'] & LINK else 5.0) if n == 1 else n * lw + sh
+    return min(16.0, TWO[c] if n == 2 else n * lw + sh)
+
+
+def twins(E):
+    """two roads between the same two junctions, so close that they lie on top of each other for much of the way, are one road"""
+    G = collections.defaultdict(list); dead = set(); kept = made = 0
+    for i, e in enumerate(E):
+        if not e['f'] & (ROUND | TUNNEL): G[min(e['a'], e['b']), max(e['a'], e['b'])].append(i)
+    for q in G.values():
+        for x, i in enumerate(q):
+            for j in q[x + 1:]:
+                e, g = E[i], E[j]
+                if i in dead or j in dead or (e['f'] ^ g['f']) & BRIDGE or e['lv'] != g['lv'] or min(plen(e['p']).sum(), plen(g['p']).sum()) < 40: continue
+                same = e['a'] == g['a']; m = []
+                for p in (e['p'], g['p'] if same else g['p'][::-1]): t = np.r_[0, plen(p).cumsum()]; u = np.linspace(0, t[-1], 40); m.append(np.c_[np.interp(u, t, p[:, 0]), np.interp(u, t, p[:, 1])])
+                d = np.hypot(*(m[0] - m[1]).T); over = (d < (e['w'] + g['w']) / 2 - 1).mean()
+                if d.max() > 12.5 or over < .3 and not (same and e['f'] & g['f'] & 1 and d.max() < 8): continue
+                if not e['f'] & g['f'] & 1 or same:                          # both go the same way: the lesser one goes
+                    k = min((i, j), key=lambda k: (E[k]['lf'] + E[k]['lb'], -(E[k]['f'] & LINK), -E[k]['c'])); dead.add(k); kept += 1
+                else:                                                        # there and back: one street with two directions
+                    e.update(p=(m[0] + m[1]) / 2, f=(e['f'] | g['f'] & (PATHS | NOPATHS)) & ~1, lb=g['lf']); e['p'][0], e['p'][-1] = m[0][0], m[0][-1]; e['w'] = width(e); dead.add(j); made += 1
+                log('   twins', e['n'], g['n'], 'same way' if same else 'there and back', '%.0f m, most %.1f m apart' % (plen(e['p']).sum(), d.max()), e['p'][len(e['p']) // 2].round())
+    log('roads lying on their twin: %d left out, %d pairs made one street' % (kept, made)); return [e for i, e in enumerate(E) if i not in dead]
 
 
 def main():
     src, old, out = sys.argv[1:4]
-    E = connected(clip(cut(read(src)))); E = splitters(E); E = roundabouts(E, old); E = tidy(E); E = hooks(slips(E)); E = tidy(E); E = tidy(meets(E)); E = connected(E); h, s = lanes(E, old)
+    E = connected(clip(cut(read(src)))); E = splitters(E); E = roundabouts(E, old); E = tidy(E); E = hooks(slips(E)); E = tidy(E); E = tidy(meets(E)); E = connected(E); h, s = lanes(E, old); E = connected(twins(E))
     vid = {}; names = {'': 0}
     for e in E: e['a'] = vid.setdefault(e['a'], len(vid)); e['b'] = vid.setdefault(e['b'], len(vid)); e['n'] = names.setdefault(e['n'], len(names))
     q = []

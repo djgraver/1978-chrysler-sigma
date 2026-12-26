@@ -266,7 +266,7 @@
 
 <div class="hud bl">
   <div class="panel help"><b>W A S D</b> or <b>arrows</b> drive &middot; <b>Space</b> handbrake &middot; <b>C</b> view &middot; <b>B</b> map book &middot; <b>R</b> back on road &middot; <b>F</b> fill up at a pump &middot; <b>M</b> radio &middot; <b>N</b> next station &middot; drag to look</div>
-  <div class="credit">Streets and buildings &copy; OpenStreetMap contributors &middot; Heights: Mapzen terrain tiles &middot; Tree cover and water: Sentinel-2 cloudless by EOX (Copernicus Sentinel data 2016)</div>
+  <div class="credit">Streets and buildings &copy; OpenStreetMap contributors, Overture Maps Foundation &middot; Heights: Mapzen terrain tiles &middot; Tree cover and water: Sentinel-2 cloudless by EOX (Copernicus Sentinel data 2016)</div>
 </div>
 
 <div class="pads" aria-hidden="true">
@@ -2164,7 +2164,7 @@
         var v = ends[q], dg = VAS[v + 1] - VAS[v]; if (dg < 3) continue;
         var M = majorAt(v), key = e * 2 + q, sig = SIGV.has(v);
         if (!sig && M && (M[0] === key || M[1] === key)) continue;
-        cut[q] = ETR[key] + (sig ? 4.4 : 0.6); side[q] = !sig && !!M;
+        cut[q] = ETR[key] + (sig ? 4.4 + SBK[key] : 0.6); side[q] = !sig && !!M;
       }
       var s0 = cut[0], s1 = L - cut[1];
       /* give-way line: a broken bar across the approach lane of a side street */
@@ -3489,6 +3489,16 @@
   var LAMP_OFF = [new THREE.MeshBasicMaterial({ color: C('#2a0b09') }), new THREE.MeshBasicMaterial({ color: C('#2a1d07') }), new THREE.MeshBasicMaterial({ color: C('#0a2116') })];
   var lensGeo = new THREE.CircleGeometry(0.13, 14);
   var cSigPole = C('#2c302d'), cSigHead = C('#1b1d1c'), cSigBack = C('#d8c64a');
+  /* the post stands on the kerb left of the stop line; where another road runs in there, a little further out or back, or across the road */
+  function polePlace(sig, ap) {
+    var key = ap.e * 2 + ap.end, w = EW[ap.e] / 2, setb = sig.crossing ? 0 : ETR[key] + SBK[key] + 1.0, side = w + (ESW[ap.e] ? SWW * 0.55 : 1.4), X = ap.at ? ap.at[0] : sig.x, Z = ap.at ? ap.at[1] : sig.z;
+    function free(x, z) { for (var a = 0; a < 6; a++) { var qx = x + Math.cos(a * 1.05) * 0.35, qz = z + Math.sin(a * 1.05) * 0.35; if (codeAt(qx, qz) === ROAD || onDeck(qx, qz, 0.2)) return false; } return true; }
+    for (var back = 0; back < 13; back += 2) for (var o = 0; o < 10; o++) {
+      var off = o < 5 ? side + o * 0.9 : EF[ap.e] & 1 ? -side - (o - 5) * 0.9 : 0; if (!off) break;
+      var x = X - ap.dx * (setb + back) + ap.dz * off, z = Z - ap.dz * (setb + back) - ap.dx * off; if (free(x, z)) return [x, z];
+    }
+    return null;
+  }
   function buildSignals(group, x0, z0, info) {
     var tk = clamp(((z0 + 128 + HALF) / 256) | 0, 0, 239) * 240 + clamp(((x0 + 128 + HALF) / 256) | 0, 0, 239), list = SIGT.get(tk);
     if (!list) return;
@@ -3496,23 +3506,25 @@
     list.forEach(function (sig) {
       sig.heads = [];
       sig.appr.forEach(function (ap) {
-        var w = EW[ap.e] / 2, setb = sig.crossing ? 0 : ETR[ap.e * 2 + ap.end] + 1.0, sideOff = w + (ESW[ap.e] ? SWW * 0.55 : 1.4);
-        var bx = (ap.at ? ap.at[0] : sig.x) - ap.dx * setb + ap.dz * sideOff, bz = (ap.at ? ap.at[1] : sig.z) - ap.dz * setb - ap.dx * sideOff;
-        var by = groundTop(bx, bz) - 0.1;
-        box(bp, bc, bn, bi, bx, bz, ap.dx, ap.dz, 0.07, 0.07, by, by + 3.6, cSigPole, cSigPole);
-        box(bp, bc, bn, bi, bx - ap.dx * 0.12, bz - ap.dz * 0.12, ap.dx, ap.dz, 0.12, 0.2, by + 2.7, by + 3.75, cSigHead, cSigHead);
-        box(bp, bc, bn, bi, bx - ap.dx * 0.02, bz - ap.dz * 0.02, ap.dx, ap.dz, 0.02, 0.3, by + 2.6, by + 3.85, cSigBack, cSigBack);
-        var head = { grp: ap.grp, lamps: [] };
-        for (var q = 0; q < 3; q++) {
-          var m = new THREE.Mesh(lensGeo, LAMP_OFF[q]);
-          m.position.set(bx - ap.dx * 0.25, by + 3.52 - q * 0.33, bz - ap.dz * 0.25);
-          m.rotation.y = Math.atan2(-ap.dx, -ap.dz);
-          group.add(m); head.lamps.push(m);
+        var w = EW[ap.e] / 2, spot = ap.pole === undefined ? ap.pole = polePlace(sig, ap) : ap.pole;
+        if (spot) {
+          var bx = spot[0], bz = spot[1];
+          var by = groundTop(bx, bz) - 0.1;
+          box(bp, bc, bn, bi, bx, bz, ap.dx, ap.dz, 0.07, 0.07, by, by + 3.6, cSigPole, cSigPole);
+          box(bp, bc, bn, bi, bx - ap.dx * 0.12, bz - ap.dz * 0.12, ap.dx, ap.dz, 0.12, 0.2, by + 2.7, by + 3.75, cSigHead, cSigHead);
+          box(bp, bc, bn, bi, bx - ap.dx * 0.02, bz - ap.dz * 0.02, ap.dx, ap.dz, 0.02, 0.3, by + 2.6, by + 3.85, cSigBack, cSigBack);
+          var head = { grp: ap.grp, lamps: [] };
+          for (var q = 0; q < 3; q++) {
+            var m = new THREE.Mesh(lensGeo, LAMP_OFF[q]);
+            m.position.set(bx - ap.dx * 0.25, by + 3.52 - q * 0.33, bz - ap.dz * 0.25);
+            m.rotation.y = Math.atan2(-ap.dx, -ap.dz);
+            group.add(m); head.lamps.push(m);
+          }
+          sig.heads.push(head);
         }
-        sig.heads.push(head);
         /* painted lines: two pedestrian crossing lines across the road and a stop line across the approaching lane */
         var cx0 = ap.at ? ap.at[0] : sig.x, cz0 = ap.at ? ap.at[1] : sig.z, lx = ap.dz, lz = -ap.dx, two = !(EF[ap.e] & 1);
-        var d0 = sig.crossing ? -1.6 : ETR[ap.e * 2 + ap.end] + 0.2;
+        var d0 = sig.crossing ? -1.6 : ETR[ap.e * 2 + ap.end] + SBK[ap.e * 2 + ap.end] + 0.2;
         var lines = [[d0, -w + 0.3, w - 0.3, 0.3], [d0 + 2.8, -w + 0.3, w - 0.3, 0.3], [d0 + 3.6, two ? 0.1 : -w + 0.3, w - 0.3, 0.45]];
         if (sig.crossing) lines.push([-d0 - 2.8, -w + 0.3, w - 0.3, 0.3]);
         lines.forEach(function (ln) {
@@ -4634,6 +4646,7 @@
       if (JN[EA[e]] === JN[EB[e]] && (EF[e] & 16 || tight(e))) EIN[e] = 1;
       if (vdeg(EA[e]) === 1 || vdeg(EB[e]) === 1) DEADE[e] = 1;
     }
+    thinOut();
   }
 
   /* ---------- ways through a junction ----------
@@ -4648,16 +4661,16 @@
     var L = elen(e), v = end ? EB[e] : EA[e]; return INS[k] = Math.min(Math.max(vdeg(v) > 2 ? Math.max(ETR[k], 2) + 0.5 : 3, vdeg(v) > 2 || EWE[k] < EW[e] - 0.5 ? apart(e, end) : 0), L * 0.45);
   }
   /* where roads run together at a shallow angle, or lanes are squeezed into fewer: metres from the junction until every lane has its own room */
-  function apart(e, end) {
-    var v = end ? EB[e] : EA[e], L = elen(e), far = Math.min(75, L * 0.45), one = EF[e] & 1, fan = [], a = heading2(e, end), i, s, l, m, d;
-    for (i = VAS[v]; i < VAS[v + 1]; i++) { var f = VAI[i] >> 1, fe = VAI[i] & 1; if (f === e || EIN[f] || Math.abs(PB[fe ? ES[f + 1] - 1 : ES[f]] - PB[end ? ES[e + 1] - 1 : ES[e]]) > 1) continue; var b = heading2(f, fe); if (a[0] * b[0] + a[1] * b[1] > 0.75) fan.push([f, fe]); }
+  function apart(e, end, facing) {
+    var v = end ? EB[e] : EA[e], L = elen(e), far = facing || Math.min(75, L * 0.45), one = EF[e] & 1, fan = [], a = heading2(e, end), i, s, l, m, d;
+    for (i = VAS[v]; i < VAS[v + 1]; i++) { var f = VAI[i] >> 1, fe = VAI[i] & 1; if (f === e || EIN[f] || Math.abs(PB[fe ? ES[f + 1] - 1 : ES[f]] - PB[end ? ES[e + 1] - 1 : ES[e]]) > 1) continue; var b = heading2(f, fe); if (facing && EF[f] & 1 && fe === end) continue; if (a[0] * b[0] + a[1] * b[1] > 0.75) fan.push([f, fe]); }
     function near(s) {
       var bad = false;
       for (var dir = one ? 1 : -1; dir < 2 && !bad; dir += 2) {
         var n = (dir > 0 ? ELF[e] : ELB[e]) || 1, u = (dir > 0) === (end === 1) ? L - s : s;
         for (l = 0; l < n && !bad; l++) {
           lanePoint(e, u, dir, l, insA);
-          if (l + 1 < n) { lanePoint(e, u, dir, l + 1, insB); if (Math.hypot(insA[0] - insB[0], insA[1] - insB[1]) < 2.55) bad = true; }
+          if (l + 1 < n && !facing) { lanePoint(e, u, dir, l + 1, insB); if (Math.hypot(insA[0] - insB[0], insA[1] - insB[1]) < 2.55) bad = true; }
           for (i = 0; i < fan.length && !bad; i++) for (var fd = EF[fan[i][0]] & 1 ? 1 : -1; fd < 2 && !bad; fd += 2) {
             var g = fan[i][0], Lg = elen(g), ng = (fd > 0 ? ELF[g] : ELB[g]) || 1;
             for (m = 0; m < ng && !bad; m++) for (d = -13; d <= 13 && !bad; d += 1.3) { var q = s + d; if (q < 0 || q > Lg) continue; lanePoint(g, (fd > 0) === (fan[i][1] === 1) ? Lg - q : q, fd, m, insB); if (Math.hypot(insA[0] - insB[0], insA[1] - insB[1]) < 2.55) bad = true; }
@@ -4666,8 +4679,34 @@
       }
       return bad;
     }
+    if (facing) return near(far);
     for (s = far; s > 1; s -= 2) if (near(s)) return Math.min(s + 2, far);
     return 0;
+  }
+  /* two carriageways that part so slowly that traffic coming the other way would brush past in the next lane: fewer lanes there */
+  function thinOut() {
+    for (var e = 0; e < NE; e++) if (EF[e] & 1 && !(EF[e] & 16) && ELF[e] > 1 && !EIN[e] && elen(e) < 170) for (var end = 0; end < 2; end++)
+      while (ELF[e] > 1 && vdeg(end ? EB[e] : EA[e]) > 2 && apart(e, end, Math.min(75, elen(e) * 0.45))) ELF[e]--;
+  }
+  /* lights: how much further back than usual cars must stop so that whoever turns in from the side gets past their noses */
+  var SBK = null;
+  function setBacks() {
+    SBK = new Float32Array(NE * 2);
+    SIGS.forEach(function (sig) {
+      if (sig.crossing) return;
+      sig.appr.forEach(function (a) {
+        var key = a.e * 2 + a.end, dir = a.end ? 1 : -1, n = (dir > 0 ? ELF[a.e] : ELB[a.e]) || 1, u0 = elen(a.e) - inset(a.e, a.end) - 3.9, pts = [], d, l, q, t, p = [];
+        sig.appr.forEach(function (b) {
+          var k = b.e * 2 + b.end, m = (b.end ? ELF[b.e] : ELB[b.e]) || 1; if (k === key) return;
+          waysFrom(k).forEach(function (o) { if (o.out >> 1 === a.e) return; for (var l = 0; l < m; l++) wayThrough(k, o, l).P.forEach(function (c) { pts.push(c); }); });
+        });
+        function clear(d) {
+          for (l = 0; l < n; l++) for (t = 0; t < 5; t++) { lanePoint(a.e, u0 - d - t, dir, l, p); for (q = 0; q < pts.length; q++) if (Math.abs(pts[q][0] - p[0]) < 2.1 && Math.abs(pts[q][1] - p[1]) < 2.1 && Math.hypot(pts[q][0] - p[0], pts[q][1] - p[1]) < 2.1 && Math.abs(pts[q][2] - p[2]) < 3) return false; }
+          return true;
+        }
+        for (d = 0; d < 15 && u0 - d > 14; d += 1) if (clear(d)) { SBK[key] = d; break; }
+      });
+    });
   }
   function heading2(e, end) { var L = elen(e), d = Math.min(24, L * 0.7), p = pointOn(e, end ? L : 0, 0), q = pointOn(e, end ? L - d : d, 0), l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; }
   function lanePoint(e, s, dir, lane, out) {
@@ -4707,15 +4746,17 @@
     var L = elen(e), n = inset(e, end), p = pointOn(e, end ? L - n : n, 0), q = pointOn(e, end ? L - Math.min(L, n + 6) : Math.min(L, n + 6), 0), dx = p[0] - q[0], dz = p[1] - q[1], l = Math.hypot(dx, dz) || 1, s = out ? -1 : 1;
     return [dx / l * s, dz / l * s];
   }
-  function wayThrough(key, opt, lane, turnBack, other) {
+  function wayThrough(key, opt, lane, turnBack, other, wide) {
     var a = key >> 1, ea = key & 1, da = ea ? 1 : -1, b = turnBack ? a : opt.out >> 1, eb = turnBack ? ea : opt.out & 1, db = eb ? -1 : 1, nO = (db > 0 ? ELF[b] : ELB[b]) || 1, La = elen(a), Lb = elen(b), ln, q = [], P = [];
     var Pin = lanePoint(a, La, da, lane, []).slice(), lb = 0, bd = 1e9, turn = turnBack ? 1 : opt.turn, gap = 1e9;
     for (ln = 0; ln < nO; ln++) { var t = lanePoint(b, 0, db, ln, []), d = Math.hypot(t[0] - Pin[0], t[1] - Pin[1]); if (d < bd) { bd = d; lb = ln; } }
     if (other && turn === 0) for (ln = 0; ln < nO; ln++) { if (ln === lb) continue; t = lanePoint(b, 0, db, ln, []); d = Math.hypot(t[0] - Pin[0], t[1] - Pin[1]); if (d < 4.2) { lb = ln; bd = d; break; } }
     gap = bd;
     if (turn < 0) lb = 0; else if (turn > 0) lb = nO - 1;
-    var id = key + '_' + (turnBack ? 'u' : opt.out) + '_' + lane + (other ? 'o' : ''), W = WAYS.get(id); if (W) return W;
-    var ra = inset(a, ea), rb = turnBack ? ra : inset(b, eb), A = lanePoint(a, La - ra, da, lane, []), B = lanePoint(b, rb, db, lb, []), s;
+    var id = key + '_' + (turnBack ? 'u' : opt.out) + '_' + lane + (other ? 'o' : ''), W = WAYS.get(id); if (W && !wide) return W;
+    var ra = inset(a, ea), rb = turnBack ? ra : inset(b, eb), xa = 0, xb = 0;
+    if (wide && !turnBack) { xa = clamp(La * 0.45 - ra, 0, 7); xb = clamp(Lb * 0.45 - rb, 0, 7); ra += xa; rb += xb; }      /* a sharp turn needs room to swing out first */
+    var A = lanePoint(a, La - ra, da, lane, []), B = lanePoint(b, rb, db, lb, []), s;
     function put(p) { var n = P.length; if (!n || Math.hypot(p[0] - P[n - 1][0], p[1] - P[n - 1][1]) > 0.25) P.push([p[0], p[1], p[2]]); }
     function curve(p, r) {
       var D = Math.hypot(r[0] - p[0], r[1] - p[1]), th = Math.acos(clamp(p[3] * r[3] + p[4] * r[4], -1, 1)), k = th < 0.2 ? D * 0.36 : D / (2 * Math.sin(th / 2)) * 4 / 3 * Math.tan(th / 4) * (th > 1.8 ? 1.15 : 1),       /* handles that make a circle's arc */ n = Math.max(2, Math.ceil(D * 1.25)), c1x = p[0] + p[3] * k, c1z = p[1] + p[4] * k, c2x = r[0] - r[3] * k, c2z = r[1] - r[4] * k;
@@ -4726,14 +4767,16 @@
     if (straight) { var ease = clamp(gap * 5, 3, 18); ka = Math.max(0, ra - ease); kb = Math.max(0, rb - ease); }
     else if (!turnBack) {
       var cr = A[3] * B[4] - A[4] * B[3];
-      if (Math.abs(cr) > 0.35) { var tA = ((B[0] - A[0]) * B[4] - (B[1] - A[1]) * B[3]) / cr, tB = -((B[0] - A[0]) * A[4] - (B[1] - A[1]) * A[3]) / cr; if (tA > 0 && tB > 0) { ka = clamp(tA - Math.max(tB * 1.4, 7), 0, ra - 1); kb = clamp(tB - Math.max(tA * 1.4, 7), 0, rb - 1); } }
+      if (Math.abs(cr) > 0.35 && !opt.via.length) { var tA = ((B[0] - A[0]) * B[4] - (B[1] - A[1]) * B[3]) / cr, tB = -((B[0] - A[0]) * A[4] - (B[1] - A[1]) * A[3]) / cr; if (tA > 0 && tB > 0) { ka = clamp(tA - Math.max(tB * 1.4, 7), 0, ra - 1); kb = clamp(tB - Math.max(tA * 1.4, 7), 0, rb - 1); } }
     }
+    ka = Math.max(ka, xa); kb = Math.max(kb, xb);
     for (s = 0; s < ka; s += 1) put(lanePoint(a, La - ra + s, da, lane, q));
     var at = ka > 0 ? lanePoint(a, La - ra + ka, da, lane, []) : A, to = kb > 0 ? lanePoint(b, rb - kb, db, lb, []) : B;
     if (!turnBack) opt.via.forEach(function (k) { var g = k >> 1, dg = k & 1 ? 1 : -1, n = (dg > 0 ? ELF[g] : ELB[g]) || 1, Lg = elen(g), ns = Lg < 18 ? 1 : Math.round((Lg - 10) / 9) + 1; for (var j = 0; j < ns; j++) { var m = lanePoint(g, ns > 1 ? 5 + (Lg - 10) * j / (ns - 1) : Lg / 2, dg, turn > 0 ? n - 1 : turn < 0 ? 0 : Math.min(lane, n - 1), []); curve(at, m); at = m; } });
     curve(at, to);
     for (s = rb - kb + 1; s < rb; s += 1) put(lanePoint(b, s, db, lb, q));
     if (kb > 0) put(B);
+    if (!straight) { var P1 = rounded(P); if (P1 !== P && !wide && !turnBack) return wayThrough(key, opt, lane, turnBack, other, true); P = P1; }
     var C = new Float32Array(P.length), i, R = 60;
     for (i = 1; i < P.length; i++) C[i] = C[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
     for (i = 3; i + 3 < P.length; i++) { var ux = P[i][0] - P[i - 3][0], uz = P[i][1] - P[i - 3][1], wx = P[i + 3][0] - P[i][0], wz = P[i + 3][1] - P[i][1], th = Math.abs(Math.atan2(ux * wz - uz * wx, ux * wx + uz * wz)); if (th > 0.01) R = Math.min(R, (C[i + 3] - C[i - 3]) / 2 / th); }
@@ -4741,6 +4784,37 @@
     if (R >= 59) W.vmax = 99;
     W.easy = turn === 0 && !JS[W.J].ring && !JS[W.J].sig && !turnBack && !opt.via.length ? null : false;
     WAYS.set(id, W); return W;
+  }
+  /* a path that turns no tighter than a car can, as far as the road leaves room for it: the tips of its corners are drawn in, their shoulders pushed out */
+  function rounded(P) {
+    var R = 4.4, it, i, k, moved = false, P0 = P;
+    function push(p, x, z) {
+      var l = Math.sqrt(x * x + z * z); if (l < 1e-4) return;
+      var qx = p[0] + x + x / l * 1.25, qz = p[1] + z + z / l * 1.25; if (codeAt(qx, qz) !== ROAD && !onDeck(qx, qz, 1)) return;
+      p[0] += x; p[1] += z;
+    }
+    function even(Q) {
+      var S = [0], n, O = []; for (i = 1; i < Q.length; i++) S.push(S[i - 1] + Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]));
+      n = Math.max(6, Math.round(S[Q.length - 1])); for (i = 0, k = 0; i <= n; i++) { var s = S[Q.length - 1] * i / n; while (k < Q.length - 2 && S[k + 1] < s) k++; var t = clamp((s - S[k]) / ((S[k + 1] - S[k]) || 1), 0, 1), a = Q[k], b = Q[k + 1]; O.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); }
+      return O;
+    }
+    /* an ordinary turn is fine as it is */
+    var tight = false;
+    P = even(P);
+    for (i = 3; i + 3 < P.length && !tight; i++) { var p = P[i - 3], q = P[i], r = P[i + 3], th = Math.abs(Math.atan2((q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]), (q[0] - p[0]) * (r[0] - q[0]) + (q[1] - p[1]) * (r[1] - q[1]))); if (th > 1.15) tight = true; }      /* 3 metres on a bend of 2.6 */
+    if (!tight) return P0;
+    for (it = 0; it < 160; it++) {
+      if (it % 4 === 0) P = even(P);
+      var worst = 0, n = P.length, M = [];
+      for (i = 3; i + 3 < n; i++) {
+        var a = P[i - 3], m = P[i], c = P[i + 3], ux = (a[0] + c[0]) / 2 - m[0], uz = (a[1] + c[1]) / 2 - m[1], sag = Math.sqrt(ux * ux + uz * uz), half = Math.hypot(c[0] - a[0], c[1] - a[1]) / 2, over = sag - (half < R ? R - Math.sqrt(R * R - half * half) : half);
+        M.push(over > 0.03 ? [i, ux / sag * over * 0.1, uz / sag * over * 0.1] : null); if (over > worst) worst = over;
+      }
+      if (worst < 0.05) break;
+      moved = true;
+      M.forEach(function (q) { if (!q) return; var j = q[0]; push(P[j], q[1], q[2]); if (j > 4) push(P[j - 3], -q[1], -q[2]); if (j + 5 < n) push(P[j + 3], -q[1], -q[2]); });
+    }
+    return moved ? P : P0;
   }
   /* roads that only run together or apart, with nothing crossing: no giving way at a line, the cars slot in one behind another */
   function isEasy(w) {
@@ -4796,7 +4870,7 @@
       var i = CI[k]; if (seen.has(i)) continue; seen.add(i);
       if (Math.hypot(PX[i] - car.x, PZ[i] - car.z) < R) n += (PL[i + 1] - PL[i]) * lanesOf(PE[i]) * DENS[ECL[PE[i]]] / 1000;
     }
-    densN = clamp(n, 6, 105); return densN;
+    densN = clamp(n, 6, 84); return densN;
   }
   function allowed(o, e) { var T = TYPES[o.type]; return !(ECL[e] > 6 || (T.bus && ECL[e] > 4) || (T.truck && ECL[e] > 5)); }
   function vanish(o) { leaveJunction(o); o.i = -1; o.e = -1; o.way = null; }
@@ -4945,7 +5019,7 @@
       if (w) {
         var J = JS[w.J], ln = toWay + (vdeg(w.v) > 2 || w.a === w.b ? 0 : 1e9);
         if (J.sig && J.sig.groupOf.has(w.key)) {
-          var st = sigState(J.sig, J.sig.groupOf.get(w.key), simTime); line = toWay - 3.9 - T.L / 2; red = st === 0 || st === 1 && line > o.v * o.v / 6 && !(o.turn > 0 && o.wait > 2 && line < 2.5);        /* waiting to turn right: go once the others get amber */
+          var st = sigState(J.sig, J.sig.groupOf.get(w.key), simTime); line = toWay - 3.9 - SBK[w.key] - T.L / 2; red = st === 0 || st === 1 && line > o.v * o.v / 6 && !(o.turn > 0 && o.wait > 2 && line < 2.5);        /* waiting to turn right: go once the others get amber */
         } else line = ln - 0.3 - T.L / 2;
         /* let in, but stopped short of the line all the same (the light changed, or the car ahead did not go): hand the turn back */
         if (o.en && line > -0.5 && (red && line > o.v * o.v / 6 || o.v < 0.3 && (o.idle = (o.idle || 0) + dt) > 2.5)) { drop(o.en); o.en = null; o.idle = 0; }
@@ -6543,7 +6617,7 @@
     credits: [
       ['Driver', 'You'],
       ['The car', 'A 1978 Chrysler Sigma, modelled from photographs of the real one'],
-      ['Hobart', '152,000 buildings and 3,000 km of streets from OpenStreetMap contributors, under the Open Database Licence'],
+      ['Hobart', '152,000 buildings and 2,880 km of streets from OpenStreetMap contributors and the Overture Maps Foundation, under the Open Database Licence'],
       ['The ground', 'Elevation from the Mapzen terrain tiles. Colour from Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016)'],
       ['The radio', 'Music composed in the browser as you drive. None of it was ever recorded, and none of it will be again'],
       ['Rendering', 'three.js'],
@@ -8309,7 +8383,7 @@
           try {
             decodeLand(im[0], im[1], im[2]);
             parseRoads(im[3]); buildIndex(); buildUrban(); parseSurface(im[6]);
-            parseBuildings(im[4]); bucketTrees(); buildJunctions(); setupSignals();
+            parseBuildings(im[4]); bucketTrees(); buildJunctions(); setupSignals(); setBacks();
             setupFuel(im[5] || {});
             ok();
           } catch (err) { bad(err); }
