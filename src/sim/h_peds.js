@@ -125,7 +125,7 @@
       p.i = i; p.t = Math.random() * (PL[i + 1] - PL[i]); p.dir = Math.random() < 0.5 ? 1 : -1; p.side = ESW[e] === 3 ? (Math.random() < 0.5 ? 1 : -1) : ESW[e] === 1 ? 1 : -1;
       p.v = 1.05 + Math.random() * 0.6; p.stop = null; p.wait = 0; p.dodge = 0; p.dodgeV = 0;
       pedPos(p);
-      if (onCarriageway(p.x, p.z, -1, 0.4)) continue;
+      if (codeAt(p.x, p.z) !== PATH) continue;           /* only ever on a footpath, never on a strip of land between two roads */
       pedOnEdge.set(e, (pedOnEdge.get(e) || 0) + 1);
       p.rx = p.x; p.rz = p.z; p.ry = p.y; p.h = Math.atan2(-(PZ[i + 1] - PZ[i]) * p.dir, (PX[i + 1] - PX[i]) * p.dir);
       return true;

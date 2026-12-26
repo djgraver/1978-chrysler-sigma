@@ -217,7 +217,17 @@
   var markMat = litMaterial(std({ color: C('#ece9dd'), roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), { key: 'mark' });
   var waterU = { uTime: LIT.uTime, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uZen: SKYC.uZen, uHor: SKYC.uHor,
     uFogC: { value: new THREE.Color() }, uFogN: { value: 900 }, uFogF: { value: 17000 }, uCloud: { value: 0.1 }, uNight: LIT.uNight, uWind: { value: 0.3 } };
-  var water = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2.6, HALF * 2.6), new THREE.ShaderMaterial({
+  /* v14: the sea is a disc of rings that grow with distance. As two triangles 80 km across, its depth near the camera was too
+     coarse and the water could show in front of a low road beside it. */
+  var seaGeo = (function () {
+    var P = [0, 0, 0], I = [], R = [], r = 3, n = 48, k, j;
+    while (r < HALF * 1.85) { R.push(r); r *= 1.45; } R.push(HALF * 1.85);
+    for (k = 0; k < R.length; k++) for (j = 0; j < n; j++) P.push(Math.cos(j / n * 6.283185307) * R[k], Math.sin(j / n * 6.283185307) * R[k], 0);
+    for (j = 0; j < n; j++) I.push(0, 1 + j, 1 + (j + 1) % n);
+    for (k = 1; k < R.length; k++) for (j = 0; j < n; j++) { var a = 1 + (k - 1) * n + j, b = 1 + (k - 1) * n + (j + 1) % n; I.push(a, a + n, b, b, a + n, b + n); }
+    var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); return g;
+  })();
+  var water = new THREE.Mesh(seaGeo, new THREE.ShaderMaterial({
     uniforms: waterU,
     vertexShader: 'varying vec3 vP; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: [

@@ -571,59 +571,50 @@
      TRAFFIC LIGHTS, from OpenStreetMap's traffic signal nodes
      ========================================================== */
   var SIGS = [], SIGV = new Map(), SIGT = new Map();
+  /* lights in mid street, for people crossing: by road, metres along it */
+  var crossAt = new Map();
   function setupSignals() {
+    function tile(x, z) { return clamp(((z + HALF) / 256) | 0, 0, 239) * 240 + clamp(((x + HALF) / 256) | 0, 0, 239); }
+    function keep(sig) { SIGS.push(sig); var tk = tile(sig.x, sig.z); if (!SIGT.has(tk)) SIGT.set(tk, []); SIGT.get(tk).push(sig); }
     for (var s = 0; s < SIGRAW.length; s += 2) {
-      var x = SIGRAW[s] / 10, z = SIGRAW[s + 1] / 10, bestV = -1, bd = 32;
+      var x = SIGRAW[s] / 10, z = SIGRAW[s + 1] / 10, bestV = -1, bd = 34;
       if (!nearRoad(x, z, 40, 0)) continue;
-      var e = Q.e;
-      [EA[e], EB[e]].forEach(function (v) { var d = Math.hypot(VX[v] - x, VZ[v] - z); if (d < bd && VAS[v + 1] - VAS[v] >= 3) { bd = d; bestV = v; } });
-      if (bestV < 0) {
-        /* look a little wider for the junction this signal belongs to */
-        for (var k = 0; k < 2 && bestV < 0; k++) { }
-      }
-      var sig;
+      [EA[Q.e], EB[Q.e]].forEach(function (v) { var d = Math.hypot(VX[v] - x, VZ[v] - z); if (d < bd && vdeg(v) >= 3) { bd = d; bestV = v; } });
       if (bestV >= 0) {
-        if (SIGV.has(bestV)) continue;
-        sig = { v: bestV, x: VX[bestV], z: VZ[bestV], appr: [], off: hash(bestV, 1, 1) * 40, cyc: 40, heads: null, groupOf: new Map() };
-        var ref = null;
-        for (var i = VAS[bestV]; i < VAS[bestV + 1]; i++) {
-          var ee = VAI[i] >> 1, end = VAI[i] & 1;
-          if (end === 0 && (EF[ee] & 1)) continue;
-          var a = ES[ee], b = ES[ee + 1] - 1, p0 = end ? Math.max(a, b - 1) : Math.min(b, a + 1), p1 = end ? b : a;
-          var dx = PX[p1] - PX[p0], dz = PZ[p1] - PZ[p0], l = Math.hypot(dx, dz) || 1;
-          dx /= l; dz /= l;
-          var ang = Math.atan2(dz, dx);
-          if (ref === null) ref = ang;
-          var df = Math.abs(((ang - ref) % Math.PI + Math.PI * 1.5) % Math.PI - Math.PI / 2);
-          var grp = df > Math.PI / 4 ? 0 : 1;
-          sig.appr.push({ e: ee, end: end, dx: dx, dz: dz, grp: grp });
-          sig.groupOf.set(ee * 2 + end, grp);
-        }
-        if (sig.appr.length < 2) continue;
-        SIGV.set(bestV, sig);
+        /* one set of lights for the whole junction, however many crossings it has: two turns, for the two directions of travel */
+        var J = JS[JN[bestV]]; if (J.sig || J.ring) continue;
+        var A = [], ref = null, wide = 0;
+        J.vs.forEach(function (v) {
+          for (var i = VAS[v]; i < VAS[v + 1]; i++) {
+            var e = VAI[i] >> 1, end = VAI[i] & 1; if (EIN[e] || end === 0 && EF[e] & 1) continue;
+            var d = heading(e, end, false), pe = end ? ES[e + 1] - 1 : ES[e]; A.push({ e: e, end: end, dx: d[0], dz: d[1], at: [PX[pe], PZ[pe]] });
+            if (EW[e] + (8 - ECL[e]) > wide) { wide = EW[e] + (8 - ECL[e]); ref = Math.atan2(d[1], d[0]); }
+          }
+        });
+        if (A.length < 2) continue;
+        var sig = { v: bestV, x: 0, z: 0, appr: A, off: hash(bestV, 1, 1) * 44, cyc: 44, heads: null, groupOf: new Map() };
+        A.forEach(function (a) { sig.x += a.at[0] / A.length; sig.z += a.at[1] / A.length; var df = Math.abs(((Math.atan2(a.dz, a.dx) - ref) % Math.PI + Math.PI * 1.5) % Math.PI - Math.PI / 2); a.grp = df > Math.PI / 4 ? 0 : 1; sig.groupOf.set(a.e * 2 + a.end, a.grp); });
+        /* a junction where everyone arrives along one line needs no lights */
+        if (A.every(function (a) { return a.grp === A[0].grp; })) continue;
+        J.sig = sig; J.vs.forEach(function (v) { SIGV.set(v, sig); }); keep(sig);
       } else {
-        if (!nearRoad(x, z, 25, 0)) continue;
-        var pi = Q.i, ex = PX[pi + 1] - PX[pi], ez = PZ[pi + 1] - PZ[pi], el = Math.hypot(ex, ez) || 1;
-        ex /= el; ez /= el;
-        sig = { v: -1, x: x, z: z, pi: pi, appr: [], off: hash(s, 2, 2) * 30, cyc: 30, heads: null, groupOf: new Map(), crossing: true };
-        var px = PX[pi] + (PX[pi + 1] - PX[pi]) * Q.t, pz = PZ[pi] + (PZ[pi + 1] - PZ[pi]) * Q.t;
-        sig.x = px; sig.z = pz; sig.y = Q.h;
-        sig.appr.push({ e: Q.e, end: 1, dx: ex, dz: ez, grp: 0, at: [px, pz] });
-        if (!(EF[Q.e] & 1)) sig.appr.push({ e: Q.e, end: 0, dx: -ex, dz: -ez, grp: 0, at: [px, pz] });
+        if (!nearRoad(x, z, 25, 0) || PB[Q.i] || EF[Q.e] & 16 || EIN[Q.e]) continue;
+        var pi = Q.i, ce = Q.e, cs = PL[pi] + (PL[pi + 1] - PL[pi]) * Q.t, X = crossAt.get(ce) || []; if (X.some(function (o) { return Math.abs(o.s - cs) < 40; }) || cs < ETR[ce * 2] + 12 || elen(ce) - cs < ETR[ce * 2 + 1] + 12) continue;
+        var pc = pointOn(ce, cs, 0), ex = -pc[3], ez = pc[2];
+        var sc = { v: -1, x: pc[0], z: pc[1], pi: pi, appr: [], off: hash(s, 2, 2) * 46, cyc: 46, heads: null, groupOf: new Map(), crossing: true };
+        sc.appr.push({ e: ce, end: 1, dx: ex, dz: ez, grp: 0, at: [pc[0], pc[1]] });
+        if (!(EF[ce] & 1)) sc.appr.push({ e: ce, end: 0, dx: -ex, dz: -ez, grp: 0, at: [pc[0], pc[1]] });
+        X.push({ s: cs, sig: sc }); crossAt.set(ce, X); keep(sc);
       }
-      SIGS.push(sig);
-      var tk = clamp(((sig.z + HALF) / 256) | 0, 0, 239) * 240 + clamp(((sig.x + HALF) / 256) | 0, 0, 239);
-      if (!SIGT.has(tk)) SIGT.set(tk, []);
-      SIGT.get(tk).push(sig);
     }
   }
   /* 0 red, 1 amber, 2 green */
   function sigState(sig, grp, t) {
     var c = ((t + sig.off) % sig.cyc + sig.cyc) % sig.cyc;
-    if (sig.crossing) return c < 21 ? 2 : c < 24 ? 1 : 0;
-    var h = c < 20 ? c : c - 20, mine = (c < 20 ? 0 : 1) === grp;
-    if (!mine) return 0;
-    return h < 15 ? 2 : h < 18 ? 1 : 0;
+    if (sig.crossing) return c < 34 ? 2 : c < 37 ? 1 : 0;
+    /* the bigger road gets the longer turn */
+    var h = grp ? c : c - 25, g = grp ? 20 : 14;
+    return h < 0 ? 0 : h < g ? 2 : h < g + 3 ? 1 : 0;
   }
   var LAMP_ON = [new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.25, 0.15) }), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.2, 0.2) }), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 4.5, 1.8) })];
   var LAMP_OFF = [new THREE.MeshBasicMaterial({ color: C('#2a0b09') }), new THREE.MeshBasicMaterial({ color: C('#2a1d07') }), new THREE.MeshBasicMaterial({ color: C('#0a2116') })];

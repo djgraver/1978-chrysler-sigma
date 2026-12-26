@@ -1,6 +1,6 @@
-"""v13 roads: builds the real road surface for the whole map, once, ahead of time.
+"""v14 roads, step 2 of 2: builds the real road surface for the whole map, once, ahead of time.
 
-    python3 tools/roads13.py <v12 roads.txt> roads.txt surface.txt
+    python3 tools/roads14.py net.txt roads.txt surface.txt          (net.txt comes from tools/net14.py)
 
 (needs numpy, scipy and shapely; reads terrain.txt, land.txt and buildings.txt beside the repo root)
 
@@ -8,7 +8,9 @@ Up to v12 every street was its own strip of road, laid over its neighbours, with
 where the odd forks, kerb steps, missing corners and bumps came from. Here the streets are merged into ONE surface:
 
   1. centrelines: every street is re-drawn as a smooth curve by one least-squares fit over the whole network, so a
-     street runs smoothly through its bends, joins and side streets
+     street runs smoothly through its bends, joins and side streets. Carriageways that lie too close are eased apart
+     so a kerbed median fits between them, and where a road splits (a bridge into its ramps, a street into a divided
+     road) each part starts in its own lanes instead of all from one point
   2. heights: one more fit over the whole network finds road heights that follow the land but change grade gently, keep
      each junction a flat tilted plane, keep side-by-side roads level with each other, limit how steep a road gets,
      and lift every bridge clear of the road or water below it
@@ -88,7 +90,7 @@ class Net:
 def read_net(src):
     hdr, s = load(src); n = Net(); n.hdr, n.s = hdr, s
     n.A, n.B, n.F, n.C, n.NM = s['A'].astype(int), s['B'].astype(int), s['F'].astype(int), s['C'].astype(int), s['NM'].astype(int)
-    n.W = s['W'] / 10.0; n.NE = len(n.A); n.NV = int(max(n.A.max(), n.B.max())) + 1
+    n.LF, n.LB, n.LV = s['LF'].astype(int), s['LB'].astype(int), s['LV'].astype(int); n.W = s['W'] / 10.0; n.NE = len(n.A); n.NV = int(max(n.A.max(), n.B.max())) + 1
     n.L = []
     for e in range(n.NE):
         a = int(s['P0'][e]) * 2; d = s['D'][a:a + (int(s['NP'][e]) - 1) * 2].reshape(-1, 2).astype(float).cumsum(0)
@@ -178,7 +180,7 @@ def long_bridges(n):
     from shapely.ops import substring
     n.inc = [list(x) for x in n.inc]; ls = [LineString(p) for p in n.L]; tree = STRtree(ls); NE0 = n.NE; cuts = conv = 0
     n.par0 = list(range(n.NE))                    # which map road each piece came from
-    arr = {k: list(getattr(n, k)) for k in ('A', 'B', 'F', 'C', 'NM', 'W')}; V = list(n.V)
+    arr = {k: list(getattr(n, k)) for k in ('A', 'B', 'F', 'C', 'NM', 'W', 'LF', 'LB', 'LV')}; V = list(n.V)
     cross = [set() for _ in range(n.NE)]
     a, b = tree.query(ls, predicate='crosses')
     for i, j in zip(a, b):
@@ -236,6 +238,30 @@ def long_bridges(n):
         if arr['F'][e] & 2 and cross[e]:
             low = lower(e)
             if low: onward(e, 0, low, 0); onward(e, 1, low, 0)
+    """where one part of a bridge passes over another part of the same bridge (a ramp over the main road), only the stretch right
+    above it is a level higher, so the ramp can come down and join the road"""
+    comp = {}
+    def root(v):
+        while comp.setdefault(v, v) != v: v = comp[v]
+        return v
+    for e in range(len(ls)):
+        if arr['F'][e] & 2: comp[root(arr['A'][e])] = root(arr['B'][e])
+    n.up = {}; T2 = STRtree(ls); br = [e for e in range(len(ls)) if arr['F'][e] & 2]; todo = []
+    for e in br:
+        for f in T2.query(ls[e], predicate='crosses'):
+            f = int(f)
+            if f <= e or not arr['F'][f] & 2 or root(arr['A'][e]) != root(arr['A'][f]) or {arr['A'][e], arr['B'][e]} & {arr['A'][f], arr['B'][f]} and ls[e].intersection(ls[f]).geom_type == 'Point' and min(np.hypot(*(np.array(ls[e].intersection(ls[f]).coords[0]) - V[v])) for v in {arr['A'][e], arr['B'][e]} & {arr['A'][f], arr['B'][f]}) < 25: continue
+            up, dn = (e, f) if arr['LV'][e] > arr['LV'][f] or arr['LV'][e] == arr['LV'][f] and arr['W'][e] <= arr['W'][f] else (f, e)
+            todo.append((up, dn, Point(shapely.get_coordinates(ls[e].intersection(ls[f]))[0])))
+    for up, dn, q in todo:
+        cand = [k for k in range(len(ls)) if k == up or k >= n.NE and n.par0[k] == n.par0[up]]; up = min(cand, key=lambda k: ls[k].distance(q)); s = ls[up].project(q); L = ls[up].length
+        a, b = np.array(ls[up].interpolate(max(0, s - 2)).coords[0]), np.array(ls[up].interpolate(min(L, s + 2)).coords[0]); t = b - a; t /= np.hypot(*t) or 1
+        k = ls[dn].project(q); a, b = np.array(ls[dn].interpolate(max(0, k - 2)).coords[0]), np.array(ls[dn].interpolate(min(ls[dn].length, k + 2)).coords[0]); r = b - a; r /= np.hypot(*r) or 1
+        h = min(60.0, (arr['W'][dn] / 2 + arr['W'][up] / 2 * abs(t @ r)) / max(.25, abs(t[0] * r[1] - t[1] * r[0])) + 7)
+        if s - h > 9: up = split(up, s - h); L -= s - h; s = h
+        if L - s - h > 9: split(up, s + h)
+        n.up[up] = dn; cuts += 1
+    log('ramps over their own bridge', len(todo))
     for q in arr: setattr(n, q, np.array(arr[q]))
     n.V = np.array(V); n.NV = len(V); n.NE = len(ls)
     log('bridges carried on: %d roads cut, %d made bridge whole' % (cuts, conv))
@@ -266,6 +292,8 @@ def through(n):
                 a, b = d[i][0], d[j][0]
                 c.append((cs + 0.25 * (n.NM[a] == n.NM[b] and n.NM[a] > 0) - 0.03 * (n.C[a] + n.C[b]) - 0.05 * abs(n.C[a] - n.C[b]), i, j))
         used = set(); pr = []
+        ring = [i for i in range(k) if n.F[d[i][0]] & 16]
+        if len(ring) == 2: c = [(9.0, ring[0], ring[1])]
         for _s, i, j in sorted(c, reverse=True):
             if i in used or j in used: continue
             used |= {i, j}; pr.append((d[i][0], d[i][1], d[j][0], d[j][1]))
@@ -308,24 +336,109 @@ def mass(n):
 def solver(K): return spl.splu(K, permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0, options={'SymmetricMode': True}).solve
 
 
+def ports(n):
+    """where a road splits into parts, or parts join into one road, each part gets its own place across the road:
+    (road, end) -> (sideways offset, width there). Left is the side we drive on."""
+    out = {}
+    for v in range(n.NV):
+        if len(n.inc[v]) < 3 or any(n.F[e] & 16 for e, _x in n.inc[v]): continue
+        d = dirs(n, v, 24.0); best = None
+        for m in d:
+            fan = [q for q in d if q[0] != m[0] and -(q[2] @ m[2]) > .8 and n.F[q[0]] & 1 and n.W[q[0]] < n.W[m[0]] + .1]
+            if len(fan) >= 2 and len(fan) >= len(d) - 1 - sum(1 for q in d if q[0] != m[0] and abs(q[2] @ m[2]) < .5) and (best is None or (n.W[m[0]], -n.C[m[0]]) > best[0]): best = ((n.W[m[0]], -n.C[m[0]]), m, fan)
+        if not best: continue
+        _k, m, fan = best; M = m[0]; t = -m[2]; L = np.array([t[1], -t[0]]); two = not n.F[M] & 1
+        for sense in (0, 1):                                    # 0: leaving into this part, 1: coming out of it
+            g = sorted((q for q in fan if q[1] == sense), key=lambda q: -(q[2] @ L))
+            if not g: continue
+            H = n.W[M] / 2 if two else n.W[M]; c = (H / 2 if two else 0.0) * (1 if sense == 0 else -1); w = [min(n.W[q[0]], H) for q in g]
+            lo, hi = c + H / 2 - w[0] / 2, c - H / 2 + w[-1] / 2
+            for k, q in enumerate(g): out[(q[0], q[1])] = ((lo + (hi - lo) * k / (len(g) - 1) if len(g) > 1 else c) * L, w[k])
+    return out
+
+
+def arrange(n):
+    """moves roads sideways, smoothly along their length, so that parts of a road start in their own lanes and carriageways
+    side by side have room for a median between them. One least-squares fit; junctions may move as well."""
+    U = n.U; n.port = ports(n); off = np.r_[0, np.cumsum([len(ix) for ix in n.idx])]; ND = off[-1]; N = ND + 2 * n.NV
+    P = np.vstack([U[ix] for ix in n.idx]); own = np.repeat(np.arange(n.NE), np.diff(off)); nrm = np.zeros_like(P)
+    for e in range(n.NE):
+        q = U[n.idx[e]]; t = np.gradient(q, axis=0); t /= np.maximum(1e-9, np.hypot(*t.T))[:, None]; nrm[off[e]:off[e + 1]] = np.c_[-t[:, 1], t[:, 0]]
+    fixed = (n.F[own] & 16) > 0; P0 = P.copy(); x = np.zeros(N); R, C, D_, B = [], [], [], []; k = 0
+    def row(cs, b):
+        nonlocal k
+        for c, v in cs: R.append(k); C.append(c); D_.append(v)
+        B.append(b); k += 1
+    for e in range(n.NE):
+        a, b = off[e], off[e + 1]; h = n.sp[e]; w = (30 / (2 * math.pi)) ** 2 / h ** 2 * math.sqrt(h)
+        for i in range(a + 1, b - 1): row([(i - 1, w), (i, -2 * w), (i + 1, w)], 0)
+        for end, i, j, v in ((0, a, a + 1, n.A[e]), (1, b - 1, b - 2, n.B[e])):
+            o = n.port.get((e, end)); row([(i, 60), (ND + 2 * v, -60 * nrm[i, 0]), (ND + 2 * v + 1, -60 * nrm[i, 1])], 60 * float(nrm[i] @ o[0]) if o else 0)
+            if o: g = 4 / h; row([(j, g), (i, -g)], 0)             # it runs straight on from there
+    for v, pr in n.thru.items():
+        for a, ea, b, eb in pr:
+            if (a, ea) in n.port or (b, eb) in n.port: continue
+            ia, ja = (off[a + 1] - 1, off[a + 1] - 2) if ea else (off[a], off[a] + 1); ib, jb = (off[b + 1] - 1, off[b + 1] - 2) if eb else (off[b], off[b] + 1); sg = 1 if ea != eb else -1; w = 6.0
+            row([(ja, w / n.sp[a]), (ia, -w / n.sp[a]), (jb, sg * w / n.sp[b]), (ib, -sg * w / n.sp[b])], 0)
+    pull = np.r_[np.where(fixed, 200.0, .35), np.full(2 * n.NV, 1.5)]
+    for e in np.where(n.F & 16)[0]:
+        for v in (n.A[e], n.B[e]): pull[ND + 2 * v:ND + 2 * v + 2] = 200
+    base = sp.csr_matrix((D_, (R, C)), (k, N)); bb = np.array(B)
+    """pairs of roads running side by side, closer than they should be"""
+    br = np.array([bool(f & 2) for f in n.F]); one = (n.F & 1) > 0; rows = {}
+    for it in range(7):
+        ls = [LineString(P[off[e]:off[e + 1]]) for e in range(n.NE)]; tree = STRtree(ls); pts = shapely.points(P); qa, qb = tree.query(pts, predicate='dwithin', distance=n.W.max() + 3.5)
+        ok = own[qa] != qb; qa, qb = qa[ok], qb[ok]; LS = np.array(ls, dtype=object); dist = shapely.distance(pts[qa], LS[qb])
+        gap = np.where(one[own[qa]] & one[qb], 1.5, 2.6); need = (n.W[own[qa]] + n.W[qb]) / 2 + gap; ok = (dist < need + .2) & (br[own[qa]] == br[qb]); qa, qb, dist, need = qa[ok], qb[ok], dist[ok], need[ok]
+        fr = shapely.line_locate_point(LS[qb], pts[qa]); near = np.array([l.coords[0] for l in shapely.line_interpolate_point(LS[qb], fr)]) if len(qa) else np.zeros((0, 2)); act = 0; worst = 0
+        for a, f, dd, nd, s0, q in zip(qa, qb, dist, need, fr, near):
+            e = own[a]; m = off[f + 1] - off[f]; u = s0 / max(1e-6, ls[f].length) * (m - 1); i = min(int(u), m - 2); tt = u - i; i += off[f]
+            if s0 <= .01 or s0 >= ls[f].length - .01: continue
+            nf = nrm[i] * (1 - tt) + nrm[i + 1] * tt; c = nrm[a] @ nf
+            if abs(c) < .93: continue
+            sh = {n.A[e], n.B[e]} & {n.A[f], n.B[f]}
+            if any(np.hypot(*(P[a] - U[v])) < 75 and (((e, 0) in n.port or (e, 1) in n.port) and ((f, 0) in n.port or (f, 1) in n.port) or np.hypot(*(P[a] - U[v])) < 40) for v in sh): continue
+            r = P0[a] - (P0[i] * (1 - tt) + P0[i + 1] * tt); side = r @ nrm[a]; sg = 1 if side >= 0 else -1; key = (int(a), int(f)); w = rows.get(key, (0,))[0]
+            w = max(3.0, w * 1.8) if dd < nd - .1 else w; w = min(w, 60)
+            if w: rows[key] = (w, sg, i, tt, float(c), abs(side), nd)
+            if dd < nd - .3: act += 1; worst = max(worst, nd - dd)
+        r_, c_, d_, b_ = [], [], [], []
+        for q, ((a, f), (w, sg, i, tt, c, s0, nd)) in enumerate(rows.items()): r_ += [q] * 3; c_ += [a, i, i + 1]; d_ += [w * sg, -w * sg * c * (1 - tt), -w * sg * c * tt]; b_.append(w * (nd - s0))
+        log('side by side round %d: %d points too close (worst %.1f m)' % (it, act, worst))
+        S = sp.csr_matrix((d_, (r_, c_)), (max(1, len(b_)), N)); K = (base.T @ base + S.T @ S + sp.diags(pull ** 2)).tocsc(); x = solver(K)(base.T @ bb + S.T @ np.array(b_ or [0.0]))
+        x[:ND][fixed] = 0; P = P0 + nrm * x[:ND, None]
+    """junctions that moved take the ends of their roads along, also lengthwise"""
+    Vd = x[ND:].reshape(-1, 2); n.UE = []
+    for e in range(n.NE):
+        a, b = off[e], off[e + 1]; p = P[a:b].copy(); s = np.arange(b - a) * n.sp[e]
+        if not n.F[e] & 16:
+            for end, v in ((0, n.A[e]), (1, n.B[e])):
+                o = n.port.get((e, end)); want = U[v] + Vd[v] + (o[0] if o else 0); d = want - p[-1 if end else 0]; k_ = np.clip(1 - (s[::-1] if end else s) / max(25.0, 4 * np.hypot(*d)), 0, 1); k_ = k_ * k_ * (3 - 2 * k_); p += d * k_[:, None]
+        n.UE.append(p)
+    n.V = U[:n.NV] + Vd; n.U = U.copy(); n.U[:n.NV] = n.V
+    for e in range(n.NE): n.U[n.idx[e][1:-1]] = n.UE[e][1:-1]
+    log('roads moved sideways: %.0f km by more than 0.3 m, most %.1f m; %d split points; junctions moved at most %.1f m' % (sum(n.sp[own[i]] for i in np.where(np.abs(x[:ND]) > .3)[0]) / 1000, np.abs(x[:ND]).max(), len(n.port), np.hypot(*Vd.T).max()))
+
+
 def curves(n):
     """step 1: smooth centrelines"""
     I, l, ed = triples(n); D = bend(n, I, l); M = mass(n)
     lam = (24 / (2 * math.pi)) ** 4
     wt = np.full(n.NU, 1.0); dg = np.array([len(x) for x in n.inc]); wt[:n.NV][dg == 1] = 50
+    for e in np.where(n.F & 16)[0]: wt[n.idx[e]] = 3000
     K = (sp.diags(M * wt) + lam * (D.T @ D)).tocsc(); f = solver(K)
     U = np.c_[f(M * wt * n.U[:, 0]), f(M * wt * n.U[:, 1])]
     log('centrelines moved: mean %.2f m, max %.2f m' % (np.hypot(*(U - n.U).T).mean(), np.hypot(*(U - n.U).T).max()))
-    n.U = U; n.V = U[:n.NV]
+    n.U = U; n.V = U[:n.NV]; arrange(n)
     """back to polylines: a spline through the fit points, thinned to what the curve needs, no span over 7.8 m"""
     tan = {}
     for v, pr in n.thru.items():
         for a, ea, b, eb in pr:
-            pa, pb = U[n.idx[a][-2 if ea else 1]], U[n.idx[b][-2 if eb else 1]]; t = pb - pa; t = t / (np.hypot(*t) or 1)
+            pa, pb = n.UE[a][-2 if ea else 1], n.UE[b][-2 if eb else 1]; t = pb - pa; t = t / (np.hypot(*t) or 1)
             tan[(a, ea)] = t if ea else -t; tan[(b, eb)] = -t if eb else t       # along each road's own direction
     log('fitted'); n.L = []; n.par = []
     for e in range(n.NE):
-        q = U[n.idx[e]]; s = np.r_[0, np.maximum(plen(q), 1e-3).cumsum()]
+        q = n.UE[e]; s = np.r_[0, np.maximum(plen(q), 1e-3).cumsum()]
         bc = ((1, tan[(e, 0)]) if (e, 0) in tan else (2, np.zeros(2)), (1, tan[(e, 1)]) if (e, 1) in tan else (2, np.zeros(2)))
         cs = CubicSpline(s, q, bc_type=bc); m = max(2, int(math.ceil(s[-1] / 1.5))); t = np.linspace(0, s[-1], m + 1); d = cs(t)
         keep = [0]; i = 0
@@ -368,10 +481,12 @@ def bridge_kinds(n, land):
             if len(b) > 1 and len({comp[e] for e in b}) > 1: comp[b] = min(comp[e] for e in b); ch = True
         if not ch: break
     n.lev = np.zeros(n.NE, int)
+    for e, _f in n.up.items():
+        if real[e]: n.lev[e] = 1
     for _ in range(4):
         for a, _fa, b, _fb in n.over:
             if not (real[a] and real[b]) or n.lev[a] > n.lev[b]: continue
-            if comp[a] != comp[b]: n.lev[(comp == comp[a]) & real] = n.lev[b] + 1
+            if comp[a] != comp[b]: n.lev[(comp == comp[a]) & real] += n.lev[b] + 1 - n.lev[a]
             else: n.lev[a] = n.lev[b] + 1
     n.lev = np.minimum(n.lev, 2); log('decks over decks:', int((n.lev > 0).sum()))
     n.real = real; n.ls = ls; n.tree = tree
@@ -383,7 +498,7 @@ def heights(n, land):
     I, l, ed = triples(n); M = mass(n); cl = n.C[ed]
     lw = np.where(cl <= 1, 170, np.where(cl <= 4, 125, 85.0)); lw = np.where(n.real[ed], 200, lw)
     B2 = bend(n, I, l); D = sp.diags((lw / (2 * math.pi)) ** 2) @ B2
-    g = np.maximum(land.h(*n.U.T), 1.6); w = M.copy()
+    g = np.where(land.water(*n.U.T), 2.6, np.maximum(land.h(*n.U.T), 1.6)); w = M.copy()      # a causeway stands clear of the waves
     inbr = np.zeros(n.NU, bool)
     for e in np.where(n.real)[0]: inbr[n.idx[e][1:-1]] = True
     for v in range(n.NV):
@@ -513,14 +628,16 @@ def heights(n, land):
 
 def widths(n):
     """half width at every point: a street that changes width where it carries on through a junction tapers there"""
-    n.HW = [np.full(len(p), n.W[e] / 2) for e, p in enumerate(n.L)]
+    n.HW = [np.full(len(p), n.W[e] / 2) for e, p in enumerate(n.L)]; n.WE = np.c_[n.W, n.W].astype(float)
+    def taper(e, end, w):
+        p = n.L[e]; s = np.r_[0, plen(p).cumsum()]; d = s[-1] - s if end else s; T = min(6 + 9 * abs(n.W[e] / 2 - w / 2), s[-1] * 0.48)
+        k = np.clip(1 - d / T, 0, 1); k = k * k * (3 - 2 * k); n.HW[e] = np.maximum(1.6, n.HW[e] + (w / 2 - n.W[e] / 2) * k); n.WE[e, end] = w
+    for (e, end), (_o, w) in n.port.items():
+        if w < n.W[e] - .1: taper(e, end, w)
     for v, pr in n.thru.items():
         for a, ea, b, eb in pr:
-            if abs(n.W[a] - n.W[b]) < 0.15: continue
-            m = (n.W[a] + n.W[b]) / 4
-            for e, end in ((a, ea), (b, eb)):
-                p = n.L[e]; s = np.r_[0, plen(p).cumsum()]; d = s[-1] - s if end else s; T = min(6 + 9 * abs(n.W[e] / 2 - m), s[-1] * 0.48)
-                k = np.clip(1 - d / T, 0, 1); k = k * k * (3 - 2 * k); n.HW[e] = np.maximum(1.6, n.HW[e] + (m - n.W[e] / 2) * k)
+            if abs(n.W[a] - n.W[b]) < 0.15 or (a, ea) in n.port or (b, eb) in n.port: continue
+            for e, end in ((a, ea), (b, eb)): taper(e, end, (n.W[a] + n.W[b]) / 2)
 
 
 def thin(p, hw, tol=0.025):
@@ -784,15 +901,17 @@ def main():
                 if n.bld[i].intersection(g).area > 0.6: off.add(int(i))
     log('buildings on a road, left out:', len(off))
     s = n.s; o = np.array(n.par0); NP = np.array([len(p) for p in n.L], 'u2'); P0 = np.r_[0, (NP.astype(int) - 1).cumsum()[:-1]].astype('u4'); q = [np.round(p * 100).astype(int) for p in n.L]
-    for e in range(n.NE): q[e][0] = np.round(n.V[n.A[e]] * 100); q[e][-1] = np.round(n.V[n.B[e]] * 100)
+    for e in range(n.NE):
+        if (e, 0) not in n.port: q[e][0] = np.round(n.V[n.A[e]] * 100)
+        if (e, 1) not in n.port: q[e][-1] = np.round(n.V[n.B[e]] * 100)
     D = np.concatenate([np.diff(p, axis=0) for p in q]); hq = [np.round(np.maximum(h, 0) * 200).astype(int) for h in n.PH]
     for e in range(n.NE): hq[e][0] = round(max(0, n.H[n.A[e]]) * 200); hq[e][-1] = round(max(0, n.H[n.B[e]]) * 200)
     F = (n.F & ~2) | np.where(n.real, 2, 0)
     secs = [('A', n.A.astype(s['A'].dtype)), ('B', n.B.astype(s['B'].dtype)), ('P0', P0), ('X0', np.array([p[0, 0] for p in q], 'i4')), ('Z0', np.array([p[0, 1] for p in q], 'i4')),
-            ('DX', D[:, 0].astype('i2')), ('DZ', D[:, 1].astype('i2')), ('NP', NP), ('NM', s['NM'][o]), ('W', s['W'][o]), ('C', s['C'][o]), ('F', F.astype('u1')), ('S', s['S'][o]), ('SG', s['SG']), ('TR', s['TR']),
-            ('H0', np.array([h[0] for h in hq], 'i4')), ('DH', np.concatenate([np.diff(h) for h in hq]).astype('i2')), ('SW', n.side.astype('u1')), ('DL', n.lev.astype('u1')), ('TM', np.round(tr * 4).astype('u1').ravel()),
-            ('GX', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 0].copy()), ('GZ', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 1].copy())]
-    save(o1, secs, {k: v for k, v in n.hdr.items() if k != 'sec'} | {'E': n.NE, 'V': n.NV, 'M': int(len(D)), 'v': 13})
+            ('DX', D[:, 0].astype('i2')), ('DZ', D[:, 1].astype('i2')), ('NP', NP), ('NM', s['NM'][o]), ('W', np.round(n.W * 10).astype('u1')), ('C', s['C'][o]), ('F', F.astype('u1')), ('S', s['S'][o]), ('SG', s['SG']), ('TR', s['TR']),
+            ('H0', np.array([h[0] for h in hq], 'i4')), ('DH', np.concatenate([np.diff(h) for h in hq]).astype('i2')), ('LF', n.LF.astype('u1')), ('LB', n.LB.astype('u1')), ('WE', np.round(n.WE * 10).astype('u1').ravel()), ('SW', n.side.astype('u1')), ('DL', n.lev.astype('u1')), ('TM', np.round(tr * 4).astype('u1').ravel()),
+            ('VX', np.round(n.V[:, 0] * 100).astype('i4')), ('VZ', np.round(n.V[:, 1] * 100).astype('i4')), ('VH', np.round(np.maximum(0, n.H[:n.NV]) * 200).astype('i4')), ('GX', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 0].copy()), ('GZ', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 1].copy())]
+    save(o1, secs, {k: v for k, v in n.hdr.items() if k != 'sec'} | {'E': n.NE, 'V': n.NV, 'M': int(len(D)), 'v': 14})
     """tiles: per face a class, its rings, and each ring's points as steps"""
     TK, TF, FC, FR, RN, XS, ZS = [], [], [], [], [], [], []
     for k, res in n.tiles:
@@ -802,7 +921,7 @@ def main():
             for r in rings:
                 RN.append(len(r)); a = np.vstack([[px, pz], r]); d = np.diff(a, axis=0); XS.append(d[:, 0]); ZS.append(d[:, 1]); px, pz = r[-1]
     XS, ZS = np.concatenate(XS), np.concatenate(ZS); log('faces', len(FC), 'points', len(XS), collections.Counter(FC))
-    save(o2, [('TK', np.array(TK, 'u2')), ('TF', np.array(TF, 'u2')), ('FC', np.array(FC, 'u1')), ('FR', np.array(FR, 'u2')), ('RN', np.array(RN, 'u2')), ('X', XS.astype('i2')), ('Z', ZS.astype('i2')), ('OFF', np.array(sorted(off), 'u4'))], {'v': 13})
+    save(o2, [('TK', np.array(TK, 'u2')), ('TF', np.array(TF, 'u2')), ('FC', np.array(FC, 'u1')), ('FR', np.array(FR, 'u2')), ('RN', np.array(RN, 'u2')), ('X', XS.astype('i2')), ('Z', ZS.astype('i2')), ('OFF', np.array(sorted(off), 'u4'))], {'v': 14})
 
 
 if __name__ == '__main__': main()
