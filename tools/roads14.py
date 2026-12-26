@@ -628,9 +628,20 @@ def heights(n, land):
 
 def widths(n):
     """half width at every point: a street that changes width where it carries on through a junction tapers there"""
-    n.HW = [np.full(len(p), n.W[e] / 2) for e, p in enumerate(n.L)]; n.WE = np.c_[n.W, n.W].astype(float)
+    n.HW = [np.full(len(p), n.W[e] / 2) for e, p in enumerate(n.L)]; n.WE = np.c_[n.W, n.W].astype(float); n.TE = np.zeros((n.NE, 2))
+    def fit(e, end, w):
+        """how long the taper has to be: a part of a road gets wider only as fast as the other half beside it moves away"""
+        T = 6 + 9 * abs(n.W[e] / 2 - w / 2); v = n.B[e] if end else n.A[e]; o = [f for f, x in n.inc[v] if f != e and (f, x) in n.port and x != end]
+        if not o or w >= n.W[e]: return T
+        l = LineString(n.L[e]); s = np.arange(0, min(l.length * .48, 120), 1.0); pt = shapely.line_interpolate_point(l, l.length - s if end else s); room = np.full(len(s), 99.0)
+        for f in o: room = np.minimum(room, (shapely.distance(pt, LineString(n.L[f])) - .5) / 2)
+        while T < 120:
+            k = np.clip(1 - s / T, 0, 1); k = k * k * (3 - 2 * k)
+            if np.all(n.W[e] / 2 + (w / 2 - n.W[e] / 2) * k <= np.maximum(room, w / 2) + .1): break
+            T += 4
+        return T
     def taper(e, end, w):
-        p = n.L[e]; s = np.r_[0, plen(p).cumsum()]; d = s[-1] - s if end else s; T = min(6 + 9 * abs(n.W[e] / 2 - w / 2), s[-1] * 0.48)
+        n.TE[e, end] = fit(e, end, w); p = n.L[e]; s = np.r_[0, plen(p).cumsum()]; d = s[-1] - s if end else s; T = min(n.TE[e, end], s[-1] * 0.48)
         k = np.clip(1 - d / T, 0, 1); k = k * k * (3 - 2 * k); n.HW[e] = np.maximum(1.6, n.HW[e] + (w / 2 - n.W[e] / 2) * k); n.WE[e, end] = w
     for (e, end), (_o, w) in n.port.items():
         if w < n.W[e] - .1: taper(e, end, w)
@@ -909,7 +920,7 @@ def main():
     F = (n.F & ~2) | np.where(n.real, 2, 0)
     secs = [('A', n.A.astype(s['A'].dtype)), ('B', n.B.astype(s['B'].dtype)), ('P0', P0), ('X0', np.array([p[0, 0] for p in q], 'i4')), ('Z0', np.array([p[0, 1] for p in q], 'i4')),
             ('DX', D[:, 0].astype('i2')), ('DZ', D[:, 1].astype('i2')), ('NP', NP), ('NM', s['NM'][o]), ('W', np.round(n.W * 10).astype('u1')), ('C', s['C'][o]), ('F', F.astype('u1')), ('S', s['S'][o]), ('SG', s['SG']), ('TR', s['TR']),
-            ('H0', np.array([h[0] for h in hq], 'i4')), ('DH', np.concatenate([np.diff(h) for h in hq]).astype('i2')), ('LF', n.LF.astype('u1')), ('LB', n.LB.astype('u1')), ('WE', np.round(n.WE * 10).astype('u1').ravel()), ('SW', n.side.astype('u1')), ('DL', n.lev.astype('u1')), ('TM', np.round(tr * 4).astype('u1').ravel()),
+            ('H0', np.array([h[0] for h in hq], 'i4')), ('DH', np.concatenate([np.diff(h) for h in hq]).astype('i2')), ('LF', n.LF.astype('u1')), ('LB', n.LB.astype('u1')), ('WE', np.round(n.WE * 10).astype('u1').ravel()), ('TE', np.round(n.TE * 2).astype('u1').ravel()), ('SW', n.side.astype('u1')), ('DL', n.lev.astype('u1')), ('TM', np.round(tr * 4).astype('u1').ravel()),
             ('VX', np.round(n.V[:, 0] * 100).astype('i4')), ('VZ', np.round(n.V[:, 1] * 100).astype('i4')), ('VH', np.round(np.maximum(0, n.H[:n.NV]) * 200).astype('i4')), ('GX', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 0].copy()), ('GZ', np.round(np.clip(n.grad, -.4, .4) * 10000).astype('i2')[:, 1].copy())]
     save(o1, secs, {k: v for k, v in n.hdr.items() if k != 'sec'} | {'E': n.NE, 'V': n.NV, 'M': int(len(D)), 'v': 14})
     """tiles: per face a class, its rings, and each ring's points as steps"""

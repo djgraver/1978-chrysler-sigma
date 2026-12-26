@@ -463,7 +463,7 @@
   }
 
   /* ---------- road network ---------- */
-  var NE, NV, EA, EB, EW, ECL, EF, ESP, ENM, NAMES, ESW, ELF, ELB, EWE;   /* per edge: ELF and ELB are lanes along and against it, EWE its width at each end */
+  var NE, NV, EA, EB, EW, ECL, EF, ESP, ENM, NAMES, ESW, ELF, ELB, EWE, ETE;   /* per edge: ELF and ELB are lanes along and against it, EWE its width at each end, ETE how many metres it takes to get there */
   var ES, PX, PZ, PH, PL, PE, PNX, PNZ, PB;                /* per point */
   var VX, VZ, VH, VR, VAS, VAI, VTRIM;                     /* per junction */
   var GC = 64, GN = 960, CS, CI;
@@ -481,8 +481,8 @@
     ENM = hdr.get('NM'); EW = new Float32Array(NE); ECL = hdr.get('C'); EF = hdr.get('F'); ESP = hdr.get('S'); ESW = hdr.get('SW'); ELF = hdr.get('LF'); ELB = hdr.get('LB');
     SIGRAW = hdr.get('SG'); TREERAW = hdr.get('TR');
     var W = hdr.get('W'), e, j, total = DX.length + NE, i;
-    var WE = hdr.get('WE'), CX = hdr.get('VX'), CZ = hdr.get('VZ'), CH = hdr.get('VH');
-    ETR = new Float32Array(NE * 2); EWE = new Float32Array(NE * 2); for (i = 0; i < NE * 2; i++) { ETR[i] = TM[i] / 4; EWE[i] = WE[i] / 10; }
+    var WE = hdr.get('WE'), TE = hdr.get('TE'), CX = hdr.get('VX'), CZ = hdr.get('VZ'), CH = hdr.get('VH');
+    ETR = new Float32Array(NE * 2); EWE = new Float32Array(NE * 2); ETE = new Float32Array(NE * 2); for (i = 0; i < NE * 2; i++) { ETR[i] = TM[i] / 4; EWE[i] = WE[i] / 10; ETE[i] = Math.max(0.1, TE[i] / 2); }
     PX = new Float32Array(total); PZ = new Float32Array(total); PH = new Float32Array(total); PL = new Float32Array(total);
     PNX = new Float32Array(total); PNZ = new Float32Array(total); PE = new Uint16Array(total); PB = new Uint8Array(total);
     ES = new Uint32Array(NE + 1);
@@ -569,8 +569,8 @@
   /* half the width of road e at s metres along it: a road that joins a wider or narrower one tapers over its last stretch */
   function hwAt(e, s) {
     var w = EW[e] / 2, L = PL[ES[e + 1] - 1], a = EWE[e * 2] / 2 - w, b = EWE[e * 2 + 1] / 2 - w, k, h = w;
-    if (a > 0.05 || a < -0.05) { k = clamp(1 - s / Math.min(6 + 9 * Math.abs(a), L * 0.48), 0, 1); h += a * k * k * (3 - 2 * k); }
-    if (b > 0.05 || b < -0.05) { k = clamp(1 - (L - s) / Math.min(6 + 9 * Math.abs(b), L * 0.48), 0, 1); h += b * k * k * (3 - 2 * k); }
+    if (a > 0.05 || a < -0.05) { k = clamp(1 - s / Math.min(ETE[e * 2], L * 0.48), 0, 1); h += a * k * k * (3 - 2 * k); }
+    if (b > 0.05 || b < -0.05) { k = clamp(1 - (L - s) / Math.min(ETE[e * 2 + 1], L * 0.48), 0, 1); h += b * k * k * (3 - 2 * k); }
     return Math.max(1.6, h);
   }
   /* the middle of a lane, metres left of the centreline as the road is drawn. dir 1 drives along the road, -1 against it;
@@ -4623,7 +4623,35 @@
      leaves by. Its points run about a metre apart: x, z, height. */
   var WAYS = new Map(), WAYN = 0, OPTS = new Map(), CONF = new Map();
   /* metres from the junction's middle where the way through begins on road e */
-  function inset(e, end) { var L = elen(e), v = end ? EB[e] : EA[e]; return Math.min(vdeg(v) > 2 ? Math.max(ETR[e * 2 + end], 2) + 0.5 : 3, L * 0.45); }
+  var INS = null, insA = [0, 0, 0, 0, 0], insB = [0, 0, 0, 0, 0];
+  function inset(e, end) {
+    if (!INS) INS = new Float32Array(NE * 2).fill(-1);
+    var k = e * 2 + end; if (INS[k] >= 0) return INS[k];
+    var L = elen(e), v = end ? EB[e] : EA[e]; return INS[k] = Math.min(Math.max(vdeg(v) > 2 ? Math.max(ETR[k], 2) + 0.5 : 3, apart(e, end)), L * 0.45);
+  }
+  /* where roads run together at a shallow angle, or lanes are squeezed into fewer: metres from the junction until every lane has its own room */
+  function apart(e, end) {
+    var v = end ? EB[e] : EA[e], L = elen(e), far = Math.min(75, L * 0.45), one = EF[e] & 1, fan = [], a = heading2(e, end), i, s, l, m, d;
+    for (i = VAS[v]; i < VAS[v + 1]; i++) { var f = VAI[i] >> 1, fe = VAI[i] & 1; if (VAI[i] === e * 2 + end || EIN[f] || Math.abs(PB[fe ? ES[f + 1] - 1 : ES[f]] - PB[end ? ES[e + 1] - 1 : ES[e]]) > 1) continue; var b = heading2(f, fe); if (a[0] * b[0] + a[1] * b[1] > 0.75) fan.push([f, fe]); }
+    function near(s) {
+      var bad = false;
+      for (var dir = one ? 1 : -1; dir < 2 && !bad; dir += 2) {
+        var n = (dir > 0 ? ELF[e] : ELB[e]) || 1, u = (dir > 0) === (end === 1) ? L - s : s;
+        for (l = 0; l < n && !bad; l++) {
+          lanePoint(e, u, dir, l, insA);
+          if (l + 1 < n) { lanePoint(e, u, dir, l + 1, insB); if (Math.hypot(insA[0] - insB[0], insA[1] - insB[1]) < 2.55) bad = true; }
+          for (i = 0; i < fan.length && !bad; i++) for (var fd = EF[fan[i][0]] & 1 ? 1 : -1; fd < 2 && !bad; fd += 2) {
+            var g = fan[i][0], Lg = elen(g), ng = (fd > 0 ? ELF[g] : ELB[g]) || 1;
+            for (m = 0; m < ng && !bad; m++) for (d = -4; d <= 4 && !bad; d += 1) { var q = s + d; if (q < 0 || q > Lg) continue; lanePoint(g, (fd > 0) === (fan[i][1] === 1) ? Lg - q : q, fd, m, insB); if (Math.hypot(insA[0] - insB[0], insA[1] - insB[1]) < 2.55) bad = true; }
+          }
+        }
+      }
+      return bad;
+    }
+    for (s = far; s > 1; s -= 2) if (near(s)) return Math.min(s + 2, far);
+    return 0;
+  }
+  function heading2(e, end) { var L = elen(e), d = Math.min(24, L * 0.7), p = pointOn(e, end ? L : 0, 0), q = pointOn(e, end ? L - d : d, 0), l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; }
   function lanePoint(e, s, dir, lane, out) {
     var L = elen(e), u = dir > 0 ? s : L - s, o = lanePos(e, u, dir, lane), p = pointOn(e, u, o), i = segAt(e, u);
     out[0] = p[0]; out[1] = p[1]; out[2] = hAt(i, clamp((u - PL[i]) / ((PL[i + 1] - PL[i]) || 1), 0, 1)); out[3] = -p[3] * dir; out[4] = p[2] * dir;      /* the normal turned a quarter: the way it drives */
@@ -4661,28 +4689,33 @@
     var L = elen(e), n = inset(e, end), p = pointOn(e, end ? L - n : n, 0), q = pointOn(e, end ? L - Math.min(L, n + 6) : Math.min(L, n + 6), 0), dx = p[0] - q[0], dz = p[1] - q[1], l = Math.hypot(dx, dz) || 1, s = out ? -1 : 1;
     return [dx / l * s, dz / l * s];
   }
-  function wayThrough(key, opt, lane, turnBack) {
+  function wayThrough(key, opt, lane, turnBack, other) {
     var a = key >> 1, ea = key & 1, da = ea ? 1 : -1, b = turnBack ? a : opt.out >> 1, eb = turnBack ? ea : opt.out & 1, db = eb ? -1 : 1, nO = (db > 0 ? ELF[b] : ELB[b]) || 1, La = elen(a), Lb = elen(b), ln, q = [], P = [];
     var Pin = lanePoint(a, La, da, lane, []).slice(), lb = 0, bd = 1e9, turn = turnBack ? 1 : opt.turn, gap = 1e9;
     for (ln = 0; ln < nO; ln++) { var t = lanePoint(b, 0, db, ln, []), d = Math.hypot(t[0] - Pin[0], t[1] - Pin[1]); if (d < bd) { bd = d; lb = ln; } }
+    if (other && turn === 0) for (ln = 0; ln < nO; ln++) { if (ln === lb) continue; t = lanePoint(b, 0, db, ln, []); d = Math.hypot(t[0] - Pin[0], t[1] - Pin[1]); if (d < 4.2) { lb = ln; bd = d; break; } }
     gap = bd;
     if (turn < 0) lb = 0; else if (turn > 0) lb = nO - 1;
-    var id = key + '_' + (turnBack ? 'u' : opt.out) + '_' + lane, W = WAYS.get(id); if (W) return W;
+    var id = key + '_' + (turnBack ? 'u' : opt.out) + '_' + lane + (other ? 'o' : ''), W = WAYS.get(id); if (W) return W;
     var ra = inset(a, ea), rb = turnBack ? ra : inset(b, eb), A = lanePoint(a, La - ra, da, lane, []), B = lanePoint(b, rb, db, lb, []), s;
     function put(p) { var n = P.length; if (!n || Math.hypot(p[0] - P[n - 1][0], p[1] - P[n - 1][1]) > 0.25) P.push([p[0], p[1], p[2]]); }
     function curve(p, r) {
       var D = Math.hypot(r[0] - p[0], r[1] - p[1]), k = D * (p[3] * r[3] + p[4] * r[4] < -0.5 ? 0.9 : 0.39), n = Math.max(2, Math.ceil(D * 1.25)), c1x = p[0] + p[3] * k, c1z = p[1] + p[4] * k, c2x = r[0] - r[3] * k, c2z = r[1] - r[4] * k;
       for (var i = 0; i <= n; i++) { var t = i / n, u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t; put([w0 * p[0] + w1 * c1x + w2 * c2x + w3 * r[0], w0 * p[1] + w1 * c1z + w2 * c2z + w3 * r[1], p[2] + (r[2] - p[2]) * t]); }
     }
-    if (!turnBack && !opt.via.length && turn === 0 && gap < 1.3 && ra + rb > 7) {      /* straight on: keep to the lanes, easing over at the joint */
-      for (s = 0; s < ra - 3; s += 1) put(lanePoint(a, La - ra + s, da, lane, q));
-      var m0 = lanePoint(a, La - 3, da, lane, []), m1 = lanePoint(b, 3, db, lb, []); curve(m0, m1);
-      for (s = 4; s < rb; s += 1) put(lanePoint(b, s, db, lb, q)); put(B);
-    } else {
-      var at = A;
-      if (!turnBack) opt.via.forEach(function (k) { var g = k >> 1, dg = k & 1 ? 1 : -1, n = (dg > 0 ? ELF[g] : ELB[g]) || 1, m = lanePoint(g, elen(g) / 2, dg, turn > 0 ? n - 1 : 0, []); curve(at, m); at = m; });
-      curve(at, B);
+    /* keep to the lanes as long as they serve; the bend itself starts equally far from where the two lines meet */
+    var ka = 0, kb = 0, straight = !turnBack && !opt.via.length && turn === 0;
+    if (straight) { var ease = clamp(gap * 5, 3, 18); ka = Math.max(0, ra - ease); kb = Math.max(0, rb - ease); }
+    else if (!turnBack) {
+      var cr = A[3] * B[4] - A[4] * B[3];
+      if (Math.abs(cr) > 0.35) { var tA = ((B[0] - A[0]) * B[4] - (B[1] - A[1]) * B[3]) / cr, tB = -((B[0] - A[0]) * A[4] - (B[1] - A[1]) * A[3]) / cr; if (tA > 0 && tB > 0) { ka = clamp(tA - Math.max(tB * 1.4, 7), 0, ra - 1); kb = clamp(tB - Math.max(tA * 1.4, 7), 0, rb - 1); } }
     }
+    for (s = 0; s < ka; s += 1) put(lanePoint(a, La - ra + s, da, lane, q));
+    var at = ka > 0 ? lanePoint(a, La - ra + ka, da, lane, []) : A, to = kb > 0 ? lanePoint(b, rb - kb, db, lb, []) : B;
+    if (!turnBack) opt.via.forEach(function (k) { var g = k >> 1, dg = k & 1 ? 1 : -1, n = (dg > 0 ? ELF[g] : ELB[g]) || 1, m = lanePoint(g, elen(g) / 2, dg, turn > 0 ? n - 1 : 0, []); curve(at, m); at = m; });
+    curve(at, to);
+    for (s = rb - kb + 1; s < rb; s += 1) put(lanePoint(b, s, db, lb, q));
+    if (kb > 0) put(B);
     var C = new Float32Array(P.length), i, R = 60;
     for (i = 1; i < P.length; i++) C[i] = C[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
     for (i = 3; i + 3 < P.length; i++) { var ux = P[i][0] - P[i - 3][0], uz = P[i][1] - P[i - 3][1], wx = P[i + 3][0] - P[i][0], wz = P[i + 3][1] - P[i][1], th = Math.abs(Math.atan2(ux * wz - uz * wx, ux * wx + uz * wz)); if (th > 0.01) R = Math.min(R, (C[i + 3] - C[i - 3]) / 2 / th); }
@@ -4699,7 +4732,7 @@
     if (Z === undefined) {
       var A = sw ? b : a, B = sw ? a : b, a0 = 1e9, a1 = -1, b0 = 1e9, b1 = -1;
       for (var i = 0; i < A.P.length; i++) for (var j = 0; j < B.P.length; j++) {
-        var dx = A.P[i][0] - B.P[j][0], dz = A.P[i][1] - B.P[j][1]; if (dx * dx + dz * dz > 5.3 || Math.abs(A.P[i][2] - B.P[j][2]) > 3) continue;
+        var dx = A.P[i][0] - B.P[j][0], dz = A.P[i][1] - B.P[j][1]; if (dx * dx + dz * dz > 6 || Math.abs(A.P[i][2] - B.P[j][2]) > 3) continue;
         if (A.C[i] < a0) a0 = A.C[i]; if (A.C[i] > a1) a1 = A.C[i]; if (B.C[j] < b0) b0 = B.C[j]; if (B.C[j] > b1) b1 = B.C[j];
       }
       Z = a1 < 0 ? null : [a0, a1, b0, b1];
@@ -4748,7 +4781,7 @@
       for (var k = 0; k < others.length && ok; k++) { var q = others[k]; if (q !== o && q.i >= 0 && Math.abs(q.y - p[2]) < 3.5 && Math.hypot(q.x - p[0], q.z - p[1]) < (T.L + TYPES[q.type].L) / 2 + 9) ok = false; }
       if (!ok) continue;
       o.e = e; o.dir = dir; o.s = u; o.lane = lane; o.lat = lanePos(e, s, dir, lane) * dir; o.v = ESP[e] / 3.6 * o.k * 0.7; o.p = 0; o.way = null; o.on = false; o.seq = 0; o.wait = 0; o.still = 0; o.stun = 0; o.pass = 0; o.nudge = 0; o.i = i; o.free = 0;
-      o.x = p[0]; o.z = p[1]; o.y = p[2]; o.h = Math.atan2(-p[4], p[3]); o.pitch = 0; choose(o);
+      o.x = p[0]; o.z = p[1]; o.y = p[2]; o.fresh = true; o.h = Math.atan2(-p[4], p[3]); o.pitch = 0; choose(o);
       return;
     }
   }
@@ -4771,7 +4804,8 @@
     if (o.opt && n > 1 && o.want >= 0 && o.want !== o.lane) {
       var R = waysFrom(key).filter(function (q) { return q.turn === 0 || q.turn < 0 && o.lane === 0 || q.turn > 0 && o.lane === n - 1; }); if (R.length) { o.opt = R[(Math.random() * R.length) | 0]; o.turn = o.opt.turn; }
     }
-    o.way = wayThrough(key, o.opt, o.lane, !o.opt);
+    var out = o.opt ? o.opt.out : 0, m = o.opt ? (out & 1 ? ELB[out >> 1] : ELF[out >> 1]) : 0;
+    o.way = wayThrough(key, o.opt, o.lane, !o.opt, m > n && Math.random() < 0.5);        /* the road gets wider: some take the new lane */
   }
   function leaveJunction(o) { if (!o.seq || !o.jw) { o.seq = 0; return; } var L = JS[o.jw.J].on, k = L.indexOf(o); if (k >= 0) L.splice(k, 1); o.seq = 0; o.jw = null; }
 
@@ -4795,10 +4829,10 @@
     return free >= need;
   }
   function mayGo(o, w, dist, T, red) {
-    if (red) return false;
+    if (red) { o.no = 'red'; return false; }
     var J = JS[w.J], me = rightOfWay(w) + (o.wait > 9 ? 1.2 : 0) + (o.wait > 20 ? 5 : 0), v = Math.max(o.v, 2.5), k, c, Z;
     if (vdeg(w.v) < 3 && J.vs.length === 1) return true;
-    if (!roomBeyond(o, w)) return false;
+    if (!roomBeyond(o, w)) { o.no = 'room'; return false; }
     /* cars already let in: slot in behind on a merge, otherwise wait till they are through */
     for (k = 0; k < J.on.length; k++) {
       c = J.on[k]; if (c === o || !c.jw) continue;
@@ -4807,27 +4841,26 @@
       if (w.easy && c.jw.easy) continue;
       var cp = along(c, c.jw), out = Z[3] + TYPES[c.type].L / 2 - cp; if (out < 0) continue;
       var tOut = out / Math.max(c.v, 1.5), tIn = Math.max(0, dist + Z[0] - T.L / 2) / Math.max(o.v, 4);
-      if (c.jw.b === w.b && c.jw.db === w.db && c.jw.lb === w.lb) { if (cp + 3 > Z[2] || (Z[2] - cp) / Math.max(c.v, 2) < tIn) continue; return false; }      /* same lane out: in behind it */
-      if (tOut > tIn + 0.2) return false;
+      if (c.jw.b === w.b && c.jw.db === w.db && c.jw.lb === w.lb) { if (cp + 3 > Z[2] || (Z[2] - cp) / Math.max(c.v, 2) < tIn) continue; o.no = c; return false; }      /* same lane out: in behind it */
+      if (tOut > tIn + 0.2) { o.no = c; return false; }
     }
     /* cars still on their way here that go before this one */
     if (!w.easy) for (k = 0; k < others.length; k++) {
       c = others[k]; if (c === o || c.i < 0 || c.on || c.seq || !c.way || c.way.J !== w.J || c.held || c.way.key === w.key) continue;
-      var pr = rightOfWay(c.way) + (c.wait > 9 ? 1.2 : 0) + (c.wait > 20 ? 5 : 0); if (pr <= me || roadRed(c)) continue;
+      var pr = rightOfWay(c.way) + (c.wait > 9 ? 1.2 : 0) + (c.wait > 20 ? 5 : 0); if (c.red) continue;
       Z = meet(w, c.way); if (!Z) continue;
-      var d = -along(c, c.way); if (d > 90) continue;
+      var d = -along(c, c.way); if (d > 90 || pr <= me && d + Z[2] - TYPES[c.type].L / 2 > c.v * c.v / 4 + 5) continue;
       var tc = (d + Z[2] - TYPES[c.type].L / 2) / Math.max(c.v, 3), tm = Math.max(0, dist + Z[1] + T.L / 2) / Math.max(4.2, Math.min(v + 2, 9));
-      if (tc < tm + 0.9) return false;
+      if (tc < tm + 0.9) { o.no = c; return false; }
     }
     /* the player: never pull out in front of the Sigma */
     var px = car.x, pz = car.z, pv = Math.abs(car.vx);
     if (!w.easy && o.wait < 12 && Math.abs(car.y - o.y) < 3.5 && Math.hypot(px - VX[w.v], pz - VZ[w.v]) < 70 && pv > 1.5) {
       var fx = Math.cos(car.h) * Math.sign(car.vx), fz = -Math.sin(car.h) * Math.sign(car.vx);
-      if ((px - o.x) * Math.cos(o.h) - (pz - o.z) * Math.sin(o.h) > -4) for (var t = 0; t < 3.2; t += 0.25) { var qx = px + fx * pv * t, qz = pz + fz * pv * t; for (k = 0; k < w.P.length; k += 2) if (Math.abs(w.P[k][0] - qx) < 2.6 && Math.abs(w.P[k][1] - qz) < 2.6) return false; }
+      if ((px - o.x) * Math.cos(o.h) - (pz - o.z) * Math.sin(o.h) > -4) for (var t = 0; t < 3.2; t += 0.25) { var qx = px + fx * pv * t, qz = pz + fz * pv * t; for (k = 0; k < w.P.length; k += 2) if (Math.abs(w.P[k][0] - qx) < 2.6 && Math.abs(w.P[k][1] - qz) < 2.6) { o.no = 'car'; return false; } }
     }
     return true;
   }
-  function roadRed(o) { var J = JS[o.way.J]; if (!J.sig) return false; var g = J.sig.groupOf.get(o.way.key); return g !== undefined && sigState(J.sig, g, simTime) === 0; }
 
   function stepTraffic(dt) {
     var q, o, k, want = Math.round(Math.min(trafficCount, wantedCars()) * lifeMul), live = 0, L;
@@ -4862,13 +4895,16 @@
       if (w) {
         var J = JS[w.J], ln = toWay + (vdeg(w.v) > 2 || w.a === w.b ? 0 : 1e9);
         if (J.sig && J.sig.groupOf.has(w.key)) {
-          var st = sigState(J.sig, J.sig.groupOf.get(w.key), simTime); line = toWay - 3.9 - T.L / 2; red = st === 0 || st === 1 && line > o.v * o.v / 6;
+          var st = sigState(J.sig, J.sig.groupOf.get(w.key), simTime); line = toWay - 3.9 - T.L / 2; red = st === 0 || st === 1 && line > o.v * o.v / 6 && !(o.turn > 0 && o.wait > 2 && line < 2.5);        /* waiting to turn right: go once the others get amber */
         } else line = ln - 0.3 - T.L / 2;
+        /* let in, but stopped short of the line all the same (the light changed, or the car ahead did not go): hand the turn back */
+        if (o.seq && o.jw === w && line > -0.5 && (red && line > o.v * o.v / 6 || o.v < 0.3 && (o.idle = (o.idle || 0) + dt) > 2.5)) { leaveJunction(o); o.idle = 0; }
+        if (o.v > 1) o.idle = 0;
         if (!o.seq) {
           var brake = o.v * o.v / 5 + 5;
-          if (line > 1e8 || line < brake || w.easy && toWay < 40) {
+          if (line > 1e8 || line < brake || w.easy && toWay < 30 + o.v * 3) {
             if (line < -2.5 && red) red = false;            /* already over the line when it changed */
-            if (line > 1e8 || mayGo(o, w, toWay, T, red)) { o.seq = ++J.seq; o.jw = w; J.on.push(o); o.held = false; }
+            if (line > 1e8 || !(best && !(best.seq && best.jw.key === w.key)) && mayGo(o, w, toWay, T, red)) { o.seq = ++J.seq; o.jw = w; J.on.push(o); o.held = false; }
             else { o.held = true; if (!red) o.wait += o.v < 1 ? dt : 0; }
           }
           if (!o.seq && line < 60 && line < 1e8 && (o.held || red)) ahead(Math.max(0.1, line + 1.9), 0, 'line');
@@ -4888,7 +4924,10 @@
         if (cw.key === w.key && cw.la === w.la) { if (cp > me && (cp < Z[3] + 1 || cw === w)) ahead(cp - me - half, c.v, c); continue; }
         if (cw.b === w.b && cw.db === w.db && cw.lb === w.lb) {
           var rm = w.len - me, rc = cw.len - cp;
-          if (rc < rm - 0.01 || Math.abs(rc - rm) <= 0.01 && c.seq < (o.seq || 1e15)) { if (cp > Z[2] - 14 && (o.seq || w.easy)) ahead(Math.max(rm - rc - half, me + T.L / 2 < Z[0] ? 0.4 : rm - rc - half), c.v, c); }
+          if (rc < rm - 0.01 || Math.abs(rc - rm) <= 0.01 && c.seq < (o.seq || 1e15)) {
+            /* a zip: fall in behind it, gently while the two lanes are still apart */
+            if ((o.seq || w.easy) && cp > Z[2] - 16 - c.v * 3) { var apart = Z[0] - me - T.L / 2; if (apart > 0) { var az = idm(o.v, v0, Math.max(0.6, rm - rc - half), c.v, amax); az = Math.max(az, -1.4 - 6 * clamp(1 - apart / (4 + o.v * 1.6), 0, 1)); if (az < acc) { acc = az; lead = c; } } else ahead(rm - rc - half, c.v, c); }
+          }
           continue;
         }
         if (o.seq && c.seq < o.seq && cp - TYPES[c.type].L / 2 < Z[3] && me + T.L / 2 < Z[0] + 0.6) ahead(Z[0] - me - T.L / 2 + 1.2, 0, c);
@@ -4906,7 +4945,7 @@
       goRound(o, dt, g, L, T);
     } else if (o.pass) o.pass = 0;
     if (o.stun > 0) { o.stun -= dt; acc = Math.min(acc, -6); }
-    acc = clamp(acc, -7.5, amax); o.braking = acc < -0.5 || o.v < 0.2 && acc <= 0;
+    o.red = red; o.lead = lead; acc = clamp(acc, -7.5, amax); o.braking = acc < -0.5 || o.v < 0.2 && acc <= 0;
     o.acc = acc; o.v = Math.max(0, o.v + acc * dt); if (o.v < 0.03 && acc <= 0) o.v = 0;
     /* a car that has stood for long, with no light, no Sigma and no queue to blame, is quietly taken away where nobody sees it */
     if (o.v < 0.2 && !red && !byCar && lead !== 'line') o.still += dt; else if (o.v > 1) o.still = 0; else if (lead === 'line' && !red) o.still += dt * 0.5;
@@ -4965,7 +5004,7 @@
   function inView(o) { var c = camera.position, dx = o.x - c.x, dz = o.z - c.z; camera.getWorldDirection(vtmp); return dx * vtmp.x + dz * vtmp.z > 0; }
   /* put the car on the road: place, heading, height and lean */
   function pose(o, dt, T, q) {
-    var hx, hz, y, deck, nh, tx = o.x, tz = o.z;
+    var hx, hz, y, deck, nh, tx = o.x - (o.ox || 0), tz = o.z - (o.oz || 0);
     if (o.on) {
       var w = o.way, i = wayAt(w, o.p), t = clamp((o.p - w.C[i]) / ((w.C[i + 1] - w.C[i]) || 1), 0, 1), a = w.P[i], b = w.P[i + 1], i0 = Math.max(0, i - 1), i2 = Math.min(w.P.length - 1, i + 2);
       o.x = lerp(a[0], b[0], t); o.z = lerp(a[1], b[1], t); y = lerp(a[2], b[2], t);
@@ -4976,6 +5015,14 @@
       o.lat += dl; var p = pointOn(o.e, u, o.lat * o.dir); o.i = segAt(o.e, u); y = hAt(o.i, clamp((u - PL[o.i]) / ((PL[o.i + 1] - PL[o.i]) || 1), 0, 1)); deck = PB[o.i];
       o.x = p[0]; o.z = p[1]; hx = -p[3] * o.dir; hz = p[2] * o.dir;
       var sl = o.v > 0.3 ? dl / dt / o.v : 0, lx = p[2] * o.dir, lz = p[3] * o.dir; sl = clamp(sl, -0.3, 0.3); hx += lx * sl; hz += lz * sl;
+    }
+    /* joining a path a little to the side of it: ease over instead of hopping */
+    if (o.ox === undefined || o.fresh) { o.ox = o.oz = 0; o.fresh = false; }
+    else {
+      var jx = tx - o.x, jz = tz - o.z, jd = Math.hypot(jx, jz), step = o.v * dt + 0.12;
+      if (jd > step && jd < 9) { o.ox += jx * (1 - step / jd); o.oz += jz * (1 - step / jd); }
+      var od = Math.hypot(o.ox, o.oz); if (od > 0) { var f = Math.max(0, od - Math.min(1.6, 0.2 + o.v * 0.25) * dt) / od; o.ox *= f; o.oz *= f; }
+      o.x += o.ox; o.z += o.oz;
     }
     nh = Math.atan2(-hz, hx); o.h += Math.atan2(Math.sin(nh - o.h), Math.cos(nh - o.h)) * Math.min(1, dt * 12);
     var ax = T.L * 0.3, hf = y, hr = y, c = Math.cos(o.h), s = Math.sin(o.h);

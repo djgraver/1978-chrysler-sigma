@@ -10,7 +10,8 @@ are footpaths and roundabouts, and the traffic lights and street trees.
   2. only roads you can reach from the city by car are kept
   3. slip lanes that merely cut a corner, stubs and tiny links are tidied away, so a junction is one junction
   4. roundabouts become true circles, big enough to drive round; the smallest ones become plain junctions
-  5. every road gets a whole number of lanes each way and the width that goes with them
+  5. streets that cross on the ground always meet in a junction
+  6. every road gets a whole number of lanes each way and the width that goes with them
 The result has the v12 file format plus LF and LB (lanes along and against the line) and LV (level of a bridge).
 """
 import sys, math, collections
@@ -332,6 +333,40 @@ def tidy(E):
     log('stubs dropped %d, tiny links closed %d, pieces joined %d, doubles dropped %d' % (ns, nm, nj, nd)); return E
 
 
+def meets(E):
+    """two streets that cross on the ground, or a street that runs right over a junction it is not part of: they get a junction"""
+    n = 0; flat = lambda e: not e['f'] & (BRIDGE | TUNNEL)
+    for _ in range(8):
+        ls = [shapely.LineString(e['p']) for e in E]; T = shapely.STRtree(ls); V = V_of(E); at = {}; nv = max(V) + 1; I = inc_of(E); groups = []; busy = set()
+        def put(i, q, v): at[i] = (ls[i].project(shapely.Point(q)), v, q)
+        def end_near(i, q, d): return min((np.hypot(*(q - V[v])), v) for v in (E[i]['a'], E[i]['b'])) if d else None
+        ids = list(V); XY = shapely.points(np.array([V[v] for v in ids]))
+        for a, i in zip(*T.query(XY, predicate='dwithin', distance=3.5)):
+            v = ids[a]; e = E[i]
+            if i in at or v in busy or v in (e['a'], e['b']) or not flat(e) or e['f'] & ROUND or not all(flat(E[k]) for k, _x in I[v]): continue
+            d, w = end_near(i, V[v], 1)
+            if d < 9:
+                if w not in busy: groups.append(({v, w}, (V[v] + V[w]) / 2)); busy |= {v, w}; n += 1
+                continue
+            put(i, V[v], v); n += 1
+        for i, j in zip(*T.query(ls, predicate='intersects')):
+            if i >= j or i in at or j in at or not flat(E[i]) or not flat(E[j]) or (E[i]['f'] | E[j]['f']) & ROUND: continue
+            sh = {E[i]['a'], E[i]['b']} & {E[j]['a'], E[j]['b']}
+            for c in shapely.get_coordinates(ls[i].intersection(ls[j])):
+                if any(np.hypot(*(c - V[v])) <= 3 for v in sh): continue
+                (di, vi), (dj, vj) = end_near(i, c, 1), end_near(j, c, 1)
+                if min(di, dj) < 3.5: continue                       # the pass above sees to these
+                put(i, c, nv); put(j, c, nv); nv += 1; n += 1; break
+        if not at and not groups: break
+        out = []
+        for i, e in enumerate(E):
+            if i not in at: out.append(e); continue
+            s, v, q = at[i]; p, r = (np.array(shapely.ops.substring(ls[i], *k).coords) for k in ((0, s), (s, ls[i].length))); p[-1] = r[0] = q
+            out += [dict(e, b=v, p=p), dict(e, a=v, p=r)]
+        E = merge_vertices(out, groups) if groups else out
+    log('streets that crossed without a junction', n); return E
+
+
 def lanes(E, old):
     """lanes each way and widths, from the v7 file where the road matches"""
     h, s = load(old); X, own = [], []; T = []
@@ -388,7 +423,7 @@ def lanes(E, old):
 
 def main():
     src, old, out = sys.argv[1:4]
-    E = connected(clip(cut(read(src)))); E = splitters(E); E = roundabouts(E, old); E = tidy(E); E = slips(E); E = tidy(E); E = connected(E); h, s = lanes(E, old)
+    E = connected(clip(cut(read(src)))); E = splitters(E); E = roundabouts(E, old); E = tidy(E); E = slips(E); E = tidy(E); E = tidy(meets(E)); E = connected(E); h, s = lanes(E, old)
     vid = {}; names = {'': 0}
     for e in E: e['a'] = vid.setdefault(e['a'], len(vid)); e['b'] = vid.setdefault(e['b'], len(vid)); e['n'] = names.setdefault(e['n'], len(names))
     q = []

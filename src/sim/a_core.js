@@ -183,7 +183,7 @@
   }
 
   /* ---------- road network ---------- */
-  var NE, NV, EA, EB, EW, ECL, EF, ESP, ENM, NAMES, ESW, ELF, ELB, EWE;   /* per edge: ELF and ELB are lanes along and against it, EWE its width at each end */
+  var NE, NV, EA, EB, EW, ECL, EF, ESP, ENM, NAMES, ESW, ELF, ELB, EWE, ETE;   /* per edge: ELF and ELB are lanes along and against it, EWE its width at each end, ETE how many metres it takes to get there */
   var ES, PX, PZ, PH, PL, PE, PNX, PNZ, PB;                /* per point */
   var VX, VZ, VH, VR, VAS, VAI, VTRIM;                     /* per junction */
   var GC = 64, GN = 960, CS, CI;
@@ -201,8 +201,8 @@
     ENM = hdr.get('NM'); EW = new Float32Array(NE); ECL = hdr.get('C'); EF = hdr.get('F'); ESP = hdr.get('S'); ESW = hdr.get('SW'); ELF = hdr.get('LF'); ELB = hdr.get('LB');
     SIGRAW = hdr.get('SG'); TREERAW = hdr.get('TR');
     var W = hdr.get('W'), e, j, total = DX.length + NE, i;
-    var WE = hdr.get('WE'), CX = hdr.get('VX'), CZ = hdr.get('VZ'), CH = hdr.get('VH');
-    ETR = new Float32Array(NE * 2); EWE = new Float32Array(NE * 2); for (i = 0; i < NE * 2; i++) { ETR[i] = TM[i] / 4; EWE[i] = WE[i] / 10; }
+    var WE = hdr.get('WE'), TE = hdr.get('TE'), CX = hdr.get('VX'), CZ = hdr.get('VZ'), CH = hdr.get('VH');
+    ETR = new Float32Array(NE * 2); EWE = new Float32Array(NE * 2); ETE = new Float32Array(NE * 2); for (i = 0; i < NE * 2; i++) { ETR[i] = TM[i] / 4; EWE[i] = WE[i] / 10; ETE[i] = Math.max(0.1, TE[i] / 2); }
     PX = new Float32Array(total); PZ = new Float32Array(total); PH = new Float32Array(total); PL = new Float32Array(total);
     PNX = new Float32Array(total); PNZ = new Float32Array(total); PE = new Uint16Array(total); PB = new Uint8Array(total);
     ES = new Uint32Array(NE + 1);
@@ -289,8 +289,8 @@
   /* half the width of road e at s metres along it: a road that joins a wider or narrower one tapers over its last stretch */
   function hwAt(e, s) {
     var w = EW[e] / 2, L = PL[ES[e + 1] - 1], a = EWE[e * 2] / 2 - w, b = EWE[e * 2 + 1] / 2 - w, k, h = w;
-    if (a > 0.05 || a < -0.05) { k = clamp(1 - s / Math.min(6 + 9 * Math.abs(a), L * 0.48), 0, 1); h += a * k * k * (3 - 2 * k); }
-    if (b > 0.05 || b < -0.05) { k = clamp(1 - (L - s) / Math.min(6 + 9 * Math.abs(b), L * 0.48), 0, 1); h += b * k * k * (3 - 2 * k); }
+    if (a > 0.05 || a < -0.05) { k = clamp(1 - s / Math.min(ETE[e * 2], L * 0.48), 0, 1); h += a * k * k * (3 - 2 * k); }
+    if (b > 0.05 || b < -0.05) { k = clamp(1 - (L - s) / Math.min(ETE[e * 2 + 1], L * 0.48), 0, 1); h += b * k * k * (3 - 2 * k); }
     return Math.max(1.6, h);
   }
   /* the middle of a lane, metres left of the centreline as the road is drawn. dir 1 drives along the road, -1 against it;
