@@ -6,7 +6,7 @@
 //   node tools/lab/run.js steps [part of]     jumps in the road surface, across and along
 //   node tools/lab/run.js traffic x,z [secs]  traffic round a place (metres east and south of the GPO)
 //
-// Needs Playwright with Chromium. All of "road" is about 6,200 km and takes a few hours on one core.
+// Needs Playwright with Chromium. "road" is about 6,200 km in all and "turn" 2,200 km; each eighth takes well under a minute.
 const http = require('http'), fs = require('fs'), path = require('path'), { chromium } = require('playwright');
 const root = path.resolve(__dirname, '../..'), [what = 'road', a = '0', b] = process.argv.slice(2);
 const TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.txt': 'text/plain', '.wav': 'audio/wav', '.woff2': 'font/woff2' };

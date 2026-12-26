@@ -472,9 +472,27 @@ def twins(E):
     log('roads lying on their twin: %d left out, %d pairs made one street' % (kept, made)); return [e for i, e in enumerate(E) if i not in dead]
 
 
+def triangles(E):
+    """three one-way lanes round an island too small to build: the long side goes and the other two carry both ways"""
+    out = collections.defaultdict(list); dead = set(); done = 0; ok = lambda e: e['f'] & 1 and not e['f'] & (ROUND | BRIDGE | TUNNEL) and e['c'] >= 5
+    for i, e in enumerate(E):
+        if ok(e): out[e['a']].append(i)
+    for i, e in enumerate(E):
+        for j in out[e['b']] if ok(e) else []:
+            for k in out[E[j]['b']]:
+                q = [i, j, k]
+                if E[k]['b'] != e['a'] or i != min(q) or len(set(q)) < 3 or dead & set(q) or sum(plen(E[g]['p']).sum() for g in q) > 130: continue
+                P = shapely.Polygon(np.vstack([E[g]['p'] for g in q])).buffer(0); isl = P.difference(shapely.unary_union([shapely.LineString(E[g]['p']).buffer(E[g]['w'] / 2) for g in q])).area
+                if isl > 12: continue
+                L = max(q, key=lambda g: plen(E[g]['p']).sum()); dead.add(L); done += 1; log('   island', e['n'], '%.0f m2' % isl, e['p'][0].round())
+                for g in q:
+                    if g != L: E[g]['f'] &= ~1; E[g]['lb'] = E[g]['lf']; E[g]['w'] = width(E[g])
+    log('corners with an island too small to build', done); return [e for i, e in enumerate(E) if i not in dead]
+
+
 def main():
     src, old, out = sys.argv[1:4]
-    E = connected(clip(cut(read(src)))); E = splitters(E); E = roundabouts(E, old); E = tidy(E); E = hooks(slips(E)); E = tidy(E); E = tidy(meets(E)); E = connected(E); h, s = lanes(E, old); E = connected(twins(E))
+    E = connected(clip(cut(read(src)))); E = splitters(E); E = roundabouts(E, old); E = tidy(E); E = hooks(slips(E)); E = tidy(E); E = tidy(meets(E)); E = connected(E); h, s = lanes(E, old); E = connected(triangles(twins(E)))
     vid = {}; names = {'': 0}
     for e in E: e['a'] = vid.setdefault(e['a'], len(vid)); e['b'] = vid.setdefault(e['b'], len(vid)); e['n'] = names.setdefault(e['n'], len(names))
     q = []
