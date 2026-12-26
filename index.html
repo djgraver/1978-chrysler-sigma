@@ -6737,6 +6737,7 @@
   }
   function closeScene() {
     var ov = $('scene'); ov.classList.remove('on');
+    $('sceneBtn').onclick = $('sceneAlt').onclick = $('sceneAlt2').onclick = null;      /* a double click must not skip the next step */
     setTimeout(function () { if (!ov.classList.contains('on')) ov.hidden = true; }, 700);
     LOCK.on = false; canvas.focus({ preventScroll: true });
   }

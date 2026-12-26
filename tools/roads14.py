@@ -843,11 +843,11 @@ def polys(g):
 NET = None
 
 
-def same_level(f, E, lim=.35):
+def same_level(f, E, lim=.35, reach=.15):
     """do the roads on both sides of this piece of ground lie at one height there? Around a junction they share they always do"""
     n = NET; c = f.representative_point(); q = []
     for e in E:
-        if n.strips[e].distance(f) > .15: continue
+        if n.strips[e].distance(f) > reach: continue
         s = np.r_[0, plen(n.L[e]).cumsum()]; l = LineString(n.L[e]); t = l.project(c); p = l.interpolate(t); q.append((e, np.interp(t, s, n.PH[e]), p.x, p.y))
     for i, (e, h, x, y) in enumerate(q):
         for g, h2, x2, y2 in q[i + 1:]:
@@ -955,8 +955,11 @@ def tile_job(k):
     for k_, bk in enumerate(br):
         if not bk: continue
         B = grow(grow(unary_union(bk), .3, join_style='mitre', mitre_limit=2), -.3, join_style='mitre', mitre_limit=2); be = [e for e in E if n.real[e] and n.lev[e] == k_]
-        gap = [f.buffer(.03, join_style='mitre') for f in chunks(B.buffer(3, quad_segs=4).buffer(-3, quad_segs=4).difference(B)) if f.area > .05 and same_level(f, be, .7)]      # where a bridge forks, the wedge between its two arms is deck as well
+        gap = [f.buffer(.03, join_style='mitre') for f in chunks(B.buffer(3, quad_segs=4).buffer(-3, quad_segs=4).difference(B)) if f.area > .05 and same_level(f, be, .7, 4)]      # where a bridge forks, the wedge between its two arms is deck as well
         Bs[k_] = unary_union([B] + gap)
+        """a slot between a ramp and the bridge it joins, narrower than a lane or two, is paved: walls round it would stand in the middle of the road"""
+        slot = [f for f in (Polygon(h) for p in polys(Bs[k_]) for h in p.interiors) if f.area < 160 and f.buffer(-3.2).is_empty and same_level(f, be, .7)]
+        if slot: Bs[k_] = unary_union([Bs[k_]] + [f.buffer(.03, join_style='mitre') for f in slot])
     """a few square metres of ground closed in between a bridge and the road it lands on are paved too"""
     if Bs[0] is not None:
         hole = [f for f in (Polygon(h) for p in polys(unary_union([U, Bs[0]])) for h in p.interiors) if .02 < f.area < 14 or f.buffer(-.55).is_empty]
