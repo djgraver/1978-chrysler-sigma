@@ -192,7 +192,7 @@
   /* v13: roads.txt holds the finished network: smooth centrelines (cm) and their heights (half cm steps), which sides have a
      footpath, how far each end's kerb returns reach, and the slope of every junction. v14 adds lanes, the width at each end
      and the places of the junctions, because a road may now start beside its junction, in its own lanes. See tools/roads14.py. */
-  var ETR, VGX, VGZ, VJR, VJO, PM, PT;                                  /* per edge end: start of the plain road, metres; per junction: slope, flat radius */
+  var ETR, VGX, VGZ, VJR, VJO, VDK, PM, PT, PLG, NLEG = 0;                                  /* per edge end: start of the plain road, metres; per junction: slope, flat radius */
   function parseRoads(buf) {
     var hdr = unpack(buf);
     NE = hdr.E; NV = hdr.V; NAMES = hdr.names;
@@ -227,15 +227,25 @@
         PNX[i] = tz / l; PNZ[i] = -tx / l;
       }
     }
+    /* a road that doubles back on itself counts as several, so that the height of one leg never leaks into the other */
+    PLG = new Int32Array(total); NLEG = NE;
+    for (e = 0; e < NE; e++) {
+      a = ES[e]; b = ES[e + 1] - 1; var lg = e, th0 = Math.atan2(PZ[a + 1] - PZ[a], PX[a + 1] - PX[a]), thp = th0, sum = 0;
+      for (i = a; i <= b; i++) {
+        if (i < b) { var th = Math.atan2(PZ[i + 1] - PZ[i], PX[i + 1] - PX[i]), dt = th - thp; dt -= Math.round(dt / 6.28318531) * 6.28318531; sum += dt; thp = th; if (Math.abs(sum) > 1.5) { lg = NLEG++; sum = 0; } }
+        PLG[i] = lg;
+      }
+    }
     var deg = new Uint32Array(NV + 1);
     for (e = 0; e < NE; e++) { deg[EA[e] + 1]++; deg[EB[e] + 1]++; }
     for (var v = 0; v < NV; v++) deg[v + 1] += deg[v];
     VAS = deg; VAI = new Uint32Array(NE * 2);
     var fill = new Uint32Array(NV);
     for (e = 0; e < NE; e++) { VAI[VAS[EA[e]] + fill[EA[e]]++] = e * 2; VAI[VAS[EB[e]] + fill[EB[e]]++] = e * 2 + 1; }
+    VDK = new Uint8Array(NV);                                             /* 1: a bridge lands at this junction */
     for (v = 0; v < NV; v++) {
       var dg0 = VAS[v + 1] - VAS[v], ground = false;
-      for (i = VAS[v]; i < VAS[v + 1]; i++) if (!(EF[VAI[i] >> 1] & 2)) ground = true;
+      for (i = VAS[v]; i < VAS[v + 1]; i++) if (!(EF[VAI[i] >> 1] & 2)) ground = true; else VDK[v] = 1;
       VJR[v] = dg0 >= 2 && ground ? VR[v] + (dg0 > 2 ? 4.5 : 1.0) : 0;
     }
     /* the slope of the road at each point: with it a street's height is a smooth curve and not a chain of straight ramps */

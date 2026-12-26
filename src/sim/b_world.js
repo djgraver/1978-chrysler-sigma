@@ -272,6 +272,8 @@
     r = l + (r - l) * 1.25; g = l + (g - l) * 1.25; b = l + (b - l) * 1.1;
     tc.setRGB(r * 1.9, g * 1.9, b * 1.7);
     if (h < 2.2 && l > 0.06) tc.lerp(cSand, 0.4);
+    /* fill in the river (a causeway, a wharf): the satellite saw water there, so it gets rock on its slopes and dry grass on top */
+    if (h > 0.6 && h < 14) { var wet = sstep(0.04, 0.22, (b - r) / (l + 0.002)) * (1 - sstep(9, 14, h)); if (wet > 0) tc.lerp(slope > 0.28 ? cRockL : cLitter, wet * 0.92); }
     var u = urbanAt(x, z);
     var cov = coverAt(x, z);
     /* under the gums the ground is bark, leaf litter and dry tussock, not the dark canopy the satellite sees */

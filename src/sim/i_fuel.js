@@ -84,6 +84,8 @@
                  bx: F.jx + F.nx * back, bz: F.jz + F.nz * back, px: F.jx + F.nx * (EW[F.e] / 2 + 0.45) + F.tx * 2.6, pz: F.jz + F.nz * (EW[F.e] / 2 + 0.45) + F.tz * 2.6, shelter: shelter, th: Math.atan2(-F.tz, F.tx) };
       if (STOPS_ALL.some(function (o) { return Math.abs(o.x - st.x) < 6 && Math.abs(o.z - st.z) < 6; })) return;
       if (inPad(st.x, st.z, 2)) return;
+      /* not where the kerb widens out into another road */
+      if ([-2, 0, 2].some(function (u) { return [-0.4, 0.4, 1.5].some(function (v) { var qx = st.bx + F.tx * u - F.nx * v, qz = st.bz + F.tz * u - F.nz * v; return codeAt(qx, qz) === ROAD || onDeck(qx, qz, 1); }); })) return;
       STOPS_ALL.push(st);
       var key = tileKey(st.x, st.z);
       if (!STOPS_T.has(key)) STOPS_T.set(key, []);

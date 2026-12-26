@@ -464,7 +464,7 @@
   }
   for (var oi = 0; oi < TRAFFIC; oi++) {
     var tix = pickType(hash(oi, 77, 1));
-    others.push({ type: tix, i: -1, e: -1, s: 0, dir: 1, v: 0, lane: 0, was: -1, lat: 0, p: 0, on: false, way: null, jw: null, seq: 0, wait: 0, still: 0, held: false, pass: 0, k: 0.86 + 0.2 * hash(oi, 5, 5), x: 0, z: 0, y: 0, h: 0, pitch: 0,
+    others.push({ type: tix, i: -1, e: -1, s: 0, dir: 1, v: 0, lane: 0, was: -1, lat: 0, p: 0, on: false, way: null, en: null, tl: null, wait: 0, still: 0, held: false, pass: 0, k: 0.86 + 0.2 * hash(oi, 5, 5), x: 0, z: 0, y: 0, h: 0, pitch: 0,
                   col: vehColour(TYPES[tix], (oi * 7 + 3) | 0), braking: false, stun: 0, bob: hash(oi, 3, 9) * 6 });
   }
   /* who drives where is in d_traffic.js; this draws them, and the cars parked in the driveways */

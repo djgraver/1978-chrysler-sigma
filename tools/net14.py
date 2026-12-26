@@ -22,7 +22,7 @@ from roads14 import load, save, log, plen
 
 LAT0, LON0, R = -42.8826, 147.3290, 6371000.0
 KX = math.cos(math.radians(LAT0)) * R * math.pi / 180; KN = R * math.pi / 180
-RAD = 30000.0
+RAD = 29880.0
 CLS = {'motorway': 0, 'trunk': 1, 'primary': 2, 'secondary': 3, 'tertiary': 4, 'unclassified': 5, 'residential': 6, 'living_street': 7}
 SPD = [100, 90, 70, 60, 50, 50, 50, 20]
 DEFW = [8.0, 8.0, 9.0, 8.0, 7.5, 6.5, 6.5, 5.5]                  # what the v7 file says when the map gave no lane count
@@ -280,6 +280,12 @@ def slips(E):
     log('slip lanes that only cut a corner', n); return E
 
 
+def hooks(E):
+    """a few metres of one-way road that double back on themselves: a mark for a turn at a junction, not a road"""
+    out = [e for e in E if not (e['f'] & 1 and not e['f'] & ROUND and plen(e['p']).sum() < 35 and np.hypot(*(e['p'][-1] - e['p'][0])) < .5 * plen(e['p']).sum())]
+    log('hooks left out', len(E) - len(out)); return out
+
+
 def tidy(E):
     ns = nm = nj = nd = 0
     for _ in range(5):
@@ -412,6 +418,16 @@ def lanes(E, old):
             a, b = max(nb[0], key=lambda g: plen(g['p']).sum()), max(nb[1], key=lambda g: plen(g['p']).sum())
             if a['lf'] == b['lf'] != e['lf'] and a['lb'] == b['lb']: e['lf'], e['lb'] = a['lf'], a['lb']; ch += 1
         if not ch: break
+    """where one-way roads run together, no more lanes come in than go on"""
+    I = inc_of(E); cut = 0
+    for v, q in I.items():
+        out = [E[i] for i, x in q if x == 0 or not E[i]['f'] & 1]; inn = [E[i] for i, x in q if x == 1 and E[i]['f'] & 1 and not E[i]['f'] & ROUND]
+        if len(out) != 1 or len(inn) < 2 or len(out) + len(inn) != len(q) or not out[0]['f'] & 1: continue
+        while sum(e['lf'] for e in inn) > max(out[0]['lf'], len(inn)):
+            m = [e for e in inn if e['lf'] > 1 and plen(e['p']).sum() < 160]
+            if not m: break
+            max(m, key=lambda e: e['lf'])['lf'] -= 1; cut += 1
+    log('lanes taken off just before roads join', cut)
     for e in E:
         c, n = e['c'], e['lf'] + e['lb']; lw = 3.5 if c <= 1 else 3.3; sh = 1.4 if c <= 1 else .9
         if e['f'] & ROUND: e['w'] = 7.2
@@ -423,7 +439,7 @@ def lanes(E, old):
 
 def main():
     src, old, out = sys.argv[1:4]
-    E = connected(clip(cut(read(src)))); E = splitters(E); E = roundabouts(E, old); E = tidy(E); E = slips(E); E = tidy(E); E = tidy(meets(E)); E = connected(E); h, s = lanes(E, old)
+    E = connected(clip(cut(read(src)))); E = splitters(E); E = roundabouts(E, old); E = tidy(E); E = hooks(slips(E)); E = tidy(E); E = tidy(meets(E)); E = connected(E); h, s = lanes(E, old)
     vid = {}; names = {'': 0}
     for e in E: e['a'] = vid.setdefault(e['a'], len(vid)); e['b'] = vid.setdefault(e['b'], len(vid)); e['n'] = names.setdefault(e['n'], len(names))
     q = []

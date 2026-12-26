@@ -30,13 +30,19 @@ import shapely
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString, Polygon, Point, box, MultiPolygon
 from shapely.strtree import STRtree
-from shapely.ops import unary_union, polygonize
+from shapely.ops import unary_union as union_exact, polygonize
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HALF, CELL, DN, LN = 30720, 40, 1537, 3073
 SWW = 2.2           # footpath width, as in the page
 STEP = 6.0          # spacing of the fit
 T0 = time.time()
+
+
+def unary_union(g):
+    """shapes that touch along almost the same line can trip the exact union; those are joined on a 1 mm grid"""
+    try: return union_exact(g)
+    except shapely.errors.GEOSException: return shapely.union_all([q if q.is_valid else q.buffer(0) for q in g], grid_size=0.001)
 
 
 def log(*a): print('%6.1fs' % (time.time() - T0), *a, flush=True)
@@ -200,7 +206,7 @@ def long_bridges(n):
         """metres from this end until road e has cleared the roads in low; 0 if it never touches them"""
         l = ls[e]; L = l.length; s = np.arange(0, min(L, 90) + .01, 1.0); pt = shapely.line_interpolate_point(l, L - s if end else s); far = 0
         for f in low:
-            d = shapely.distance(pt, ls[f]) - (arr['W'][e] + arr['W'][f]) / 2 - 2.2; w = np.where(d < 0)[0]
+            d = shapely.distance(pt, ls[f]) - (arr['W'][e] + arr['W'][f]) / 2 - 6.5; w = np.where(d < 0)[0]
             if len(w) and w[0] < 14:                                   # only the stretch that begins here, not where they meet again further on
                 gap = np.where(np.diff(w) > 1)[0]; far = max(far, s[w[gap[0]] if len(gap) else w[-1]] + 1.5)
         return far
@@ -211,7 +217,8 @@ def long_bridges(n):
             if g == e or arr['F'][g] & 2 or g in low: continue
             s = clear(g, ge, low); L = ls[g].length
             if s <= 0: continue
-            if s > L / 2 and any({arr['A'][g], arr['B'][g]} & {arr['A'][f], arr['B'][f]} for f in low): continue      # it comes down to meet that road
+            s = max(s, 9.0)
+            if s > L / 2 and any({arr['A'][g], arr['B'][g]} & {arr['A'][f], arr['B'][f]} for f in low): s = min(s, 14.0)      # it comes down to meet that road: only its first stretch is bridge
             if L - s < 9:
                 arr['F'][g] |= 2; conv += 1
                 if depth < 4: onward(g, 1 - ge, low, depth + 1)
@@ -224,7 +231,7 @@ def long_bridges(n):
         for f in list(low):
             for v in (arr['A'][f], arr['B'][f]):
                 q = [g for g, _x in n.inc[v] if g != f]
-                if len(q) == 1 and not arr['F'][q[0]] & 2: low.add(q[0])
+                if len(q) == 1 or ls[e].distance(Point(V[v])) < 25: low |= {g for g in q if not arr['F'][g] & 2 and g != e}
         return {f for f in low if f in cross[e] or f not in {g for v in (arr['A'][e], arr['B'][e]) for g, _x in n.inc[v]}}
     for i, j in level:
         up, dn = (j, i) if arr['F'][i] & 4 else (i, j) if arr['F'][j] & 4 else (i, j) if arr['W'][i] <= arr['W'][j] else (j, i)
@@ -238,6 +245,24 @@ def long_bridges(n):
         if arr['F'][e] & 2 and cross[e]:
             low = lower(e)
             if low: onward(e, 0, low, 0); onward(e, 1, low, 0)
+    """a bridge that starts right in a junction with side roads starts a few metres further on instead, so nobody turns on a corner of its deck"""
+    back = 0; e = -1
+    while e + 1 < len(ls):
+        e += 1
+        for end in (0, 1):
+            if not arr['F'][e] & 2: continue
+            v = arr['B'][e] if end else arr['A'][e]; o = [g for g, _x in n.inc[v] if g != e]
+            if len(o) < 2 or any(arr['F'][g] & 2 for g in o): continue
+            l = ls[e]; L = l.length; s = np.arange(0, min(L - 9, 14) + .01, .5); need = max(arr['W'][g] for g in o) / 2 + 3
+            if len(s) < 2: continue
+            pt = shapely.line_interpolate_point(l, L - s if end else s); room = np.full(len(s), 99.0)
+            for f in lower(e) if cross[e] else (): room = np.minimum(room, shapely.distance(pt, ls[f]) - (arr['W'][e] + arr['W'][f]) / 2)
+            ok = np.where(room < 6)[0]; far = min(need, s[ok[0]] if len(ok) else s[-1])
+            if far < 3: continue
+            if end: k = split(e, L - far); arr['F'][k] &= ~2
+            else: k = split(e, far); arr['F'][e] &= ~2; cross[k] = set(cross[e])
+            back += 1
+    log('bridges set back from a junction', back)
     """where one part of a bridge passes over another part of the same bridge (a ramp over the main road), only the stretch right
     above it is a level higher, so the ramp can come down and join the road"""
     comp = {}
@@ -336,6 +361,94 @@ def mass(n):
 def solver(K): return spl.splu(K, permc_spec='MMD_AT_PLUS_A', diag_pivot_thresh=0, options={'SymmetricMode': True}).solve
 
 
+def apart(n, over, deck):
+    """pairs of roads on two levels: a bridge and the ramps leading to it, against the road below and its ends"""
+    out = set()
+    def near(e):
+        got = {e}; todo = [e]
+        while todo:
+            q = todo.pop()
+            for g in {g for v in (n.A[q], n.B[q]) for g, _x in n.inc[v]} - got:
+                got.add(g)
+                if deck[g] and len(got) < 40: todo.append(g)
+        return got
+    for a, b in over: out |= {(int(i), int(j)) for i in near(a) for j in near(b) if i != j}
+    return out | {(j, i) for i, j in out}
+
+
+def stops(n):
+    """a street that ends against a road it does not join stops short of it"""
+    from shapely.ops import substring
+    ls = [LineString(p) for p in n.L]; T = STRtree(ls); k = 0
+    for v in range(n.NV):
+        if len(n.inc[v]) != 1: continue
+        e, end = n.inc[v][0]; L = ls[e].length; P = Point(n.V[v]); g = [int(f) for f in T.query(P.buffer(n.W.max()), predicate='intersects') if f != e and not {n.A[e], n.B[e]} & {n.A[f], n.B[f]}]
+        if not g or n.F[e] & 16: continue
+        for s in np.arange(0, min(L - 12, 16), 1.0):
+            q = ls[e].interpolate(L - s if end else s)
+            if all(q.distance(ls[f]) > (n.W[e] + n.W[f]) / 2 + 2.5 for f in g): break
+        else: continue
+        if s > 0: ls[e] = substring(ls[e], 0, L - s) if end else substring(ls[e], s, L); n.L[e] = np.array(ls[e].coords); n.V[v] = n.L[e][-1 if end else 0]; k += 1
+    log('dead ends pulled back from a road they do not join', k)
+
+
+def ease(p, R, pin=(True, True)):
+    """a line with no bend tighter than R: the tip of a sharp bend is drawn in and its shoulders pushed out, the way a hairpin is built"""
+    def even(q, d=2.0):
+        s = np.r_[0, plen(q).cumsum()]; m = max(4, int(round(s[-1] / d))); t = np.linspace(0, s[-1], m + 1); return np.c_[np.interp(t, s, q[:, 0]), np.interp(t, s, q[:, 1])]
+    q = even(p); w = 2
+    for it in range(1500):
+        if len(q) < 2 * w + 3: return p
+        a, b, c = q[:-2 * w], q[w:-w], q[2 * w:]; v = (a + c) / 2 - b; sag = np.hypot(*v.T); half = np.hypot(*(c - a).T) / 2
+        want = np.where(half < R * .98, R - np.sqrt(np.maximum(R * R - half ** 2, 0)), half); ov = np.maximum(0, sag - want)
+        if ov.max() < .02: break
+        mv = v / np.maximum(sag, 1e-9)[:, None] * (ov * .11)[:, None]; d = np.zeros_like(q); d[w:-w] += mv * .9; d[:-2 * w] -= mv; d[2 * w:] -= mv
+        if pin[0]: d[0] = 0
+        if pin[1]: d[-1] = 0
+        q = q + d
+        if it % 4 == 3: q = even(q)
+    return q
+
+
+def tightest(p, w=4.0):
+    s = np.r_[0, plen(p).cumsum()]; t = np.arange(0, s[-1], 1.0); k = int(w)
+    if len(t) < 2 * k + 2: return 99.0
+    x = np.c_[np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])]; a, b, c = x[:-2 * k], x[k:-k], x[2 * k:]
+    ar = np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) / 2; return float((np.hypot(*(b - a).T) * np.hypot(*(c - b).T) * np.hypot(*(c - a).T) / np.maximum(4 * ar, 1e-6)).min())
+
+
+def bends(n):
+    """hairpins and corners wide enough for a car to stay in its own lane"""
+    k = kv = 0; far = 0; left = []; lim = lambda e: 11.0 if n.C[e] <= 5 else 9.5
+    def straight(p):                             # a kink within a few metres of a junction is only untidy drawing
+        s = np.r_[0, plen(p).cumsum()]; L = s[-1]
+        return p if L < 26 else p[(s < .01) | (s > L - .01) | (s > 10) & (s < L - 10)]
+    def solve(p, R):
+        """the widest bend that stays near where the road was"""
+        q = straight(p)
+        if tightest(q) > R * .8: return q
+        for r in (R, R * .85, R * .7):
+            new = ease(q, r); d = shapely.hausdorff_distance(LineString(new), LineString(p))
+            if d < 14 and tightest(new) > r * .75: return new
+        return q
+    for v in range(n.NV):                        # a corner where one road simply turns into the next
+        q = n.inc[v]
+        if len(q) != 2 or q[0][0] == q[1][0]: continue
+        (e, ee), (f, fe) = q; p1 = n.L[e] if ee else n.L[e][::-1]; p2 = n.L[f][::-1] if fe else n.L[f]
+        if (n.F[e] | n.F[f]) & 18 or plen(p1).sum() < 8 or plen(p2).sum() < 8: continue
+        d1, d2 = p1[-1] - p1[-2], p2[1] - p2[0]; th = abs(math.atan2(d1[0] * d2[1] - d1[1] * d2[0], d1 @ d2)); R = min(lim(e), lim(f), min(plen(p1).sum(), plen(p2).sum()) * .8 / max(.3, math.tan(min(th, 2.6) / 2))); al = np.vstack([p1, p2[1:]])
+        if R < 3.5 or tightest(al) > R * .8: continue          # no room for a curve: it stays a corner
+        new = solve(al, R); s = np.r_[0, plen(new).cumsum()]; t = np.linspace(0, s[-1], max(4, int(s[-1] // 2) + 1)); new = np.c_[np.interp(t, s, new[:, 0]), np.interp(t, s, new[:, 1])]
+        i = np.hypot(*(new - n.V[v]).T).argmin(); i = min(max(i, 2), len(new) - 3); a, b = new[:i + 1], new[i:]; far = max(far, np.hypot(*(new[i] - n.V[v])))
+        if len(a) < 2 or len(b) < 2: continue
+        n.V[v] = new[i]; n.L[e] = a if ee else a[::-1].copy(); n.L[f] = b[::-1].copy() if fe else b; kv += 1
+    for e in range(n.NE):
+        if n.F[e] & 18 or tightest(n.L[e]) > lim(e) * .8: continue
+        new = solve(n.L[e], lim(e)); far = max(far, shapely.hausdorff_distance(LineString(new), LineString(n.L[e]))); n.L[e] = new; k += 1
+        if tightest(new) < 6: left.append((e, n.hdr['names'][n.NM[e]], n.L[e][len(new) // 2].round().astype(int).tolist(), round(tightest(new), 1)))
+    log('sharp bends opened up: %d roads, %d corners between two roads, moved at most %.1f m; still tight:' % (k, kv, far), left)
+
+
 def ports(n):
     """where a road splits into parts, or parts join into one road, each part gets its own place across the road:
     (road, end) -> (sideways offset, width there). Left is the side we drive on."""
@@ -386,18 +499,20 @@ def arrange(n):
     base = sp.csr_matrix((D_, (R, C)), (k, N)); bb = np.array(B)
     """pairs of roads running side by side, closer than they should be"""
     br = np.array([bool(f & 2) for f in n.F]); one = (n.F & 1) > 0; rows = {}
+    ls = [LineString(P[off[e]:off[e + 1]]) for e in range(n.NE)]; qa, qb = STRtree(ls).query(ls, predicate='crosses')
+    two = apart(n, [(i, j) for i, j in zip(qa, qb) if br[i] and i != j and crossing(n, ls, i, j) is not None], br) | n.uneven; two = np.array(sorted(i * n.NE + j for i, j in two) or [-1]); log('pairs of roads on two levels', len(two) // 2)
     for it in range(7):
-        ls = [LineString(P[off[e]:off[e + 1]]) for e in range(n.NE)]; tree = STRtree(ls); pts = shapely.points(P); qa, qb = tree.query(pts, predicate='dwithin', distance=n.W.max() + 3.5)
+        ls = [LineString(P[off[e]:off[e + 1]]) for e in range(n.NE)]; tree = STRtree(ls); pts = shapely.points(P); qa, qb = tree.query(pts, predicate='dwithin', distance=n.W.max() + 4.5)
         ok = own[qa] != qb; qa, qb = qa[ok], qb[ok]; LS = np.array(ls, dtype=object); dist = shapely.distance(pts[qa], LS[qb])
-        gap = np.where(one[own[qa]] & one[qb], 1.5, 2.6); need = (n.W[own[qa]] + n.W[qb]) / 2 + gap; ok = (dist < need + .2) & (br[own[qa]] == br[qb]); qa, qb, dist, need = qa[ok], qb[ok], dist[ok], need[ok]
+        lev2 = np.isin(own[qa] * n.NE + qb, two); gap = np.where(lev2, 4.0, np.where(one[own[qa]] & one[qb], 1.5, 2.6)); need = (n.W[own[qa]] + n.W[qb]) / 2 + gap; ok = (dist < need + .2) & (br[own[qa]] == br[qb]); qa, qb, dist, need, lev2 = qa[ok], qb[ok], dist[ok], need[ok], lev2[ok]
         fr = shapely.line_locate_point(LS[qb], pts[qa]); near = np.array([l.coords[0] for l in shapely.line_interpolate_point(LS[qb], fr)]) if len(qa) else np.zeros((0, 2)); act = 0; worst = 0
-        for a, f, dd, nd, s0, q in zip(qa, qb, dist, need, fr, near):
+        for a, f, dd, nd, s0, q, l2 in zip(qa, qb, dist, need, fr, near, lev2):
             e = own[a]; m = off[f + 1] - off[f]; u = s0 / max(1e-6, ls[f].length) * (m - 1); i = min(int(u), m - 2); tt = u - i; i += off[f]
             if s0 <= .01 or s0 >= ls[f].length - .01: continue
             nf = nrm[i] * (1 - tt) + nrm[i + 1] * tt; c = nrm[a] @ nf
             if abs(c) < .93: continue
             sh = {n.A[e], n.B[e]} & {n.A[f], n.B[f]}
-            if any(np.hypot(*(P[a] - U[v])) < 75 and (((e, 0) in n.port or (e, 1) in n.port) and ((f, 0) in n.port or (f, 1) in n.port) or np.hypot(*(P[a] - U[v])) < 40) for v in sh): continue
+            if any(np.hypot(*(P[a] - U[v])) < (48 if l2 else 75) and (((e, 0) in n.port or (e, 1) in n.port) and ((f, 0) in n.port or (f, 1) in n.port) or np.hypot(*(P[a] - U[v])) < 40) for v in sh): continue
             r = P0[a] - (P0[i] * (1 - tt) + P0[i + 1] * tt); side = r @ nrm[a]; sg = 1 if side >= 0 else -1; key = (int(a), int(f)); w = rows.get(key, (0,))[0]
             w = max(3.0, w * 1.8) if dd < nd - .1 else w; w = min(w, 60)
             if w: rows[key] = (w, sg, i, tt, float(c), abs(side), nd)
@@ -528,18 +643,11 @@ def heights(n, land):
     pe = ptE[n.NV + qa]; ok = (pe != qb) & (n.real[pe] == n.real[qb])
     def level(a, e, f): return n.lev[e] == n.lev[f] or any(np.hypot(*(n.U[a] - n.V[v])) < 70 for v in {n.A[e], n.B[e]} & {n.A[f], n.B[f]})      # decks parting at a fork part side by side first
     ok &= np.array([o and level(a + n.NV, e, f) for o, a, e, f in zip(ok, qa, pe, qb)]); qa, qb, pe = qa[ok], qb[ok], pe[ok]
-    sep = set()
-    for a, _fa, b, _fb in n.over:                # a bridge and its approaches are on another level than the road below and its ends
-        def near(e):
-            out = {e}; todo = [e]
-            while todo:
-                for g in {g for v in (n.A[todo[-1]], n.B[todo.pop()]) for g, _x in n.inc[v]} - out:
-                    out.add(g)
-                    if n.real[g] and len(out) < 40: todo.append(g)
-            return out
-        sep |= {(int(i), int(j)) for i in near(a) for j in near(b) if i != j}; sep |= {(j, i) for i, j in sep}
-    ok = np.array([(int(i), int(j)) not in sep or bool(n.real[i] and n.real[j] and {n.A[i], n.B[i]} & {n.A[j], n.B[j]}) for i, j in zip(pe, qb)]); qa, qb, pe = qa[ok], qb[ok], pe[ok]
-    LS = np.array(n.ls, dtype=object); dist = shapely.distance(P2[qa], LS[qb]); ok = dist < (n.W[pe] + n.W[qb]) / 2 + 3.0; qa, qb, pe = qa[ok], qb[ok], pe[ok]
+    sep = apart(n, [(a, b) for a, _fa, b, _fb in n.over], n.real) | n.uneven
+    LS = np.array(n.ls, dtype=object); dist = shapely.distance(P2[qa], LS[qb]); edge = dist - (n.W[pe] + n.W[qb]) / 2
+    def free(a, e, f):                           # on two levels, and not yet close to where they meet: no need to be level
+        return (int(e), int(f)) in sep and not (n.real[e] and n.real[f] and {n.A[e], n.B[e]} & {n.A[f], n.B[f]}) and not any(np.hypot(*(n.U[a] - n.V[v])) < 52 for v in {n.A[e], n.B[e]} & {n.A[f], n.B[f]})
+    ok = (edge < 3.0) & np.array([d < .6 or not free(a + n.NV, e, f) for a, e, f, d in zip(qa, pe, qb, edge)]); qa, qb, pe = qa[ok], qb[ok], pe[ok]
     fr = shapely.line_locate_point(LS[qb], P2[qa], normalized=True)
     for a, b, f, x in zip(qa + n.NV, qb, fr, 5 + 55 * np.clip(((n.W[pe] + n.W[qb]) / 2 + 1.5 - dist[ok]) / 2.5, 0, 1)):
         if f <= 0.0 or f >= 1.0: continue
@@ -585,7 +693,7 @@ def heights(n, land):
     K0 = sp.diags(np.r_[w, np.zeros(N - n.NU)]) + D.T @ D + S.T @ S + reg.T @ reg; b0 = np.r_[w * g, np.zeros(N - n.NU)]
     """grade limits and bridge clearances, tightened over a few rounds"""
     sa = np.concatenate([ix[:-1] for ix in n.idx]); sb = np.concatenate([ix[1:] for ix in n.idx]); se = np.concatenate([np.full(len(ix) - 1, e) for e, ix in enumerate(n.idx)])
-    sl = np.array(n.sp)[se]; lim = np.where(n.C[se] <= 1, .07, np.where(n.C[se] <= 3, .10, np.where(n.C[se] <= 5, .14, .19))); lim = np.where(n.real[se], .06, lim)
+    sl = np.array(n.sp)[se]; lim = np.where(n.C[se] <= 1, .07, np.where(n.C[se] <= 3, .10, np.where(n.C[se] <= 5, .14, .19))); lim = np.where(n.F[se] & 8, np.maximum(lim, .10), lim); lim = np.where(n.real[se], .06, lim)
     """hairpins and tight bends are laid nearly level, as real ones are"""
     tight = []
     for e in range(n.NE):
@@ -626,6 +734,23 @@ def heights(n, land):
     log('roads sit off the natural land by %.2f m on average, 99%% within %.1f m' % (n.cut.mean(), np.percentile(n.cut, 99)))
 
 
+def uneven(n):
+    """pairs of roads that lie side by side but could not be brought to one height: a ramp that has to climb. They need room between them"""
+    out = set(); ls = np.array([LineString(p) for p in n.L], dtype=object); T = STRtree(ls); hs = [np.r_[0, plen(p).cumsum()] for p in n.L]
+    pts = []; own = []; hh = []
+    for e in range(n.NE):
+        if n.real[e]: continue
+        t = np.arange(2.0, hs[e][-1] - 2, 4.0); pts.append(np.c_[np.interp(t, hs[e], n.L[e][:, 0]), np.interp(t, hs[e], n.L[e][:, 1])]); own.append(np.full(len(t), e)); hh.append(np.interp(t, hs[e], n.PH[e]))
+    X = np.vstack(pts); own = np.concatenate(own); hh = np.concatenate(hh); P = shapely.points(X); qa, qb = T.query(P, predicate='dwithin', distance=n.W.max() + 3); ok = (own[qa] != qb) & ~n.real[qb].astype(bool); qa, qb = qa[ok], qb[ok]
+    d = shapely.distance(P[qa], ls[qb]); ok = d < (n.W[own[qa]] + n.W[qb]) / 2 + 2.6; qa, qb = qa[ok], qb[ok]; f = shapely.line_locate_point(ls[qb], P[qa])
+    for a, b, s in zip(qa, qb, f):
+        e = int(own[a])
+        if s <= .1 or s >= hs[b][-1] - .1 or abs(np.interp(s, hs[b], n.PH[b]) - hh[a]) < .45: continue
+        if any(np.hypot(*(X[a] - n.V[v])) < 40 for v in {n.A[e], n.B[e]} & {n.A[b], n.B[b]}): continue
+        out |= {(e, int(b)), (int(b), e)}
+    return out
+
+
 def widths(n):
     """half width at every point: a street that changes width where it carries on through a junction tapers there"""
     n.HW = [np.full(len(p), n.W[e] / 2) for e, p in enumerate(n.L)]; n.WE = np.c_[n.W, n.W].astype(float); n.TE = np.zeros((n.NE, 2))
@@ -649,6 +774,35 @@ def widths(n):
         for a, ea, b, eb in pr:
             if abs(n.W[a] - n.W[b]) < 0.15 or (a, ea) in n.port or (b, eb) in n.port: continue
             for e, end in ((a, ea), (b, eb)): taper(e, end, (n.W[a] + n.W[b]) / 2)
+
+    """tight bends are paved wider, as real ones are: the back wheels cut in"""
+    k = 0
+    for e, p in enumerate(n.L):
+        s = np.r_[0, plen(p).cumsum()]
+        if n.F[e] & 18 or n.real[e] or s[-1] < 16 or tightest(p, 5.0) > 16: continue
+        t = np.linspace(0, s[-1], int(s[-1]) + 1); q = np.c_[np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])]; r = np.full(len(t), 99.0)
+        a, b, c = q[:-10], q[5:-5], q[10:]; ar = np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0]) / 2
+        r[5:-5] = np.hypot(*(b - a).T) * np.hypot(*(c - b).T) * np.hypot(*(c - a).T) / np.maximum(4 * ar, 1e-6)
+        x = np.clip((16 - r) / 8, 0, 1) * .9; x = np.array([x[max(0, i - 6):i + 7].max() for i in range(len(x))]); x = np.convolve(np.pad(x, 4, 'edge'), np.ones(9) / 9, 'valid'); x[:3] = x[-3:] = 0
+        n.HW[e] = n.HW[e] + np.interp(s, t, x); k += 1
+    log('roads widened at tight bends', k)
+
+
+def relevel(n):
+    """two decks that overlap in plan at different heights are drawn as two levels"""
+    k = 0; R = np.where(n.real)[0]; ls = {e: LineString(n.L[e]) for e in R}; st = {e: strip(n.L[e], n.HW[e], .6) for e in R}; cum = {e: np.r_[0, plen(n.L[e]).cumsum()] for e in R}
+    for _ in range(3):
+        ch = 0
+        for i, e in enumerate(R):
+            for f in R[i + 1:]:
+                if n.lev[e] != n.lev[f] or not st[e].intersects(st[f]): continue
+                x = st[e].intersection(st[f])
+                if x.area < .2: continue
+                c = x.representative_point(); a, b = (np.interp(ls[q].project(c), cum[q], n.PH[q]) for q in (e, f))
+                if abs(a - b) > 1.5: n.lev[e if a > b else f] = min(2, n.lev[e] + 1); ch += 1
+        k += ch
+        if not ch: break
+    log('decks raised a level', k)
 
 
 def thin(p, hw, tol=0.025):
@@ -689,6 +843,27 @@ def polys(g):
 NET = None
 
 
+def same_level(f, E, lim=.35):
+    """do the roads on both sides of this piece of ground lie at one height there? Around a junction they share they always do"""
+    n = NET; c = f.representative_point(); q = []
+    for e in E:
+        if n.strips[e].distance(f) > .15: continue
+        s = np.r_[0, plen(n.L[e]).cumsum()]; l = LineString(n.L[e]); t = l.project(c); p = l.interpolate(t); q.append((e, np.interp(t, s, n.PH[e]), p.x, p.y))
+    for i, (e, h, x, y) in enumerate(q):
+        for g, h2, x2, y2 in q[i + 1:]:
+            if abs(h - h2) > lim + .07 * math.hypot(x - x2, y - y2) and not any(Point(n.V[v]).distance(c) < n.rj[v] * 1.25 + 2 for v in {n.A[e], n.B[e]} & {n.A[g], n.B[g]}): return False
+    return True
+
+
+def chunks(g, d=12.0):
+    """the pieces of a shape, long ones cut into squares"""
+    for f in polys(g):
+        a, b, c, e = f.bounds
+        if max(c - a, e - b) < d * 1.5: yield f; continue
+        for x in np.arange(a, c, d):
+            for y in np.arange(b, e, d): yield from polys(f.intersection(box(x, y, x + d, y + d)))
+
+
 def junction_patch(v):
     """the kerb returns of one junction: fill each corner between two roads to a curve that suits it"""
     n = NET; legs = n.inc[v]
@@ -704,7 +879,7 @@ def junction_patch(v):
         if done is not None: U = U.union(done)
         F = U.buffer(q, quad_segs=6).buffer(-q, quad_segs=6).difference(U); lim = o.buffer(R, quad_segs=12)
         for f in polys(F):
-            if f.area > 0.05 and lim.contains(f): out.append(f.buffer(0.02, join_style='mitre'))
+            if f.area > 0.05 and lim.contains(f) and same_level(f, near): out.append(f.buffer(0.02, join_style='mitre'))
         done = unary_union(out) if out else None
     return done
 
@@ -712,7 +887,7 @@ def junction_patch(v):
 def end_disc(v):
     """the round join under a junction, and the turning head of a dead end"""
     n = NET; legs = n.inc[v]
-    if any(n.real[e] for e, _x in legs) and len(legs) < 3: return None
+    if any(n.real[e] for e, _x in legs) and (len(legs) < 3 or all(n.real[e] for e, _x in legs)): return None
     ws = sorted((n.HW[e][-1 if end else 0] for e, end in legs), reverse=True); o = Point(n.V[v])
     if len(legs) == 1:
         e = legs[0][0]
@@ -744,7 +919,11 @@ def tile_job(k):
     gr = [n.strips[e] for e in E if not n.real[e]]; br = [[n.strips[e] for e in E if n.real[e] and n.lev[e] == k_] for k_ in range(3)]
     J = n.ptree.query(M); gr += [n.patches[i] for i in J]
     U = unary_union(gr) if gr else Polygon()
-    for d in (1.2, -1.2, -0.4, 0.4): U = grow(U, d, join_style='mitre', mitre_limit=2)
+    raw = U; ge = [e for e in E if not n.real[e]]
+    for d in (1.2, -1.2): U = grow(U, d, join_style='mitre', mitre_limit=2)
+    bad = [f.buffer(.03, join_style='mitre') for f in chunks(U.difference(raw)) if f.area > .25 and not same_level(f, ge)]      # no asphalt between two roads that lie at different heights
+    if bad: U = unary_union([U.difference(unary_union(bad)), raw])
+    for d in (-0.4, 0.4): U = grow(U, d, join_style='mitre', mitre_limit=2)
     isl = []
     keep = []
     for p in polys(U):
@@ -770,7 +949,7 @@ def tile_job(k):
         US = unary_union([U, S, I]); fill = [Polygon(h) for p in polys(US) for h in p.interiors if Polygon(h).area < 25]
         if fill: S = unary_union([S] + [f.difference(U) for f in fill])
         cap = [n.caps[i] for i in n.ctree.query(T)]
-        if cap: S = S.difference(unary_union(cap)); S = unary_union([q for q in polys(S) if q.area > 1])
+        if cap: cap = unary_union(cap).buffer(.05); S, I = (unary_union([q for q in polys(g.difference(cap)) if q.area > 1]) for g in (S, I))
     out = []
     def faces(lines, classes, x):
         if not lines: return
@@ -787,7 +966,10 @@ def tile_job(k):
     if ln: faces(ln, [(0, U), (2, I), (1, S), (4, None)], 0)
     for k_, bk in enumerate(br):
         if not bk: continue
-        B = grow(grow(unary_union(bk), .3, join_style='mitre', mitre_limit=2), -.3, join_style='mitre', mitre_limit=2); shapely.prepare(B); b = [l for l in (q.boundary.intersection(T) for q in polys(B.intersection(Tb))) if not l.is_empty]
+        B = grow(grow(unary_union(bk), .3, join_style='mitre', mitre_limit=2), -.3, join_style='mitre', mitre_limit=2); be = [e for e in E if n.real[e] and n.lev[e] == k_]
+        gap = [f.buffer(.03, join_style='mitre') for f in chunks(B.buffer(3, quad_segs=4).buffer(-3, quad_segs=4).difference(B)) if f.area > .05 and same_level(f, be, .7)]      # where a bridge forks, the wedge between its two arms is deck as well
+        if gap: B = unary_union([B] + gap)
+        shapely.prepare(B); b = [l for l in (q.boundary.intersection(T) for q in polys(B.intersection(Tb))) if not l.is_empty]
         if b: faces(b, [(5 + k_, B)], 1)
     res = []
     for code, f in out:
@@ -798,6 +980,21 @@ def tile_job(k):
             if len(q) >= 3: rings.append(q)
         if rings and f.area > 0.02: res.append((code, rings))
     return k, res
+
+
+def shape_key(n):
+    import hashlib
+    return hashlib.md5(np.vstack(n.L).round(2).tobytes()).hexdigest()
+
+
+def turn_paths(n):
+    """tools/turns14.txt: the few turns where a wheel would run over the kerb (found by tools/lab/bumps.js in the finished game).
+    The road is made that much wider there. The list only fits the network it was made from."""
+    f = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'turns14.txt')
+    if not os.path.exists(f): return []
+    d = json.load(open(f))
+    if d['key'] != shape_key(n): log('turns14.txt belongs to another network: not used'); return []
+    out = [LineString(p).buffer(1.45, quad_segs=4) for p in d['paths']]; log('turns given more room', len(out)); return out
 
 
 def surface(n):
@@ -811,7 +1008,7 @@ def surface(n):
     n.caps = []                                  # where a bridge lands, its own footpaths take over from those on the ground
     for e in np.where(n.real)[0]:
         for v in (n.A[e], n.B[e]):
-            if any(not n.real[g] for g, _x in n.inc[v]): n.caps.append(strip(*n.T[e], SWW if n.sw[e] else 0).intersection(Point(n.V[v]).buffer(9)))
+            if any(not n.real[g] for g, _x in n.inc[v]): n.caps.append(strip(*n.T[e], SWW if n.sw[e] else 0).intersection(Point(n.V[v]).buffer(14)))
     n.ctree = STRtree(n.caps)
     for e in np.where(n.real)[0]:                # a deck laps 0.4 m over what it joins, so no sliver of ground shows at the joint
         p, hw = n.T[e]; a, b = p[0] - p[1], p[-1] - p[-2]
@@ -848,6 +1045,8 @@ def surface(n):
         for f in polys(q):
             np_ += 1; P.append(f); hit = [e for e, _x in n.inc[v] if n.sw[e] and n.strips[e].distance(f) < .3]; tot = [e for e, _x in n.inc[v] if n.strips[e].distance(f) < .3]
             Z.append(f.buffer(SWW + .3) if len(hit) >= 2 or (len(hit) == 1 and len(tot) == 1) else None)
+    for q in turn_paths(n):
+        P.append(q); hit = [e for e in n.tree.query(q, predicate='intersects') if not n.real[e] and n.sw[e]]; Z.append(q.buffer(SWW + .1) if hit else None)
     n.patches, n.pzone = P, Z; n.ptree = STRtree(P); log('kerb returns', np_)
     ks = set()
     for g in n.strips + P:
@@ -889,9 +1088,16 @@ def main():
     src, o1, o2 = sys.argv[1:4]; keep = os.environ.get('KEEP')      # KEEP=file saves the fit, so only the surface is redone next time
     if keep and os.path.exists(keep): n = pickle.load(open(keep, 'rb'))
     else:
-        land = Land(); n = read_net(src); log('read', n.NE, 'roads'); long_bridges(n)
-        n.sw = footpaths(n); log('footpath streets', int(n.sw.sum())); through(n); grid(n); curves(n); log('curves'); bridge_kinds(n, land); heights(n, land); widths(n); n.tree = n.ls = None
+        land = Land(); n = read_net(src); log('read', n.NE, 'roads'); bends(n); stops(n); long_bridges(n); n.uneven = set(); L0, V0 = n.L, n.V
+        n.sw = footpaths(n); log('footpath streets', int(n.sw.sum())); through(n)
+        for turn in range(4):
+            n.L, n.V = [p.copy() for p in L0], V0.copy(); grid(n); curves(n); log('curves'); bridge_kinds(n, land); heights(n, land); more = uneven(n) - n.uneven
+            log('side by side but not level:', len(more) // 2, 'pairs', sorted(n.V[n.A[i]].round().astype(int).tolist() + [n.hdr['names'][n.NM[i]], n.hdr['names'][n.NM[j]]] for i, j in more if i < j)[:12])
+            if not more or turn == 3: break
+            n.uneven |= more
+        n.tree = n.ls = None
         if keep: pickle.dump(n, open(keep, 'wb'))
+    widths(n); relevel(n)
     """the surface depends on the shape of the roads only, so with KEEP it is reused when just the heights have changed"""
     import hashlib
     key = hashlib.md5(b''.join(np.ascontiguousarray(a).tobytes() for a in (np.vstack(n.L).round(3), np.concatenate(n.HW), n.real, n.lev, n.sw, n.A, n.B, n.F))).hexdigest() + str(os.environ.get('TILES'))

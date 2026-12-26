@@ -110,7 +110,7 @@
   }
   var sSeen = null;
   function roadField(x, z, deck) {
-    if (!fSlot) { fSlot = new Int32Array(NE); fStamp = new Uint32Array(NE); }
+    if (!fSlot) { fSlot = new Int32Array(NLEG); fStamp = new Uint32Array(NLEG); }
     var id = ++fId, n = 0, R = deck ? 24 : FR, R2 = R * R, k, q;
     var P = nearSegs(x, z, deck, R), D = P.d, I = P.i, i, t, e, s, ex, ez, dx, dz;
     for (k = 0, q = 0; k < I.length; k++, q += 5) {
@@ -118,8 +118,8 @@
       t = t < 0 ? 0 : t > 1 ? 1 : t;
       ex += dx * t; ez += dz * t; var d = ex * ex + ez * ez;
       if (d >= R2) continue;
-      e = PE[I[k]];
-      if (fStamp[e] !== id) { if (n === 256) continue; fStamp[e] = id; s = fSlot[e] = n++; fE[s] = e; fD[s] = 1e18; }
+      e = PLG[I[k]];
+      if (fStamp[e] !== id) { if (n === 256) continue; fStamp[e] = id; s = fSlot[e] = n++; fE[s] = PE[I[k]]; fD[s] = 1e18; }
       else s = fSlot[e];
       if (d < fD[s]) { fD[s] = d; fI[s] = k; fT[s] = t; }
     }
@@ -132,35 +132,39 @@
     }
     FL.q = 1e9; FL.e = -1; FL.d = 1e9; FL.o = 0; FL.h = 0;
     if (!n) return false;
-    var W = 0, H = 0, O = 0, qm = 1e9, near = 0;
+    var qm = 1e9, q2 = 1e9, near = 0, next = -1;
     for (k = 0; k < n; k++) {
       var dd = Math.sqrt(fD[k]), sw = ESW[fE[k]] & (fS[k] > 0 ? 1 : 2) ? 1 : 0, qq = dd - EW[fE[k]] * 0.5 - (sw ? SWW : 0);
-      if (qq < qm) { qm = qq; near = k; FL.e = fE[k]; FL.d = dd; }
+      if (qq < qm) { q2 = qm; next = near; qm = qq; near = k; FL.e = fE[k]; FL.d = dd; } else if (qq < q2) { q2 = qq; next = k; }
     }
-    /* on the road itself, a street on another level (an embankment, a ramp beside it) has no say */
-    var own = 1 - sstep(0.4, 4, qm), hn = fH[near];
-    for (k = 0; k < n; k++) {
-      var w = 1 - Math.sqrt(fD[k]) / R, u = fD[k] + 0.5; w = w * w / (u * u * u); e = fE[k];
-      if (own > 0 && k !== near) w *= 1 - own * sstep(0.5, 1.4, Math.abs(fH[k] - hn));
-      W += w; H += w * fH[k]; O += w * (ESW[e] & (fS[k] > 0 ? 1 : 2) ? 1 : 0);
-    }
-    H /= W; FL.o = O / W; FL.q = qm;
-    if (!deck) {
-      var L = VGRID.get((((z + HALF) / GC) | 0) * GN + (((x + HALF) / GC) | 0));
-      if (L) {
-        var ws = 0, hs = 0, wm = 0;
-        for (k = 0; k < L.length; k++) {
-          var v = L[k], jx = x - VX[v], jz = z - VZ[v], jd = Math.sqrt(jx * jx + jz * jz), jr = VJR[v];
-          if (jd >= VJO[v]) continue;
-          var jh = VH[v] + VGX[v] * jx + VGZ[v] * jz, jw = 1 - sstep(jr, VJO[v], jd);
-          jw *= 1 - own * sstep(0.7, 1.6, Math.abs(jh - H)); if (jw <= 0) continue;
-          ws += jw; hs += jw * jh; if (jw > wm) wm = jw;
-        }
-        if (ws > 1e-6) H += (hs / ws - H) * wm;
-      }
-    }
-    FL.h = H;
+    var own = 1 - sstep(0.4, 4, qm), L = deck ? null : VGRID.get((((z + HALF) / GC) | 0) * GN + (((x + HALF) / GC) | 0)), h = fieldFrom(near, n, own, L, x, z, R, false);
+    /* halfway between two roads the answer passes smoothly from one to the other */
+    if (!deck && n > 1 && q2 - qm < 1.5 && fieldCut) h += (fieldFrom(next, n, own, L, x, z, R, true) - h) * 0.5 * (1 - sstep(0, 1.5, q2 - qm));
+    FL.q = qm; FL.h = h;
     return true;
+  }
+  /* the height as road `near` sees it: on the road itself, a street on another level (an embankment, a ramp beside it) has no say */
+  var fieldCut = false;
+  function fieldFrom(near, n, own, L, x, z, R, again) {
+    var W = 0, H = 0, O = 0, hn = fH[near], en = fE[near], k; fieldCut = false;
+    for (k = 0; k < n; k++) {
+      var w = 1 - Math.sqrt(fD[k]) / R, u = fD[k] + 0.5; w = w * w / (u * u * u);
+      if (own > 0 && k !== near) { var c = sstep(0.5, 1.4, Math.abs(fH[k] - hn)); if (c > 0) { w *= 1 - own * c; fieldCut = true; } }
+      W += w; H += w * fH[k]; O += w * (ESW[fE[k]] & (fS[k] > 0 ? 1 : 2) ? 1 : 0);
+    }
+    H /= W; if (!again) FL.o = O / W;
+    if (L) {
+      var ws = 0, hs = 0, wm = 0;
+      for (k = 0; k < L.length; k++) {
+        var v = L[k], jx = x - VX[v], jz = z - VZ[v], jd = Math.sqrt(jx * jx + jz * jz), jr = VJR[v];
+        if (jd >= VJO[v]) continue;
+        var jh = VH[v] + VGX[v] * jx + VGZ[v] * jz, jw = 1 - sstep(jr, VJO[v], jd), mine = !VDK[v] || EA[en] === v || EB[en] === v, cut = own * (mine ? sstep(0.7, 1.6, Math.abs(jh - H)) : sstep(0.15, 0.6, Math.abs(jh - H)));
+        if (cut > 0) { jw *= 1 - cut; fieldCut = true; } if (jw <= 0) continue;
+        ws += jw; hs += jw * jh; if (jw > wm) wm = jw;
+      }
+      if (ws > 1e-6) H += (hs / ws - H) * wm;
+    }
+    return H;
   }
   /* the land: level with the road (or its footpath) beside it, then easing out to the natural ground */
   function terrainH(x, z) {
