@@ -66,10 +66,11 @@ def read(path):
 
 def cut(seg):
     use = collections.Counter(c['connector_id'] for r, _o, _p in seg for c in r['connectors'])
-    E = []; vid = {}
+    E = []; vid = {}; same = []                                    # same: junctions with next to nothing between them are one
     for r, o, p in seg:
         s = np.r_[0, plen(p).cumsum()]; L = s[-1]
-        if L < .3: continue
+        if L < .3:
+            k = [vid.setdefault(c['connector_id'], len(vid)) for c in r['connectors']]; same += zip(k[:-1], k[1:]); continue
         c = [(k['at'], k['connector_id']) for k in r['connectors'] if use[k['connector_id']] > 1 or k['at'] in (0.0, 1.0)]
         br = ranges(r['road_flags'], lambda q: 'is_bridge' in q['values']); tu = ranges(r['road_flags'], lambda q: 'is_tunnel' in q['values'])
         lv = [(q['value'], tuple(q['between']) if q['between'] else (0.0, 1.0)) for q in r['level_rules'] or []]
@@ -86,7 +87,7 @@ def cut(seg):
         cl = CLS[r['class']]; nm = (r['names'] or {}).get('primary') or ''; idx = []
         for at, k in cc: idx.append(vid.setdefault(k or (r['id'], round(at, 7)), len(vid)))
         for (a, _k), (b, _k2), va, vb in zip(cc[:-1], cc[1:], idx[:-1], idx[1:]):
-            if (b - a) * L < .3: continue
+            if (b - a) * L < .3: same.append((va, vb)); continue
             m = (a + b) / 2; t = np.r_[a * L, s[(s > a * L + .05) & (s < b * L - .05)], b * L]; q = np.c_[np.interp(t, s, p[:, 0]), np.interp(t, s, p[:, 1])]
             inn = lambda rs: any(x - 1e-6 <= m <= y + 1e-6 for x, y in rs)
             f = (1 if o else 0) | (BRIDGE if inn(br) else 0) | (TUNNEL if inn(tu) else 0) | (LINK if lk else 0)
@@ -94,7 +95,14 @@ def cut(seg):
             e = dict(a=va, b=vb, p=q, c=cl, f=f, s=min(sl[0], 110) if sl else SPD[cl] if not lk else min(60, SPD[cl]), n=nm, lv=lev)
             if o < 0: e.update(a=vb, b=va, p=q[::-1].copy())
             E.append(e)
-    log('roads', len(E), 'junctions', len(vid), '%.0f km' % (sum(plen(e['p']).sum() for e in E) / 1000)); return E
+    up = {}
+    def top(v):
+        while up.get(v, v) != v: v = up[v]
+        return v
+    for a, b in same:
+        if top(a) != top(b): up[top(a)] = top(b)
+    for e in E: e['a'], e['b'] = top(e['a']), top(e['b'])
+    log('roads', len(E), 'junctions', len(vid), 'joined up', len(same), '%.0f km' % (sum(plen(e['p']).sum() for e in E) / 1000)); return E
 
 
 def V_of(E):
@@ -260,6 +268,7 @@ def slips(E):
         for i, e in enumerate(E):
             L = plen(e['p']).sum()
             if i in need or e['f'] & (ROUND | BRIDGE) or L > 130 or len(I[e['a']]) < 3 or len(I[e['b']]) < 3 or not (e['f'] & LINK or e['f'] & 1 and L < 45): continue
+            if not e['f'] & LINK and e['n'] and all(any(g != i and E[g]['n'] == e['n'] for g, _x in I[v]) for v in (e['a'], e['b'])): continue      # part of a street that goes on at both ends
             others = lambda v: {(w, g) for g, _x in I[v] if g != i and g not in kill for w in (E[g]['a'], E[g]['b']) if w != v}
             """a short way round over two or three other roads that is not much longer"""
             best = None; front = [(0.0, e['a'], ())]

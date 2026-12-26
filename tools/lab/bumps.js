@@ -1,0 +1,13 @@
+// bumps(part,of,only): steps the wheels meet along every lane and on into the next road
+window.bumps=function(part,of,only,mode){let CNT=0;const S=__sim,n=S.net(),out=[];const Len=e=>n.PL[n.ES[e+1]-1],EIN=S.js().EIN;
+ const H=(e,s)=>{let a=n.ES[e],b=n.ES[e+1]-1;while(b-a>1){const m=(a+b)>>1;if(n.PL[m]<=s)a=m;else b=m}const t=(s-n.PL[a])/((n.PL[a+1]-n.PL[a])||1);return n.PH[a]+(n.PH[a+1]-n.PH[a])*Math.min(1,Math.max(0,t))};
+ for(let e=0;e<n.NE;e++){if(only?!only.includes(e):(e*7919)%of!==part)continue;for(const dir of [1,-1]){if(dir<0&&n.EF[e]&1)continue;const L=Len(e);if(L<4)continue;const nl=(dir>0?n.ELF[e]:n.ELB[e])||1;
+  const key=e*2+(dir>0?1:0),J=[];if(mode==='turn'){if(EIN[e])continue;const R=S.waysFrom(key);for(const o of R)for(const ln of nl>1?[0,nl-1]:[0]){if(nl>1&&(o.turn<0&&ln||o.turn>0&&!ln))continue;J.push([ln,S.wayThrough(key,o,ln)])}}
+   else for(let ln=0;ln<nl;ln++){let W=null;if(!EIN[e]){const R=S.waysFrom(key).filter(o=>o.cos>-.3).sort((a,b)=>b.cos-a.cos);if(R.length)W=S.wayThrough(key,R[0],ln)}J.push([ln,W])}
+  for(const [ln,W] of J){const P=[];CNT++;
+   const lane=(e,dir,s0,s1,ln)=>{const L=Len(e),N=Math.max(1,Math.ceil((s1-s0)/.5));for(let k=0;k<=N;k++){const u=s0+(s1-s0)*k/N,s=dir>0?u:L-u,q=S.pointOn(e,s,S.lanePos(e,s,dir,ln||0));P.push([q[0],q[1],H(e,s)])}};
+   lane(e,dir,mode==='turn'?Math.max(0,L-W.ra-8):0,W?L-W.ra:L,ln);if(W){const Q=W.P;for(let i=0;i<Q.length-1;i++){const a=Q[i],b=Q[i+1],d=Math.hypot(b[0]-a[0],b[1]-a[1]),N=Math.max(1,Math.ceil(d/.5));for(let k=0;k<N;k++)P.push([a[0]+(b[0]-a[0])*k/N,a[1]+(b[1]-a[1])*k/N,a[2]+(b[2]-a[2])*k/N])}lane(W.b,W.db,W.rb,Math.min(Len(W.b)-1,W.rb+24),W.lb)}
+   let y=P[0][2],kb=0,ka=null,k0=-1,k1=-1,bw=0,ba=null,bk=0;for(const sd of [-.7,.7]){let h=[];y=P[0][2];for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i],dx=b[0]-a[0],dz=b[1]-a[1],l=Math.hypot(dx,dz);if(l<.05)continue;const wx=b[0]-dz/l*sd,wz=b[1]+dx/l*sd,g=S.groundAt(wx,wz,y);if(S.codeAt(b[0]-dz/l*sd*1.2,b[1]+dx/l*sd*1.2)!==0&&![1,2,3].some(q=>S.onDeck(b[0]-dz/l*sd*1.2,b[1]+dx/l*sd*1.2,q))){kb+=l;if(k0<0)k0=i;k1=i}h.push([g,b[0],b[1],l]);y=g}
+    for(let i=2;i<h.length-2;i++){const a=(h[i-1][0]-h[i-2][0])/h[i-1][3],c=(h[i+1][0]-h[i][0])/h[i+1][3],st=Math.abs((h[i][0]-h[i-1][0])-(a+c)/2*h[i][3]);if(st>bw){bw=st;ba=[+h[i][1].toFixed(1),+h[i][2].toFixed(1),sd];bk=h.slice(Math.max(0,i-5),i+6).map(q=>+q[0].toFixed(2))}}}
+   if(bw>.05||kb>.3)out.push([+bw.toFixed(2),e,dir,ln,ba,bk,+kb.toFixed(1),k0<0?null:P.slice(Math.max(0,k0-6),k1+7).filter((q,i,A)=>i%2===0||i===A.length-1).map(q=>[+q[0].toFixed(2),+q[1].toFixed(2)]),W&&W.b,W&&W.P.length])}}}
+ window.BCNT=CNT;return out.sort((a,b)=>b[0]-a[0])};
