@@ -170,7 +170,7 @@
       '    float frame = (1.0 - smoothstep(-aa, aa, dx - 0.08)) * (1.0 - smoothstep(-aa, aa, dyb - 0.08)) * (1.0 - smoothstep(-aa, aa, dyt - 0.08)) * show * (1.0 - inW) * house;',
       '    float sill = (1.0 - smoothstep(0.05 - aa, 0.05 + aa, abs(fy - y0 + 0.11))) * (1.0 - smoothstep(0.14 - aa, 0.14 + aa, dx)) * show * house;',
       '    float shop = 0.0;',
-      '    if (wt == 4.0 && fl < 0.5) { shop = 1.0; float sx = fract(uv.x / 4.5) * 4.5; inW = step(0.4 * 4.5 * 0.35, sx) * step(0.35, fy) * step(fy, 2.75) * step(3.1, vMat.y); frame = step(0.27, fy) * step(fy, 2.83) * step(0.55, sx) * (1.0 - inW) * step(3.1, vMat.y); sill = 0.0; }',
+      '    if (wt == 4.0 && fl < 0.5 && fl > -0.5) { shop = 1.0; float sx = fract(uv.x / 4.5) * 4.5; inW = step(0.4 * 4.5 * 0.35, sx) * step(0.35, fy) * step(fy, 2.75) * step(3.1, vMat.y); frame = step(0.27, fy) * step(fy, 2.83) * step(0.55, sx) * (1.0 - inW) * step(3.1, vMat.y); sill = 0.0; }',
       '    float h1 = fract(sin(cc * 12.9898 + fl * 78.233 + seed * 3.17) * 43758.5453);',
       '    float h2 = fract(sin(cc * 39.346 + fl * 11.135 + seed * 7.31) * 24634.6345);',
       '    if (wt == 1.0 && h1 < 0.4) { inW = 0.0; frame = 0.0; sill = 0.0; }',
@@ -404,7 +404,7 @@
     if (info.lamps.length) buildLamps(group, info.lamps);
     if (info.poles.length) buildPoles(group, info.poles);
     yield;
-    if (L === 2) { buildStops(group, ix, iz); buildFuel(group, ix, iz, info); }
+    if (L === 2) { buildStops(group, ix, iz); buildFuel(group, ix, iz, info); buildOdd(group, ix, iz, info); }
     group.userData = info;
     return group;
   }

@@ -475,6 +475,7 @@
     for (q = 0; q < others.length; q++) {
       o = others[q];
       if (o.i < 0) continue;
+      if (o.dbl) { o.slot = 0; blobAt(nb++, o.x, o.y, o.z, o.h, 2.7, 1.15); continue; }      /* n_weird.js draws this one */
       var tmz = typeMeshes[o.type], near = Math.hypot(o.x - camera.position.x, o.z - camera.position.z) < 75;
       if (near ? tmz.used >= tmz.max : tmz.usedF >= tmz.max) continue;
       o.bob += dt * (1 + o.v * 0.4);

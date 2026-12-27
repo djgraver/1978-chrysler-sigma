@@ -493,7 +493,7 @@
       return !onRoadArea(x, z, pad);
     }
     function put(kind, x, z, s, sink) {
-      if (inPad(x, z, 2) || (detail > 0 && onRoadArea(x, z, 1.5))) return;
+      if (inPad(x, z, 2) || (detail > 0 && (onRoadArea(x, z, 1.5) || !oddClear(x, z, jx, jz)))) return;
       var h = detail === 0 ? demH(x, z) : terrainH(x, z, 4);
       if (h < 0.5) return;
       L[kind].push(x, h - (sink || 0.25), z, s, hash(Math.round(x * 3), Math.round(z * 3), 1) * 6.283);

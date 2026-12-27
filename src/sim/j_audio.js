@@ -42,7 +42,7 @@
       try { ctx = new AC(); } catch (e) { return; }
       started = true;
       var nb = noiseBuf(ctx, 3);
-      N.master = ctx.createGain(); N.master.gain.value = 0.9; N.master.connect(ctx.destination);
+      N.master = ctx.createGain(); N.master.gain.value = 0.9; N.mute = ctx.createBiquadFilter(); N.mute.type = 'lowpass'; N.mute.frequency.value = 19000; N.mute.Q.value = 0.3; N.master.connect(N.mute); N.mute.connect(ctx.destination);
       /* engine (v9): a recorded-style loop instead of raw oscillators. One buffer holds eight engine cycles of a
          four-cylinder at 1,000 rpm: each firing is a short pressure pulse ringing through the exhaust (a few damped
          resonances) with a puff of noise, and each cylinder and cycle differs a little, as real ones do. The loop is
@@ -86,6 +86,7 @@
       N.rain = loopNoise(nb); N.rhp = ctx.createBiquadFilter(); N.rhp.type = 'highpass'; N.rhp.frequency.value = 2500; N.rag = ctx.createGain(); N.rag.gain.value = 0;
       N.rain.connect(N.rhp); N.rhp.connect(N.rag); N.rag.connect(N.master);
       N.nb = nb;
+      startStrange();
       [N.sq].forEach(function (o) { o.start(); });
     }
     function thump(strength) {
@@ -164,7 +165,56 @@
         if (nextBeat < ctx.currentTime + 0.2) { beat(nextBeat, heartVol); nextBeat += 60 / heartBpm * (1 + (Math.random() - 0.5) * 0.06 * (80 / heartBpm)); }
       }
       lastImpact = car.impact;
+      stepStrange(dt);
     }
+    /* ---------- v15: people humming, crickets, magpies, a telephone, and a bell ----------
+       Everybody near the car hums, each on one note of the chord the radio is playing (or of a slow chord of their own).
+       The crickets and the magpies are worked out once into two loops when the sound starts. */
+    var hum = [], humT = 0, humI = 0, ringO = null;
+    var HUMCH = [[50, 57, 62, 65, 69], [48, 55, 60, 64, 71], [53, 57, 60, 65, 72], [46, 53, 58, 62, 69]];
+    function mf(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+    function loopOf(secs, fill) { var b = ctx.createBuffer(1, Math.floor(ctx.sampleRate * secs), ctx.sampleRate); fill(b.getChannelData(0), ctx.sampleRate); var s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = b; s.loop = true; g.gain.value = 0; s.connect(g); g.connect(N.master); s.start(); return g; }
+    function startStrange() {
+      N.hum = ctx.createGain(); N.hum.gain.value = 1; var hl = ctx.createBiquadFilter(), hp = ctx.createBiquadFilter(); hl.type = 'lowpass'; hl.frequency.value = 520; hl.Q.value = 0.8; hp.type = 'peaking'; hp.frequency.value = 270; hp.Q.value = 2; hp.gain.value = 7;
+      var dl = ctx.createDelay(1), fb = ctx.createGain(), wet = ctx.createGain(); dl.delayTime.value = 0.31; fb.gain.value = 0.42; wet.gain.value = 0.4;
+      hl.connect(hp); hp.connect(N.hum); N.hum.connect(N.master); N.hum.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(wet); wet.connect(N.master);
+      for (var i = 0; i < 5; i++) {
+        var o = ctx.createOscillator(), o2 = ctx.createOscillator(), g = ctx.createGain(), v = ctx.createOscillator(), vg = ctx.createGain(); o.type = 'sawtooth'; o2.type = 'triangle'; o2.detune.value = 7; g.gain.value = 0; v.frequency.value = 4.6 + i * 0.27; vg.gain.value = 11; v.connect(vg); vg.connect(o.detune);
+        o.connect(g); o2.connect(g); g.connect(hl); o.start(); o2.start(); v.start(); hum.push({ o: o, o2: o2, g: g, v: 0 });
+      }
+      N.crick = loopOf(5.3, function (d, sr) { [[4310, 0.41, 0.0, 1], [4675, 0.57, 0.19, 0.6], [3980, 0.83, 0.4, 0.4]].forEach(function (c) { for (var t0 = c[2]; t0 < 5.0; t0 += c[1]) for (var p = 0; p < 3; p++) { var st = Math.floor((t0 + p * 0.036) * sr), n = Math.floor(0.024 * sr); for (var k = 0; k < n && st + k < d.length; k++) d[st + k] += 0.3 * c[3] * Math.sin(k / n * Math.PI) * Math.sin(2 * Math.PI * c[0] * k / sr); } }); });
+      /* a magpie's carol: short notes that slide and split in two */
+      N.birds = loopOf(23, function (d, sr) { var sd = 5; function r() { sd = (sd * 16807) % 2147483647; return sd / 2147483647; } var t = 0.6; while (t < 21) { var run = 3 + (r() * 5 | 0), lv = 0.12 + 0.2 * r(), base = 700 + 500 * r(); for (var n = 0; n < run && t < 22; n++) { var L = 0.07 + 0.2 * r(), f0 = base * (0.8 + 0.7 * r()), f1 = f0 * (0.75 + 0.6 * r()), N2 = Math.floor(L * sr), st = Math.floor(t * sr), ph = 0, ph2 = 0, sp = 1.21 + 0.3 * r(); for (var k = 0; k < N2; k++) { var x = k / N2, f = f0 + (f1 - f0) * x; ph += 2 * Math.PI * f / sr; ph2 += 2 * Math.PI * f * sp / sr; var e = Math.pow(Math.sin(x * Math.PI), 0.6) * lv; if (st + k < d.length) d[st + k] += e * (0.7 * Math.sin(ph + 0.6 * Math.sin(ph * 2)) + 0.3 * Math.sin(ph2)); } t += L * (0.85 + 0.4 * r()); } t += 1.2 + 4 * r(); } });
+    }
+    function stepStrange(dt) {
+      var night = LIT.uNight.value, town = clamp(coverAt(car.x, car.z) * 3, 0, 1), dry = 1 - W.rain, fr = PEDT.freeze > 0.5 ? 1 : 0, quiet = clamp(1 - Math.abs(car.vx) / 28, 0.15, 1);
+      set(N.crick.gain, on ? night * dry * (1 - 0.6 * town) * 0.055 * quiet * (1 - DECAY) * (1 - fr) : 0, fr ? 0.05 : 0.8);
+      set(N.birds.gain, on ? (1 - night) * dry * (1 - 0.55 * town) * 0.12 * quiet * Math.max(0, 1 - 1.6 * DECAY) * (1 - fr) : 0, fr ? 0.05 : 0.8);
+      humT -= dt; var ch = null;
+      if (humT <= 0) { humT = 0.25; var rc = Radio.chord && Radio.chord(); if (rc) ch = [rc[0], rc[2], rc[0] + 12, rc[1] + 12, rc[3] === undefined ? rc[2] + 12 : rc[3] + 12].map(function (m) { while (m > 73) m -= 12; while (m < 45) m += 12; return m; }); else { humI = Math.floor(simTime / 9) % HUMCH.length; ch = HUMCH[humI]; }
+        if (fr) ch = [50, 57, 62, 62, 69]; }
+      for (var i = 0; i < hum.length; i++) {
+        var H = hum[i], p = PEDT.choir[i], v = 0; if (p) { var d = Math.hypot(p.rx - car.x, p.rz - car.z); v = Math.pow(clamp(1 - d / 46, 0, 1), 1.6); }
+        if (ch) { set(H.o.frequency, mf(ch[i]), 0.09); set(H.o2.frequency, mf(ch[i]) * 0.5, 0.09); }
+        set(H.g.gain, on ? v * (0.05 + 0.09 * fr) * (1 - 0.7 * DECAY) : 0, 0.35);
+      }
+    }
+    /* the double ring of an Australian telephone, and the clunk of picking it up */
+    function phone(rings, vol) {
+      if (!ctx || !started) return;
+      if (!ringO) { ringO = ctx.createGain(); ringO.gain.value = 0; var am = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain(); am.gain.value = 0.5; lfo.type = 'square'; lfo.frequency.value = 23; lg.gain.value = 0.5; lfo.connect(lg); lg.connect(am.gain); lfo.start();
+        [[1370, 0.5], [1712, 0.4], [3230, 0.16], [4480, 0.08]].forEach(function (q) { var o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = q[0]; g.gain.value = q[1]; o.connect(g); g.connect(am); o.start(); }); am.connect(ringO); ringO.connect(N.master); }
+      set(ringO.gain, on && rings ? 0.16 * Math.pow(vol, 1.4) : 0, rings ? 0.008 : 0.07);
+    }
+    function click() { if (ctx && started && on) thump(0.6); }
+    /* one low bell, and the notes that hang over it */
+    function bell(kind) {
+      if (!ctx || !started || !on) return;
+      var t = ctx.currentTime + 0.02, root = [0, 38, 41, 36][kind || 1];
+      [[1, 0.2, 6], [2.0, 0.12, 5], [2.76, 0.07, 3.5], [4.07, 0.05, 2.6], [5.4, 0.03, 1.6]].forEach(function (q) { var o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = mf(root + 12) * q[0]; o.detune.value = (Math.random() - 0.5) * 9; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(q[1], t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + q[2]); o.connect(g); g.connect(N.mute); o.start(t); o.stop(t + q[2] + 0.1); });
+    }
+    var hushA = 0;
+    function hushTo(a) { if (!ctx || !started || Math.abs(a - hushA) < 0.004) return; hushA = a; set(N.mute.frequency, 19000 * Math.pow(0.05, a), 0.05); }
     /* v12: a page of the street directory turning: a short brush of filtered noise */
     function page() {
       if (!ctx || !N.nb || !on) return;
@@ -176,7 +226,7 @@
     }
     function toggle() { on = !on; if (on && !started) start(); if (ctx && on && ctx.state === 'suspended') ctx.resume(); if (N.master) set(N.master.gain, on ? 0.9 : 0, 0.05); return on; }
     function wake() { if (!started) start(); else if (ctx && ctx.state === 'suspended') ctx.resume(); }
-    return { start: start, update: update, toggle: toggle, wake: wake, page: page, isOn: function () { return on; },
+    return { phone: phone, click: click, bell: bell, hush: hushTo, start: start, update: update, toggle: toggle, wake: wake, page: page, isOn: function () { return on; },
              heart: function (bpm, v) { heartBpm = bpm; if (v !== undefined) heartVol = v; }, drone: drone,
              engineMute: function (m) { if (N.master) set(N.master.gain, on ? (m ? 0.35 : 0.9) : 0, 1.5); } };
   })();

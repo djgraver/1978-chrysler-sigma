@@ -198,12 +198,15 @@
   function freeDrive() {
     Q.mode = 'off'; Q.decayGoal = 0; $('quest').hidden = true; beacon.visible = false; ring.visible = false;
   }
+  /* v15: the radio is already on when you get in, the first time */
+  var radioWas = false;
+  function radioOn() { if (!radioWas && !Radio.isOn()) { try { Radio.toggle(); } catch (e) { } } radioWas = true; }
   function titleCard() {
     var s = loadSave();
     showScene({ head: STORY.title, sub: STORY.sub, paras: STORY.prologue, big: true,
-      btn: s ? 'Continue the story' : 'Begin', then: function () { beginStory(!!s); },
-      alt: s ? 'Start again' : 'Just drive', thenAlt: s ? function () { clearSave(); beginStory(false); } : freeDrive,
-      alt2: s ? 'Just drive' : null, thenAlt2: freeDrive });
+      btn: s ? 'Continue the story' : 'Begin', then: function () { radioOn(); beginStory(!!s); },
+      alt: s ? 'Start again' : 'Just drive', thenAlt: s ? function () { radioOn(); clearSave(); beginStory(false); } : function () { radioOn(); freeDrive(); },
+      alt2: s ? 'Just drive' : null, thenAlt2: function () { radioOn(); freeDrive(); } });
   }
 
   /* ---------- the ending ---------- */
@@ -277,6 +280,13 @@
     if (story) { clearSave(); beginStory(false); } else freeDrive();
   }
 
+  /* a line at the top of the screen: who it is from, and what it says */
+  var sayT = null, sayH = null;
+  function say(from, text, secs) {
+    var cap = $('caption'); cap.firstChild.textContent = from; $('capTxt').textContent = text;
+    clearTimeout(sayT); clearTimeout(sayH); cap.hidden = false; requestAnimationFrame(function () { cap.classList.add('on'); });
+    sayT = setTimeout(function () { cap.classList.remove('on'); sayH = setTimeout(function () { cap.hidden = true; }, 800); }, secs * 1000);
+  }
   /* ---------- every frame ---------- */
   var qDir = ['east', 'north-east', 'north', 'north-west', 'west', 'south-west', 'south', 'south-east'];
   function stepQuest(dt) {
@@ -294,10 +304,8 @@
     if (Q.mode === 'drive' || Q.mode === 'scene') {
       Q.radioT -= dt;
       if (Q.radioT < 0 && Q.mode === 'drive') {
-        var list = STORY.radio[Math.min(4, Q.ch)], cap = $('caption');
-        $('capTxt').textContent = list[Q.radioI % list.length]; Q.radioI++;
-        cap.hidden = false; requestAnimationFrame(function () { cap.classList.add('on'); });
-        setTimeout(function () { cap.classList.remove('on'); setTimeout(function () { cap.hidden = true; }, 800); }, 9000);
+        var list = STORY.radio[Math.min(4, Q.ch)];
+        say('From a radio somewhere', list[Q.radioI % list.length], 9); Q.radioI++;
         Q.radioT = 55 + Math.random() * 40;
       }
     }

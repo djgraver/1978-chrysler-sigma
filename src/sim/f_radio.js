@@ -6,13 +6,15 @@
      ========================================================== */
   var Radio = (function () {
     var STATIONS = [
+      { f: 88.3, name: 'Nobody, After Midnight', g: 'night' },
       { f: 89.7, name: 'Battery Point Lounge', g: 'lounge' },
       { f: 92.1, name: 'Derwent Disco', g: 'disco' },
       { f: 96.9, name: 'Mountain Soft Rock', g: 'soft' },
+      { f: 99.1, name: 'The Winding Hour', g: 'toy' },
       { f: 101.3, name: 'Sandy Bay Funk', g: 'funk' },
       { f: 105.7, name: 'Glam 105', g: 'glam' }
     ];
-    var dec = 0, ctx = null, master, music, radioIn, staticG, noiseBuf, on = false, freq = 96.9, vol = 0.55, song = null, current = null, timer = null, seed = (Math.random() * 1e6) | 0;
+    var wowG = null, warpA = 0, dec = 0, ctx = null, master, music, radioIn, staticG, noiseBuf, on = false, freq = 96.9, vol = 0.55, song = null, current = null, timer = null, seed = (Math.random() * 1e6) | 0;
     function rng(s) { return function () { s |= 0; s = s + 0x6D2B79F5 | 0; var t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
     function mtof(m) { return 440 * Math.pow(2, (m - 69) / 12); }
     function init() {
@@ -30,7 +32,12 @@
       sh.curve = curve;
       var comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 3.5;
       music = ctx.createGain(); music.gain.value = 0.32;
-      music.connect(hp); hp.connect(lp); lp.connect(mid); mid.connect(sh); sh.connect(comp); comp.connect(radioIn); radioIn.connect(master);
+      
+      /* v15: the tape it all comes off is old. It drifts a little all the time, and a lot when the town goes quiet; a short echo sits behind it. */
+      var wow = ctx.createDelay(0.2), w1 = ctx.createOscillator(), w2 = ctx.createOscillator(), g2 = ctx.createGain(); wow.delayTime.value = 0.03; wowG = ctx.createGain(); wowG.gain.value = 0.0011; w1.frequency.value = 0.55; w2.frequency.value = 5.1; g2.gain.value = 0.00006;
+      w1.connect(wowG); wowG.connect(wow.delayTime); w2.connect(g2); g2.connect(wow.delayTime); w1.start(); w2.start();
+      var ec = ctx.createDelay(1), ef = ctx.createGain(), ew = ctx.createGain(), el = ctx.createBiquadFilter(); ec.delayTime.value = 0.37; ef.gain.value = 0.3; ew.gain.value = 0.2; el.type = 'lowpass'; el.frequency.value = 1900;
+      music.connect(wow); wow.connect(hp); wow.connect(ec); ec.connect(el); el.connect(ef); ef.connect(ec); el.connect(ew); ew.connect(hp); hp.connect(lp); lp.connect(mid); mid.connect(sh); sh.connect(comp); comp.connect(radioIn); radioIn.connect(master);
       noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
       var d = noiseBuf.getChannelData(0); for (i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       var ns = ctx.createBufferSource(); ns.buffer = noiseBuf; ns.loop = true;
@@ -151,7 +158,11 @@
     }
     /* ---------- composition ---------- */
     var SCALES = { major: [0, 2, 4, 5, 7, 9, 11], dorian: [0, 2, 3, 5, 7, 9, 10], minor: [0, 2, 3, 5, 7, 8, 10], mixo: [0, 2, 4, 5, 7, 9, 10] };
+    /* a music box: a hard little note with a bright overtone */
+    function toybox(t, m, v) { [[1, 0.16, 0.9], [3.93, 0.05, 0.3], [8.1, 0.018, 0.12]].forEach(function (h) { var o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = mtof(m) * h[0]; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(h[1] * v, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + h[2]); o.connect(g); g.connect(music); o.start(t); o.stop(t + h[2] + 0.05); }); }
     var GENRES = {
+      night: { bpm: [56, 66], scales: ['dorian', 'major', 'minor'], prog: { verse: [[0, 0, 3, 3], [0, 5, 3, 1]], chorus: [[3, 1, 0, 0], [5, 3, 0, 4]], bridge: [[1, 1, 4, 4]] }, swing: 0.12 },
+      toy: { bpm: [100, 112], scales: ['major', 'minor'], prog: { verse: [[0, 0, 4, 4], [0, 3, 4, 0]], chorus: [[3, 0, 4, 0], [5, 2, 3, 4]], bridge: [[1, 4, 1, 4]] }, swing: 0 },
       disco: { bpm: [116, 124], scales: ['dorian', 'major', 'minor'], prog: { verse: [[0, 3], [0, 5, 1, 4]], chorus: [[5, 6, 0, 0], [3, 4, 2, 5]], bridge: [[3, 4, 3, 4]] }, swing: 0 },
       funk: { bpm: [96, 106], scales: ['dorian', 'mixo'], prog: { verse: [[0, 0, 0, 3], [0, 0]], chorus: [[3, 3, 0, 0], [3, 4, 0, 0]], bridge: [[5, 4, 3, 4]] }, swing: 0.08 },
       soft: { bpm: [74, 88], scales: ['major'], prog: { verse: [[0, 4, 5, 3], [0, 2, 3, 4], [5, 3, 0, 4]], chorus: [[3, 4, 0, 5], [3, 0, 4, 4]], bridge: [[5, 3, 4, 4]] }, swing: 0 },
@@ -171,7 +182,7 @@
       /* a two-bar melodic motif per section, reused and varied */
       this.motif = {};
       ['verse', 'chorus', 'bridge'].forEach(function (s) {
-        var on = [], dens = genre === 'soft' ? 0.28 : genre === 'lounge' ? 0.32 : 0.4, steps = [];
+        var on = [], dens = genre === 'night' ? 0.13 : genre === 'soft' ? 0.28 : genre === 'lounge' ? 0.32 : 0.4, steps = [];
         for (var k = 0; k < 32; k++) if ((k % 4 === 0 && R() < 0.7) || R() < dens * (k % 2 ? 0.55 : 1)) steps.push(k);
         var walk = 7 + ((R() * 5) | 0);
         steps.forEach(function () { walk += pick([-2, -1, -1, 0, 1, 1, 2, 3, -3]); walk = clamp(walk, 4, 14); on.push(walk); });
@@ -206,7 +217,9 @@
         if (s === 0 || s === 8 || s === 10) kick(t, 1); if (s % 2 === 0) hat(t, 0.5);
         if (s === 4 || s === 12) { snare(t, 1); if (full) clap(t, 0.8); }
       }
-      if (sec === 'intro' && bar.bi < 2 && g !== 'disco') return this.adv();
+      else if (g === 'night') { if (s === 0) kick(t, 0.32); if (s === 8 && bar.bi % 2) snare(t, 0.16, true); if (s % 4 === 2 && full) hat(t, 0.13); }
+      else if (g === 'toy') { if (beat) { var tk = noise(t, 0.03), tf = ctx.createBiquadFilter(), tg = ctx.createGain(); tf.type = 'bandpass'; tf.Q.value = 5; tf.frequency.value = s % 8 ? 2300 : 3100; tg.gain.setValueAtTime(0.4, t); tg.gain.exponentialRampToValueAtTime(0.001, t + 0.035); tk.connect(tf); tf.connect(tg); tg.connect(music); } }
+      if (sec === 'intro' && bar.bi < 2 && g !== 'disco' && g !== 'toy') return this.adv();
       /* bass */
       if (g === 'disco' && s % 2 === 0) bass(t, s % 4 === 0 ? lo : lo + 12, dur * 1.6, 'saw', 0.9);
       else if (g === 'funk' && [0, 3, 6, 8, 10, 13].indexOf(s) >= 0) bass(t, [lo, lo + 12, lo + 7, lo, lo + 10, lo + 12][[0, 3, 6, 8, 10, 13].indexOf(s)], dur * 1.4, 'slap', 1);
@@ -219,6 +232,11 @@
       if (g === 'soft') { if (s % 2 === 0) { var arp = ch.concat([ch[1] + 12]); epiano(t, [arp[this.arpI++ % 4] + 12], dur * 2, 0.9); } if (full && s === 0) strings(t, ch.slice(0, 3), dur * 15, 0.8); }
       if (g === 'lounge') { if (s === 3 || s === 10 || (s === 0 && R() < 0.3)) epiano(t, ch.map(function (n) { return n + 12; }), dur * 3, 0.9); }
       if (g === 'glam') { if (s % 2 === 0) guitar(t, lo + 12, full ? dur * 2 : dur * 0.9, 1, !full); if (bar.last && s === 12) organ(t, ch.slice(0, 3).map(function (n) { return n + 12; }), dur * 4, 0.8); }
+      if (g === 'night') {
+        if (s === 0) { bass(t, lo, dur * 13, 'round', 0.7); strings(t, ch.slice(0, 4), dur * 15.5, full ? 0.75 : 0.4); }
+        if (s === 0 || (s === 10 && R() < 0.5)) epiano(t, ch.map(function (n) { return n + 12; }), dur * 7, 0.8); if (s === 6 && R() < 0.4) epiano(t, [ch[3] + 24], dur * 6, 0.6);
+      }
+      if (g === 'toy') { if (s % 2 === 0) { var tb = ch.concat([ch[0] + 12]); toybox(t, tb[[0, 2, 1, 2, 4, 2, 1, 2][s / 2] % tb.length] + 24, s % 4 ? 0.55 : 0.8); } if (s === 0 && full) organ(t, ch.slice(0, 3), dur * 14, 0.4); if (s === 0 || s === 8) bass(t, s ? lo + 7 : lo, dur * 5, 'round', 0.55); }
       /* melody */
       if (sec !== 'intro' && sec !== 'outro') {
         var mo = this.motif[sec], ks = ((bar.bi % 2) * 16) + s, j = mo.steps.indexOf(ks);
@@ -228,7 +246,9 @@
           if (beat) { var best = m, bd = 99; ch.forEach(function (c) { for (var o = -2; o <= 3; o++) { var cand = c + 12 * o; if (Math.abs(cand - m) < bd) { bd = Math.abs(cand - m); best = cand; } } }); m = best; }
           var nx = mo.steps[j + 1] !== undefined ? mo.steps[j + 1] : 32, len = Math.min(nx - ks, 6) * dur;
           if (bar.last && bar.bi % 2 === 1 && j === mo.steps.length - 1) { m = this.root + 24; len = dur * 6; }
-          lead(t, m, len * 0.92, g === 'lounge' ? 'flute' : g === 'glam' ? 'saw' : g === 'disco' ? 'square' : 'saw', g === 'soft' ? 0.9 : 1);
+          if (g === 'toy') { toybox(t, m + 24, 1.1); if (full) toybox(t + dur * 0.5, m + 12, 0.5); }
+          else if (g === 'night') { if (R() < 0.6) lead(t, m, len * 1.4, 'flute', 0.6); }
+          else lead(t, m, len * 0.92, g === 'lounge' ? 'flute' : g === 'glam' ? 'saw' : g === 'disco' ? 'square' : 'saw', g === 'soft' ? 0.9 : 1);
         }
       }
       return this.adv();
@@ -295,6 +315,9 @@
       label: function () { updateLabel(0); },
       decay: function (v) { if (Math.abs(v - dec) > 0.001) { dec = v; tuneUpdate(); } },
       isOn: function () { return on; },
+      /* the chord that is playing, for people to hum; and how far the tape has slipped */
+      chord: function () { if (!on || !song || !current || dec > 0.85) return null; var b = song.bars[Math.floor(Math.max(0, song.step - 1) / 16)]; return b ? song.chord(b.deg, 4) : null; },
+      warp: function (a) { if (!wowG || Math.abs(a - warpA) < 0.004) return; warpA = a; wowG.gain.setTargetAtTime(0.0011 + 0.011 * a, ctx.currentTime, 0.25); },
       /* where the song is, in beats, for people to walk to */
       beat: function () { return on && song && current && dec < 0.85 ? { bpm: song.bpm, beats: beatN + (ctx.currentTime - beatT) / beatS } : null; }
     };

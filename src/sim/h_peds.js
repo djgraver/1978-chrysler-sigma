@@ -101,7 +101,7 @@
     ball(1, 0.082, 0.17, 0.106, 4, 5, WEAR.longHair, -0.045, 1.6, 0, function (v) { if (v.y < -0.05) { v.z *= 1.12; v.x -= 0.012; } if (v.x > 0.02) v.x = 0.02 + (v.x - 0.02) * 0.6; });
     [-1, 1].forEach(function (s) { ball(1, 0.05, 0.12, 0.026, 4, 5, WEAR.longHair, 0.012, 1.63, s * 0.09); });
     ball(1, 0.15, 0.155, 0.155, 4, 5, WEAR.afro, -0.028, 1.725, 0, function (v) { if (v.x > 0.07 && v.y < 0.02) v.x = 0.07; });
-    ball(1, 0.04, 0.026, 0.078, 4, 5, WEAR.fringe, 0.078, 1.733, 0);
+    ball(1, 0.034, 0.03, 0.074, 4, 5, WEAR.fringe, 0.07, 1.73, 0);
     loft([[1.735, 0.165, 0.15, 0.004], [1.748, 0.168, 0.152, 0.004], [1.75, 0.112, 0.098], [1.8, 0.106, 0.092], [1.85, 0.094, 0.076], [1.856, 0.05, 0.03]], 7, 5, WEAR.hat);
     if (fine) loft([[1.752, 0.115, 0.101], [1.778, 0.111, 0.097]], 8, 5, WEAR.hat, 1, true);
     ball(1, 0.112, 0.12, 0.096, 5, 5, WEAR.beanie, -0.006, 1.712, 0, function (v) { if (v.y < 0) v.y *= 0.15; });
@@ -238,7 +238,7 @@
       '  diffuseColor.rgb = c * (1.0 - 0.12 * uWet); }'
     ].join('\n'),
     rough: 'roughnessFactor = mix(roughnessFactor, 0.18, shineP); metalnessFactor = floor(vK.x + 0.5) == 6.0 ? 0.9 : 0.0;',
-    post: 'gl_FragColor.rgb += eyeM * vec3(1.0, 0.72, 0.36) * 1.4 * uNight;'
+    post: 'gl_FragColor.rgb += diffuseColor.rgb * vec3(0.05, 0.045, 0.06) * uNight; gl_FragColor.rgb += eyeM * vec3(1.0, 0.72, 0.36) * 1.4 * uNight;'
   });
   function pedShader(sh) {
     sh.vertexShader = sh.vertexShader

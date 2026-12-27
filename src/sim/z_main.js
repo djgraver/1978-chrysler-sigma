@@ -97,6 +97,7 @@
   var camPos = new THREE.Vector3(), look = new THREE.Vector3();
   function stepCamera(dt) {
     if (DBG.cam) { var D = DBG.cam; camera.position.set(D[0], D[1], D[2]); camera.up.set(0, 1, 0); camera.lookAt(D[3], D[4], D[5]); return; }
+    if (camMode === 2) { roadsideCam(dt); return; }
     if (camMode === 1) {
       carG.updateMatrixWorld();
       camPos.set(0.02, 1.2, 0.36).applyMatrix4(carG.matrixWorld);
@@ -148,15 +149,44 @@
     }
     return best;
   }
+  /* v15: the roadside camera. Somebody with a long lens is always waiting a little further up the road. */
+  var film2 = { on: false, x: 0, y: 0, z: 0, t: 0, len: 0, tight: 1, block: 0, last: 1e9, sx: 0, sz: 0 };
+  function pickShot() {
+    var fx = Math.cos(car.h), fz = -Math.sin(car.h), v = Math.abs(car.vx), slow = v < 2, best = null;
+    for (var q = 0; q < 14 && !best; q++) {
+      var a = Math.random() * Math.PI * 2, d = slow ? 7 + Math.random() * 16 : 16 + v * (1.4 + Math.random() * 2.2) + q * 2, x = car.x + (slow ? Math.cos(a) * d : fx * d), z = car.z + (slow ? Math.sin(a) * d : fz * d);
+      var rp = nearestRoadPoint(x, z, 40, 9); if (!rp) continue;
+      var sd = Math.random() < 0.5 ? 1 : -1, F = frameAt(rp, x - fz * 9 * sd, z + fx * 9 * sd), off = F.hw + 0.3 + Math.random() * 2.2;
+      var px = F.jx + F.nx * off, pz = F.jz + F.nz * off, gy = groundTop(px, pz); if (onDeck(F.jx, F.jz, 1)) gy = Math.max(gy, F.h);
+      var py = gy + (Math.random() < 0.28 ? 5 + Math.random() * 5 : 0.45 + Math.random() * 1.7);
+      if (camBlock(vtmp.set(px, py, pz), look.set(car.x, car.y + 1, car.z)) < 0.99) continue;
+      best = [px, py, pz];
+    }
+    if (!best) best = [car.x - fx * 11 + fz * 3, Math.max(car.y, terrainH(car.x - fx * 11, car.z - fz * 11, 4)) + 3.2, car.z - fz * 11 - fx * 3];
+    film2.x = best[0]; film2.y = best[1]; film2.z = best[2]; film2.t = 0; film2.len = 9 + Math.random() * 7; film2.tight = 0.75 + Math.random() * 1.5; film2.block = 0; film2.last = 1e9; film2.sx = film2.sz = 0; film2.on = true;
+  }
+  function roadsideCam(dt) {
+    var F = film2, d = Math.hypot(car.x - F.x, car.y - F.y, car.z - F.z); F.t += dt;
+    var going = d > F.last + 0.001; F.last = d;
+    if (F.on && camBlock(vtmp.set(F.x, F.y, F.z), look.set(car.x, car.y + 1, car.z)) < 0.985) F.block += dt; else F.block = Math.max(0, F.block - dt);
+    if (!F.on || d > 130 || (going && d > 42 && F.t > 2) || F.block > 0.9 || (F.t > F.len && (going || Math.abs(car.vx) < 2))) { pickShot(); d = Math.hypot(car.x - F.x, car.y - F.y, car.z - F.z); }
+    /* a hand on the camera, a little late */
+    var lead2 = Math.min(1, dt * 7); if (F.t < dt * 2 || !F.sx) { F.sx = car.x; F.sz = car.z; } F.sx += (car.x + Math.cos(car.h) * car.v * 0.12 - F.sx) * lead2; F.sz += (car.z - Math.sin(car.h) * car.v * 0.12 - F.sz) * lead2;
+    camera.position.set(F.x, F.y, F.z); look.set(F.sx + Math.sin(simTime * 0.9) * 0.05, car.y + 0.8 + Math.sin(simTime * 1.3) * 0.04, F.sz + Math.cos(simTime * 0.7) * 0.05); camera.up.set(0, 1, 0); camera.lookAt(look);
+    camera.fov = clamp(2 * Math.atan(4.4 * F.tight * (1 - 0.018 * F.t) / Math.max(d, 1)) * 57.3, 5, 62); camera.updateProjectionMatrix();
+    glowMat.uniforms.uScale.value = 400 * 0.52 / Math.tan(camera.fov / 114.6);
+  }
   function setCam(m) {
-    camMode = m; orbit.yaw = 0; orbit.pitch = 0;
-    camera.near = m ? 0.12 : 0.3; camera.fov = m ? 68 : 55; camera.updateProjectionMatrix();
-    $('camBtn').textContent = m ? 'Chase view' : 'Driver view';
+    camMode = m; orbit.yaw = 0; orbit.pitch = 0; film2.on = false; glowMat.uniforms.uScale.value = 400;
+    camera.near = m === 1 ? 0.12 : 0.3; camera.fov = m === 1 ? 68 : 55; camera.updateProjectionMatrix();
+    document.body.classList.toggle('roadside', m === 2);
+    $('camBtn').textContent = ['Driver view', 'Roadside view', 'Chase view'][m];
   }
   window.addEventListener('keydown', function (ev) {
     if (ev.target && /SELECT|INPUT|TEXTAREA/.test(ev.target.tagName)) return;
     keys[ev.code] = true;
-    if (ev.code === 'KeyC') setCam(camMode ? 0 : 1);
+    if (ev.code === 'KeyC') setCam((camMode + 1) % 3);
+    if (ev.code === 'KeyH') document.body.classList.toggle('clean');
     MapBook.key(ev.code);
     if (ev.code === 'KeyR') placeOnRoad(car.x, car.z);
     if (ev.code === 'KeyM') Radio.toggle();
@@ -196,7 +226,7 @@
     el.addEventListener('pointercancel', set(0)); el.addEventListener('pointerleave', set(0));
     el.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
   });
-  $('camBtn').addEventListener('click', function () { setCam(camMode ? 0 : 1); canvas.focus({ preventScroll: true }); });
+  $('camBtn').addEventListener('click', function () { setCam((camMode + 1) % 3); canvas.focus({ preventScroll: true }); });
   $('resetBtn').addEventListener('click', function () { placeOnRoad(car.x, car.z); canvas.focus({ preventScroll: true }); });
   var LAT0 = -42.8826, LON0 = 147.3290, KN = 6371000 * Math.PI / 180, KX = KN * Math.cos(LAT0 * Math.PI / 180);
   var PLACES = [['Hobart city centre', -42.8826, 147.3290], ['Battery Point', -42.8895, 147.3330], ['Salamanca Place', -42.8868, 147.3315], ['Tasman Bridge', -42.8672, 147.3395],
@@ -311,6 +341,10 @@
     gg.fillText(car.v < -0.2 ? 'R' : String(car.gear), w - r - 2, h / 2 + r * 0.7);
   }
   window.addEventListener('resize', function () { GD = 0; });
+  /* v15: a quieter screen. With a mouse, the buttons and the list of keys fade while you drive and come back when the mouse moves. */
+  var quietT = null;
+  function wakeHud() { document.body.classList.remove('quiet'); clearTimeout(quietT); quietT = setTimeout(function () { if (Math.abs(car.vx) > 1 && $('envPanel').hidden && $('radioPanel').hidden && $('optPanel').hidden) document.body.classList.add('quiet'); else wakeHud(); }, 7000); }
+  window.addEventListener('pointermove', wakeHud); window.addEventListener('pointerdown', wakeHud); wakeHud();
 
   var mm = $('map'), mg = mm.getContext('2d'), MMS = 150, MMR = 320;
   function sizeMap() { MMS = mm.clientWidth || 150; var d = Math.min(2, window.devicePixelRatio || 1); mm.width = MMS * d; mm.height = MMS * d; mg.setTransform(d, 0, 0, d, 0, 0); }
@@ -393,6 +427,7 @@
     stepFuel(dt);
     stepTraffic(dt);
     stepPeds(dt);
+    stepWeird(dt);
     finishBlobs();
     Sound.update(dt);
     MapBook.update(dt);
@@ -484,7 +519,7 @@
     codeAt: codeAt, surfTile: surfTile, onDeck: onDeck, groundTop: groundTop, field: function (x, z, d) { roadField(x, z, +d || 0); return Object.assign({}, FL); }, pointOn: pointOn, ETR: function () { return ETR; }, cam: camera,
     sat: satBoxes, simTraffic: function (n, dt) { for (var k = 0; k < n; k++) { simTime += dt; updateSignals(simTime); stepTraffic(dt); } },
     trafficOverlaps: function () { var n = 0, list = []; for (var a = 0; a < others.length; a++) for (var b = a + 1; b < others.length; b++) { var A = others[a], B = others[b]; if (A.i < 0 || B.i < 0 || Math.abs(A.x - B.x) > 14 || Math.abs(A.z - B.z) > 14 || Math.abs(A.y - B.y) > 3.5) continue; var TA = TYPES[A.type], TB = TYPES[B.type]; var r = satBoxes(A.x, A.z, A.h, TA.L / 2, TA.W / 2, B.x, B.z, B.h, TB.L / 2, TB.W / 2); if (r && r[0] > 0.05) { n++; if (list.length < 6) list.push([Math.round(A.x), Math.round(A.z), +r[0].toFixed(2), A.e, B.e]); } } return { n: n, list: list, active: others.filter(function (o) { return o.i >= 0; }).length, moving: others.filter(function (o) { return o.i >= 0 && o.v > 1; }).length }; },
-    sound: Sound, bld: function () { return BLD; }, onRoadArea: onRoadArea, onCw: onCarriageway,
+    sound: Sound, weird: WEIRD, hush: hush, giants: GIANTS, setCam: setCam, dogs: function () { return WEIRD.dog; }, oddAt: oddAt, lines: LINES, bld: function () { return BLD; }, onRoadArea: onRoadArea, onCw: onCarriageway,
     tH: function (x, z, c) { return padAdjust(x, z, terrainH(x, z, c)); },
     stats: function () { return { edges: NE, points: PX ? PX.length : 0, buildings: BLD ? BLD.N : 0, signals: SIGS.length, chunks: chunks.size, queue: queue.length, calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; } };
 
