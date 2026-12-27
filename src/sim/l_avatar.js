@@ -38,7 +38,7 @@
     /* ---- legs: thighs along the seat, shins down to the pedals, flared at the hem ---- */
     var hipL = new THREE.Vector3(0.02, 0.62, Z - 0.1), hipR = new THREE.Vector3(0.02, 0.62, Z + 0.1);
     var kneeL = new THREE.Vector3(0.33, 0.7, Z - 0.11), kneeR = new THREE.Vector3(0.33, 0.7, Z + 0.12);
-    var footL = new THREE.Vector3(0.6, 0.32, Z - 0.12), footR = new THREE.Vector3(0.63, 0.33, Z + 0.13);
+    var footL = new THREE.Vector3(0.6, 0.485, Z - 0.12), footR = new THREE.Vector3(0.63, 0.49, Z + 0.13);      /* v15: on the pedals, above the floor; the shoes used to hang out under the car */
     [[hipL, kneeL, footL], [hipR, kneeR, footR]].forEach(function (l) {
       span(limb(0.088, 0.066, mPants, null, 8), l[0], l[1]);
       joint(0.064, mPants).position.copy(l[1]);
@@ -51,7 +51,7 @@
         if (v.x > 0.07) { var t = (v.x - 0.07) / 0.07; v.z *= 1 - 0.35 * t * t; v.y -= 0.015 * t * (v.y > 0 ? 1 : 0); }
         if (v.y < 0) v.y -= 0.012;
       });
-      var sh = mesh(sg, mShoe); sh.position.copy(b).add(new THREE.Vector3(0.08, -0.05, 0)); sh.rotation.z = -0.35;
+      var sh = mesh(sg, mShoe); sh.position.copy(b).add(new THREE.Vector3(0.07, -0.02, 0)); sh.rotation.z = 0.4;
     });
     /* hips and seat */
     var pel = sculpt(new THREE.BoxGeometry(0.3, 0.18, 0.37, 2, 2, 2), function (v) { var r = Math.abs(v.z) / 0.185; v.x *= 1 - 0.12 * r * r; if (v.y < 0) v.z *= 0.95; });
