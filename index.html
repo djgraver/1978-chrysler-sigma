@@ -147,8 +147,11 @@
   .placecard.on { opacity: 1; transform: translate(-50%, 0); }
   .placecard b { display: block; font: 600 clamp(34px, 7.4vw, 92px)/1.02 var(--display); letter-spacing: 0.015em; color: #f8e8c4; text-shadow: 0 0.035em 0 #e9a93a, 0 0.07em 0 #dc6a1e, 0 0.105em 0 #a13417, 0 0.14em 0 #571b12, 0 0.2em 0.5em rgba(20, 8, 4, 0.45); }
   .placecard i { display: block; margin-top: 0.75em; font: italic 400 clamp(16px, 1.9vw, 24px)/1.3 'EB Garamond', Georgia, serif; color: #f8e8c4; text-shadow: 0 1px 10px rgba(20, 8, 4, 0.85), 0 0 3px rgba(20, 8, 4, 0.7); }
+  @media (max-width: 600px) { .placecard { bottom: auto; top: 38vh; } }
+  @media (max-height: 560px) { .placecard { bottom: auto; top: 15vh; } .placecard b { font-size: clamp(30px, 5vw, 48px); } }
+  @media (pointer: coarse) and (max-height: 480px) { #map { width: 84px !important; height: 84px !important; } }
   .hud.tr .row, .hud.tr #places, .help { transition: opacity 1.2s; }
-  @media (hover: hover) and (pointer: fine) { body.quiet .hud.tr .row, body.quiet .hud.tr #places { opacity: 0.12; } body.quiet .help { opacity: 0; } }
+  @media (hover: hover) and (pointer: fine) { body.quiet .hud.tr .row:not(:focus-within), body.quiet .hud.tr #places:not(:focus) { opacity: 0.12; } body.quiet .help { opacity: 0; } }
   body.clean .hud, body.clean .gaugebox, body.clean .placecard { opacity: 0 !important; pointer-events: none !important; }
   .hud, .gaugebox { transition: opacity 0.8s; }
   .stage::before, .stage::after { content: ''; position: absolute; left: 0; right: 0; height: 0; background: #0b0805; z-index: 1; transition: height 1.2s ease; } .stage::before { top: 0; } .stage::after { bottom: 0; }
@@ -8547,10 +8550,10 @@
       if (Math.hypot(F.jx - VX[EA[F.e]], F.jz - VZ[EA[F.e]]) < VTRIM[EA[F.e]] + 6 || Math.hypot(F.jx - VX[EB[F.e]], F.jz - VZ[EB[F.e]]) < VTRIM[EB[F.e]] + 6) continue;
       var off = F.hw + (box ? 0.62 : 1.6 + rad + 5 * hash(ix, iz, salt + q + 40)), px = F.jx + F.nx * off, pz = F.jz + F.nz * off;
       if (px < x0 + 4 || px > x0 + 252 || pz < z0 + 4 || pz > z0 + 252 || inPad(px, pz, 4)) continue;
-      var bad = onDeck(px, pz, 1), y = groundTop(px, pz), lo = y, hi = y;
+      var bad = onDeck(px, pz, 1), y = groundTop(px, pz), lo = y, hi = y, ring8 = [];
       for (var a = 0; a < 8 && !bad; a++) {
         var qx = px + Math.cos(a * 0.7854) * rad, qz = pz + Math.sin(a * 0.7854) * rad, gy;
-        if (codeAt(qx, qz) === ROAD || (!box && codeAt(qx, qz) !== LAND)) bad = true; else { gy = groundTop(qx, qz); lo = Math.min(lo, gy); hi = Math.max(hi, gy); }
+        if (codeAt(qx, qz) === ROAD || (!box && codeAt(qx, qz) !== LAND)) bad = true; else { gy = groundTop(qx, qz); ring8.push(gy); lo = Math.min(lo, gy); hi = Math.max(hi, gy); }
       }
       if (bad || hi - lo > (box ? 0.35 : 0.22 * rad) || y < 0.8) continue;
       if (!col) col = tileColliders(ix, iz);
@@ -8562,7 +8565,7 @@
       }
       if (bad) continue;
       /* its front faces the road */
-      return { x: px, z: pz, y: box ? hi : lo + (hi - lo) * 0.3, th: Math.atan2(-F.tz, F.tx), nx: F.nx, nz: F.nz, jx: F.jx, jz: F.jz };
+      return { x: px, z: pz, y: box ? hi : lo + (hi - lo) * 0.3, y0: y, sx: (ring8[0] - ring8[4]) / (2 * rad), sz: (ring8[2] - ring8[6]) / (2 * rad), th: Math.atan2(-F.tz, F.tx), nx: F.nx, nz: F.nz, jx: F.jx, jz: F.jz };
     }
     return null;
   }
@@ -8580,6 +8583,8 @@
   function buildOdd(group, ix, iz, info) {
     oddAt(ix, iz).forEach(function (o) {
       var K = new Kit(), Gk = new Kit(), base = new THREE.Matrix4().makeRotationY(o.th + (o.kind === 0 ? 2.0 : 0)).setPosition(o.x, o.y, o.z), c = OC;
+      /* furniture leans with the ground it stands on */
+      if ([0, 3, 5, 7, 8, 9].indexOf(o.kind) >= 0) base = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-o.sx, 1, -o.sz).normalize())).multiply(new THREE.Matrix4().makeRotationY(o.th + (o.kind === 0 ? 2.0 : 0))).setPosition(o.x, o.y0 + 0.02, o.z);
       /* u along the road, y up, w away from it */
       function M(u, y, w, ry, rx, rz) { var m = new THREE.Matrix4().makeTranslation(u, y, w); if (ry) m.multiply(new THREE.Matrix4().makeRotationY(ry)); if (rx) m.multiply(new THREE.Matrix4().makeRotationX(rx)); if (rz) m.multiply(new THREE.Matrix4().makeRotationZ(rz)); return m.premultiply(base); }
       function cyl(r1, r2, h, n, col, m, kit) { (kit || K).add(new THREE.CylinderGeometry(r1, r2, h, n || 10), col, m); }

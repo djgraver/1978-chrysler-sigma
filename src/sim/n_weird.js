@@ -73,10 +73,10 @@
       if (Math.hypot(F.jx - VX[EA[F.e]], F.jz - VZ[EA[F.e]]) < VTRIM[EA[F.e]] + 6 || Math.hypot(F.jx - VX[EB[F.e]], F.jz - VZ[EB[F.e]]) < VTRIM[EB[F.e]] + 6) continue;
       var off = F.hw + (box ? 0.62 : 1.6 + rad + 5 * hash(ix, iz, salt + q + 40)), px = F.jx + F.nx * off, pz = F.jz + F.nz * off;
       if (px < x0 + 4 || px > x0 + 252 || pz < z0 + 4 || pz > z0 + 252 || inPad(px, pz, 4)) continue;
-      var bad = onDeck(px, pz, 1), y = groundTop(px, pz), lo = y, hi = y;
+      var bad = onDeck(px, pz, 1), y = groundTop(px, pz), lo = y, hi = y, ring8 = [];
       for (var a = 0; a < 8 && !bad; a++) {
         var qx = px + Math.cos(a * 0.7854) * rad, qz = pz + Math.sin(a * 0.7854) * rad, gy;
-        if (codeAt(qx, qz) === ROAD || (!box && codeAt(qx, qz) !== LAND)) bad = true; else { gy = groundTop(qx, qz); lo = Math.min(lo, gy); hi = Math.max(hi, gy); }
+        if (codeAt(qx, qz) === ROAD || (!box && codeAt(qx, qz) !== LAND)) bad = true; else { gy = groundTop(qx, qz); ring8.push(gy); lo = Math.min(lo, gy); hi = Math.max(hi, gy); }
       }
       if (bad || hi - lo > (box ? 0.35 : 0.22 * rad) || y < 0.8) continue;
       if (!col) col = tileColliders(ix, iz);
@@ -88,7 +88,7 @@
       }
       if (bad) continue;
       /* its front faces the road */
-      return { x: px, z: pz, y: box ? hi : lo + (hi - lo) * 0.3, th: Math.atan2(-F.tz, F.tx), nx: F.nx, nz: F.nz, jx: F.jx, jz: F.jz };
+      return { x: px, z: pz, y: box ? hi : lo + (hi - lo) * 0.3, y0: y, sx: (ring8[0] - ring8[4]) / (2 * rad), sz: (ring8[2] - ring8[6]) / (2 * rad), th: Math.atan2(-F.tz, F.tx), nx: F.nx, nz: F.nz, jx: F.jx, jz: F.jz };
     }
     return null;
   }
@@ -106,6 +106,8 @@
   function buildOdd(group, ix, iz, info) {
     oddAt(ix, iz).forEach(function (o) {
       var K = new Kit(), Gk = new Kit(), base = new THREE.Matrix4().makeRotationY(o.th + (o.kind === 0 ? 2.0 : 0)).setPosition(o.x, o.y, o.z), c = OC;
+      /* furniture leans with the ground it stands on */
+      if ([0, 3, 5, 7, 8, 9].indexOf(o.kind) >= 0) base = new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-o.sx, 1, -o.sz).normalize())).multiply(new THREE.Matrix4().makeRotationY(o.th + (o.kind === 0 ? 2.0 : 0))).setPosition(o.x, o.y0 + 0.02, o.z);
       /* u along the road, y up, w away from it */
       function M(u, y, w, ry, rx, rz) { var m = new THREE.Matrix4().makeTranslation(u, y, w); if (ry) m.multiply(new THREE.Matrix4().makeRotationY(ry)); if (rx) m.multiply(new THREE.Matrix4().makeRotationX(rx)); if (rz) m.multiply(new THREE.Matrix4().makeRotationZ(rz)); return m.premultiply(base); }
       function cyl(r1, r2, h, n, col, m, kit) { (kit || K).add(new THREE.CylinderGeometry(r1, r2, h, n || 10), col, m); }
