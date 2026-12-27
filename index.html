@@ -2430,11 +2430,38 @@
     'float surfH(float m, vec2 p){',
     '  if (m == 1.0) return hBrick(p); if (m == 2.0) return hBoard(p); if (m == 3.0) return hBlock(p); if (m == 10.0 || m == 20.0 || m == 9.0) return hIron(p);',
     '  if (m == 21.0) return hTile(p); if (m == 23.0) return hSlate(p); if (m == 12.0) return hPanel(p); if (m == 8.0) return hPaling(p); return 0.5; }'
+  ].join('\n') + [
+    '',
+    '/* v15: every television in town shows the same programme, so they all flicker together */',
+    'float tele(){ float a = floor(uTime * 1.3), b = floor(uTime * 9.0); return 0.3 + 0.55 * dh1(vec2(a, 3.0)) + 0.15 * dh1(vec2(b, 5.0)); }',
+    '/* what stands in a shop window, seen a little way in. q is metres across the bay and up from the sill; id picks the shop. */',
+    'vec3 shopIn(vec2 q, float id, out float glow){',
+    '  float k = floor(fract(id * 7.31) * 7.99), w = fract(id * 23.7); vec3 wall = w < 0.2 ? vec3(0.5, 0.2, 0.06) : w < 0.4 ? vec3(0.42, 0.33, 0.1) : w < 0.6 ? vec3(0.12, 0.24, 0.2) : w < 0.8 ? vec3(0.4, 0.13, 0.14) : vec3(0.45, 0.4, 0.3);',
+    '  vec3 c = wall * (0.75 + 0.25 * q.y / 2.4); glow = 1.0; float n = fract(id * 91.3);',
+    '  if (q.x < 0.45 || q.x > 4.55) c *= 0.45;',
+    '  if (q.y < 0.12) c = vec3(0.16, 0.1, 0.06);',
+    '  if (k < 2.0) {            /* dummies in this year\'s clothes */',
+    '    float cx = floor(q.x / 1.05); vec2 f = vec2(q.x - (cx + 0.5) * 1.05, q.y); float hs = fract(sin(cx * 17.1 + id * 50.0) * 917.0); vec3 dress = hs < 0.3 ? vec3(0.7, 0.28, 0.05) : hs < 0.55 ? vec3(0.62, 0.5, 0.16) : hs < 0.8 ? vec3(0.16, 0.3, 0.33) : vec3(0.6, 0.53, 0.42);',
+    '    float hw = f.y < 0.95 ? 0.13 + 0.1 * (0.95 - f.y) : f.y < 1.5 ? 0.13 + 0.09 * (f.y - 0.95) : 0.0; if (abs(f.x) < hw && f.y > 0.12) c = dress * (0.7 + 0.5 * step(0.5, fract(f.y * (3.0 + 5.0 * hs)))); if (length(vec2(f.x, (f.y - 1.72) * 0.8)) < 0.095 || (abs(f.x) < 0.035 && f.y > 1.45 && f.y < 1.7)) c = vec3(0.62, 0.5, 0.4);',
+    '  } else if (k < 3.0) {     /* television sets */',
+    '    vec2 g = vec2(q.x / 0.82, (q.y - 0.12) / 0.66), i = floor(g), f = fract(g) - 0.5; c = vec3(0.2, 0.1, 0.045); vec2 sf = abs(f - vec2(-0.1, 0.0)); if (max(sf.x - 0.3, sf.y - 0.36) < 0.0) { float t = tele(); c = mix(vec3(0.25, 0.4, 0.75), vec3(0.6, 0.75, 0.9), t) * (0.35 + 1.1 * t) * (0.8 + 0.2 * sin(q.y * 190.0)); if (length(vec2(f.x + 0.1, f.y + 0.05)) < 0.13) c *= 0.3; glow = 2.0; }',
+    '  } else if (k < 4.0) {     /* lamps */',
+    '    float cx = floor(q.x / 0.8); vec2 f = vec2(q.x - (cx + 0.5) * 0.8, q.y - 1.25 - 0.55 * fract(sin(cx * 7.7 + id) * 31.0)); float d = length(f * vec2(1.0, 1.25)); c = mix(c * 0.6, vec3(1.0, 0.5, 0.14) * 1.25, smoothstep(0.23, 0.19, d)); c += vec3(1.0, 0.45, 0.12) * 0.12 / (d * d * 9.0 + 0.4); if (abs(f.x) < 0.012 && f.y > 0.0) c = vec3(0.04);',
+    '  } else if (k < 5.0) {     /* a pyramid of tins, all the same */',
+    '    float row = floor((q.y - 0.12) / 0.2), cc = floor(q.x / 0.17 + 0.5 * mod(row, 2.0)); vec2 f = vec2(fract(q.x / 0.17 + 0.5 * mod(row, 2.0)), fract((q.y - 0.12) / 0.2)); if (abs(q.x - 2.5) < 1.6 - row * 0.17 && q.y > 0.12) c = (f.y > 0.3 && f.y < 0.75 ? vec3(0.72, 0.62, 0.4) : vec3(0.6, 0.12, 0.05)) * (0.55 + 0.6 * sin(f.x * 3.1416));',
+    '  } else if (k < 6.0) {     /* clocks, stopped together */',
+    '    vec2 g = vec2(q.x / 0.6, q.y / 0.6), i = floor(g), f = fract(g) - 0.5; float d = length(f), th = atan(f.x, f.y); if (d < 0.38 && q.y > 0.6) { c = d > 0.33 ? vec3(0.35, 0.2, 0.08) : vec3(0.8, 0.76, 0.62); if (d < 0.3 && abs(f.x * cos(2.2) - f.y * sin(2.2)) < 0.022 && dot(f, vec2(sin(2.2), cos(2.2))) > 0.0) c = vec3(0.05); if (d < 0.2 && abs(f.x * cos(4.0) - f.y * sin(4.0)) < 0.028 && dot(f, vec2(sin(4.0), cos(4.0))) > 0.0) c = vec3(0.05); }',
+    '  } else if (k < 7.0) {     /* one chair, and wallpaper */',
+    '    vec2 g = q / 0.5; g.x += 0.5 * mod(floor(g.y), 2.0); float d = length(fract(g) - 0.5); c = mix(vec3(0.5, 0.26, 0.07), vec3(0.62, 0.45, 0.16), step(d, 0.42)); c = mix(c, vec3(0.3, 0.12, 0.04), step(d, 0.24)); if (q.y < 0.12) c = vec3(0.2, 0.08, 0.05);',
+    '    vec2 h = q - vec2(1.5 + 2.0 * n, 0.12); if ((abs(h.x) < 0.24 && abs(h.y - 0.45) < 0.05) || (abs(h.x + 0.22) < 0.03 && h.y > 0.0 && h.y < 0.98) || (abs(h.x - 0.21) < 0.025 && h.y > 0.0 && h.y < 0.45)) c = vec3(0.9, 0.85, 0.74);',
+    '  } else {                  /* shelves of boxes */',
+    '    float row = floor(q.y / 0.55), f = fract(q.y / 0.55), cc = floor(q.x / 0.24), h = fract(sin(cc * 12.98 + row * 78.2 + id * 9.0) * 4375.5); if (f < 0.07) c = vec3(0.3, 0.19, 0.1); else if (f < 0.3 + 0.5 * h && fract(q.x / 0.24) > 0.08) c = h < 0.25 ? vec3(0.7, 0.3, 0.08) : h < 0.5 ? vec3(0.65, 0.58, 0.4) : h < 0.75 ? vec3(0.13, 0.27, 0.27) : vec3(0.5, 0.13, 0.1); }',
+    '  return c; }'
   ].join('\n');
   var houseMat = litMaterial(std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 }), {
     key: 'house', uniforms: { uSnowAll: LIT.uSnowAll, uZen: SKYC.uZen, uHor: SKYC.uHor },
     vhead: 'attribute vec3 aWin; attribute vec2 aMat; varying vec3 vWin; varying vec2 vMat;\n', vmain: 'vWin = aWin; vMat = aMat;',
-    fhead: NOISE_GLSL + 'varying vec3 vWin; varying vec2 vMat; uniform float uSnowAll; uniform vec3 uZen; uniform vec3 uHor;\n' + HOUSE_FUN + '\nfloat winLit = 0.0, paneR = 0.0, glassM = 0.0, roughW = 0.85, metalW = 0.0, bAmt = 0.0; vec3 bT = vec3(1.0, 0.0, 0.0), bB = vec3(0.0, 1.0, 0.0); vec2 bG = vec2(0.0);\n',
+    fhead: NOISE_GLSL + 'varying vec3 vWin; varying vec2 vMat; uniform float uTime; uniform float uSnowAll; uniform vec3 uZen; uniform vec3 uHor;\n' + HOUSE_FUN + '\nvec3 winCol = vec3(1.0, 0.72, 0.4), shopGlow = vec3(0.0); float winLit = 0.0, paneR = 0.0, glassM = 0.0, roughW = 0.85, metalW = 0.0, bAmt = 0.0; vec3 bT = vec3(1.0, 0.0, 0.0), bB = vec3(0.0, 1.0, 0.0); vec2 bG = vec2(0.0);\n',
     color: [
       '{ float wcode = floor(vWin.z + 0.5); float wt = floor(wcode / 1000.0 + 0.0001); float seed = wcode - wt * 1000.0; vec3 nn = normalize(vWN);',
       '  float mcode = floor(vMat.x + 0.5); float mat = floor(mcode / 10.0 + 0.001); float front = mcode - mat * 10.0; vec2 uv = vWin.xy;',
@@ -2485,6 +2512,11 @@
       '    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.29, 0.27), 0.25) * (0.85 + 0.25 * dfbm(vWP.xz * 0.6));',
       '    diffuseColor.rgb *= 1.0 - 0.12 * step(0.94, fract(dot(vWP.xz, vec2(0.7071)) / 1.2)) * fade; roughW = 0.95;',
       '  }',
+      '  /* v15: a city wall now and then wears a broad painted stripe that runs along and then turns up to the roof */',
+      '  if (wt == 4.0 && wall > 0.5 && (mat == 4.0 || mat == 12.0 || mat == 1.0) && fract(seed * 0.377) < 0.42) {',
+      '    vec2 q = vec2((uv.x - mix(-6.0, 9.0, fract(seed * 0.71))) * (fract(seed * 0.133) < 0.5 ? 1.0 : -1.0), uv.y - 3.75); float d = q.x < 0.0 ? q.y : q.y < 3.6 ? 3.6 - length(vec2(q.x, q.y - 3.6)) : 3.6 - q.x; d /= 0.62;',
+      '    if (d > 0.0 && d < 4.0) { float bd = floor(d); vec3 pc = bd < 1.0 ? vec3(0.32, 0.07, 0.025) : bd < 2.0 ? vec3(0.72, 0.2, 0.025) : bd < 3.0 ? vec3(0.75, 0.42, 0.06) : vec3(0.72, 0.62, 0.42); diffuseColor.rgb = mix(diffuseColor.rgb, pc, 0.86 * (0.8 + 0.25 * dfbm(uv * 1.3))); bAmt *= 0.6; }',
+      '  }',
       '  /* windows, frames, sills and doors */',
       '  if (wt > 0.5 && wall > 0.5) {',
       '    float lvl = (wt == 2.0 || wt == 4.0 || wt == 5.0) ? 3.6 : 3.0;',
@@ -2523,6 +2555,13 @@
       '    float cur = h1 > 0.35 ? smoothstep(mix(0.45, 0.85, fract(h1 * 13.0)) - 0.02, mix(0.45, 0.85, fract(h1 * 13.0)) + 0.02, wx) : step(1.0 - fract(h2 * 9.0) * 0.6, wy);',
       '    if (wt == 5.0 || shop > 0.5) cur *= 0.0;',
       '    room = mix(room, cloth * 0.4, cur * (1.0 - fd));',
+      '    float h3 = fract(h1 * 31.7 + h2 * 5.3); float spot = 1.0 - 0.6 * smoothstep(0.1, 1.0, length(vec2(wx * 0.8 + (h3 - 0.5), wy - 0.45)));',
+      '    winCol = h3 < 0.42 ? vec3(1.0, 0.56, 0.22) : h3 < 0.6 ? vec3(1.0, 0.76, 0.45) : h3 < 0.72 ? vec3(1.0, 0.34, 0.09) : h3 < 0.8 ? vec3(0.62, 0.9, 0.62) : h3 < 0.85 ? vec3(1.0, 0.3, 0.42) : vec3(0.26, 0.45, 1.0) * tele() * 1.6;',
+      '    winCol *= spot * mix(vec3(1.0), cloth * 1.5, cur) * 0.8; winCol = mix(winCol, vec3(1.0, 0.6, 0.3) * 0.55, fd);',
+      '    if (shop > 0.5 && inW > 0.01 && fd < 0.9) {',
+      '      vec3 vv = normalize(cameraPosition - vWP); float sg = sign(dot(dFdx(vWP), bT) * dFdx(uv.x) + dot(dFdy(vWP), bT) * dFdy(uv.x)), dn = max(abs(dot(vv, nn)), 0.22);',
+      '      vec2 go = -vec2(dot(vv, bT) * sg, vv.y) / dn * 0.75; float bay = floor(uv.x / 4.5), gl = 1.0; vec2 q = vec2(fract(uv.x / 4.5) * 4.5, fy - 0.35) + clamp(go, -1.6, 1.6);',
+      '      vec3 disp = shopIn(q, fract(sin(bay * 3.71 + seed * 0.913) * 437.58), gl); room = disp * 0.42; lit = 0.0; shopGlow = disp * gl * inW * step(0.15, h2) * (1.0 - fd); }',
       '    room *= 0.45 + 0.55 * smoothstep(0.0, 0.22, 1.0 - wy) ;                       /* the lintel shades the top of the pane */',
       '    float glass = inW * (1.0 - bars);',
       '    diffuseColor.rgb = mix(diffuseColor.rgb, room, glass);',
@@ -2554,13 +2593,14 @@
       '  /* the houses and hills across the road stand dark against the reflected sky */',
       '  float skyline = 0.10 + 0.12 * vnoise(vec2(atan(r.z, r.x) * 9.0, 1.5)); sk = mix(uHor * 0.2, sk, smoothstep(skyline - 0.02, skyline + 0.03, up));',
       '  float fr = 0.16 + 0.84 * pow(1.0 - max(dot(n2, v), 0.0), 4.0); gl_FragColor.rgb = mix(gl_FragColor.rgb, sk, fr * glassM); } }',
-      'gl_FragColor.rgb += winLit * vec3(1.0, 0.72, 0.4) * 1.5 * uNight;'].join('\n')
+      'gl_FragColor.rgb += winLit * winCol * 1.5 * uNight + shopGlow * (0.05 + 0.72 * uNight);'].join('\n')
   });
   var roadMat = litMaterial(std({ vertexColors: true, roughness: 0.9, metalness: 0 }), {
     key: 'road', fhead: 'float puddle = 0.0, rr = 0.9;\n',
     color: [
       '{ float f = detailFade(10.0, 180.0);',
       '  float patchy = smoothstep(0.6, 0.66, dfbm(vWP.xz * 0.07 + 3.0));',
+      '  diffuseColor.rgb = diffuseColor.rgb * vec3(1.55, 1.46, 1.36) + vec3(0.004, 0.003, 0.002);     /* v15: sun-bleached; it used to look black in the shade */',
       '  diffuseColor.rgb *= mix(1.0, 0.82, patchy * f) * (0.94 + 0.12 * dfbm(vWP.xz * 0.3));',
       '  float grain = dnoise(vWP.xz * 9.0) * 0.5 + dnoise(vWP.xz * 23.0) * 0.5;',
       '  diffuseColor.rgb *= mix(1.0, 0.88 + 0.24 * grain, detailFade(3.0, 30.0));',
@@ -2905,6 +2945,73 @@
     return g;
   }
   var mtmp = new THREE.Matrix4(), qtmp = new THREE.Quaternion(), vtmp = new THREE.Vector3(), stmp = new THREE.Vector3(1, 1, 1), yAxis = new THREE.Vector3(0, 1, 0);
+  /* ==========================================================
+     SHOP SIGNS (v15): painted boards over the awnings and a neon shape here and there. The words are drawn once into one
+     texture when the fonts have loaded; each board shows one cell of it.
+     ========================================================== */
+  var SIGN_WORDS = ['BREAD', 'MORE BREAD', 'MILK BAR', 'KEYS CUT', 'Clocks (stopped)', 'WIGS', 'Tapes & Reels', 'HI-FI', 'CARPET', 'Lamps', 'SOUP', 'Quiet Goods', 'BUTTONS', 'CURTAINS', 'OPEN UNTIL', 'Televisions',
+    'SMALLGOODS', 'LARGE GOODS', 'Tobacco', 'HOT CHIPS', 'SECOND HAND', 'THIRD HAND', 'Holidays', 'MIRRORS', 'CHEMIST', 'BOOTS', 'FISH', 'NOT FISH', 'Pies', 'LOST KEYS', 'FOUND KEYS', 'Photographs',
+    'DRY CLEANING', 'WET CLEANING', 'TOYS', 'BAIT', 'Pianos', 'FONDUE', 'MACRAME', 'WATERBEDS', 'HATS', 'Hats for tall people', 'THURSDAYS', 'THE SAME SHOP', 'Stationery', 'COFFEE LOUNGE', 'RECORDS', 'SHOE REPAIRS',
+    'SOUL REPAIRS', 'Optician', 'PLEASE COME IN', 'SORRY', 'EVERYTHING', 'Almost everything', 'CLOUDS', 'SPARE PARTS', 'BATTERIES', 'Tea Rooms', 'NEXT DOOR', 'ORANGE', 'KEEP DRIVING', 'Wound while you wait', 'HUMMING', 'MUM\u2019S'];
+  var shopSignTex = (function () {
+    var c = document.createElement('canvas'); c.width = 2048; c.height = 1536; var g = c.getContext('2d'), t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+    var PAIR = [['#c4491a', '#f6e7c4'], ['#e2a52e', '#3a1d10'], ['#f0e3c2', '#a5371a'], ['#23453f', '#f0c75a'], ['#5a2a1c', '#f3b04a'], ['#2f5f73', '#f6e7c4'], ['#7a1f24', '#f4d9a6'], ['#f0e3c2', '#23453f'], ['#1f1a17', '#ff8a2a'], ['#d98a9a', '#4a1722']];
+    function draw() {
+      SIGN_WORDS.forEach(function (w, i) {
+        var x = (i % 4) * 512, y = ((i / 4) | 0) * 96, P = PAIR[(i * 7 + (i >> 3)) % PAIR.length], st = (i * 5) % 7;
+        g.save(); g.beginPath(); g.rect(x, y, 512, 96); g.clip(); g.fillStyle = P[0]; g.fillRect(x, y, 512, 96);
+        if (st === 1 || st === 4) { g.globalAlpha = 0.5; g.fillStyle = P[1]; for (var k = 0; k < 3; k++) g.fillRect(x, y + 68 + k * 9, 512, 5); g.globalAlpha = 1; }
+        if (st === 2) { g.strokeStyle = P[1]; g.lineWidth = 4; g.strokeRect(x + 9, y + 9, 494, 78); }
+        if (st === 5) { g.fillStyle = P[1]; [30, 482].forEach(function (cx) { g.beginPath(); g.arc(x + cx, y + 48, 13, 0, 7); g.fill(); }); }
+        g.fillStyle = P[1]; g.textAlign = 'center'; g.textBaseline = 'middle';
+        var upc = w === w.toUpperCase(), fam = upc ? '600 PXpx "Space Grotesk", sans-serif' : i % 2 ? 'italic 400 PXpx "EB Garamond", serif' : '500 PXpx "EB Garamond", serif', sz = upc ? 58 : 68;
+        do { g.font = fam.replace('PX', sz); sz -= 2; } while (g.measureText(w).width > 420 && sz > 20);
+        g.fillText(w, x + 256, y + (st === 1 || st === 4 ? 40 : 50)); g.restore();
+      });
+      t.needsUpdate = true;
+    }
+    draw();
+    if (document.fonts && document.fonts.load) Promise.all(['600 40px "Space Grotesk"', '500 40px "EB Garamond"', 'italic 400 40px "EB Garamond"'].map(function (f) { return document.fonts.load(f); })).then(draw, function () {});
+    return t;
+  })();
+  var shopSignMat = litMaterial(std({ map: shopSignTex, roughness: 0.55, metalness: 0 }), { key: 'sign', fhead: 'uniform float uTime;\n',
+    color: 'diffuseColor.rgb *= 0.86 + 0.2 * dfbm(vWP.xy * 1.7 + vWP.z);',
+    post: '{ float sid = dh1(floor(vWP.xz / 7.0)), buzz = sid > 0.8 ? step(0.25, dh1(vec2(floor(uTime * 11.0), floor(sid * 90.0)))) : 1.0; gl_FragColor.rgb += diffuseColor.rgb * uNight * step(0.3, sid) * buzz * 1.05; }' });
+  /* neon: an eye, a moon, a hand, a key, a fish, a spiral, a cup, a clock with no hands */
+  var shopNeonTex = (function () {
+    var c = document.createElement('canvas'); c.width = 1024; c.height = 512; var g = c.getContext('2d');
+    var COL = ['#ff5a2a', '#ffd36a', '#ff4f7a', '#5affc0', '#57b8ff', '#ff8a2a', '#ff5a5a', '#c08bff'];
+    function P(i, f) {
+      var x = (i % 4) * 256 + 128, y = ((i / 4) | 0) * 256 + 128;
+      [[16, 0.10], [9, 0.3], [4.5, 1]].forEach(function (q) { g.save(); g.translate(x, y); g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = q[0]; g.globalAlpha = q[1]; g.strokeStyle = COL[i]; f(); g.restore(); });
+    }
+    function path(a) { g.beginPath(); a.forEach(function (p, k) { if (k) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }); g.stroke(); }
+    P(0, function () { g.beginPath(); g.moveTo(-90, 0); g.quadraticCurveTo(0, -85, 90, 0); g.quadraticCurveTo(0, 85, -90, 0); g.stroke(); g.beginPath(); g.arc(0, 0, 26, 0, 7); g.stroke(); });
+    P(1, function () { g.beginPath(); g.arc(0, 0, 80, 0.9, 5.4); g.stroke(); g.beginPath(); g.arc(42, 0, 62, 1.45, 4.83); g.stroke(); });
+    P(2, function () { path([[-45, 92], [-45, 10], [-75, -20], [-60, -38], [-36, -18], [-36, -78], [-16, -78], [-14, -20], [-10, -92], [10, -92], [12, -20], [18, -80], [38, -78], [38, -14], [46, -52], [64, -48], [56, 30], [44, 92]]); });
+    P(3, function () { g.beginPath(); g.arc(-50, 0, 34, 0, 7); g.stroke(); path([[-16, 0], [92, 0], [92, 28]]); path([[66, 0], [66, 24]]); });
+    P(4, function () { g.beginPath(); g.moveTo(-88, 0); g.quadraticCurveTo(-10, -72, 50, 0); g.quadraticCurveTo(-10, 72, -88, 0); g.stroke(); path([[50, 0], [92, -40], [92, 40], [50, 0]]); g.beginPath(); g.arc(-52, -8, 6, 0, 7); g.stroke(); });
+    P(5, function () { g.beginPath(); for (var a = 0; a < 21; a += 0.2) g.lineTo(Math.cos(a) * a * 4.3, Math.sin(a) * a * 4.3); g.stroke(); });
+    P(6, function () { path([[-60, -20], [-48, 62], [34, 62], [46, -20], [-60, -20]]); g.beginPath(); g.arc(56, 14, 24, -1.4, 1.6); g.stroke(); [-34, -6, 22].forEach(function (x) { g.beginPath(); g.moveTo(x, -40); g.bezierCurveTo(x + 16, -56, x - 16, -72, x, -92); g.stroke(); }); });
+    P(7, function () { g.beginPath(); g.arc(0, 0, 82, 0, 7); g.stroke(); for (var k = 0; k < 12; k++) { var a = k * Math.PI / 6; path([[Math.cos(a) * 64, Math.sin(a) * 64], [Math.cos(a) * 74, Math.sin(a) * 74]]); } });
+    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
+  })();
+  var shopNeonMat = new THREE.ShaderMaterial({ uniforms: { t: { value: shopNeonTex }, uTime: LIT.uTime, uNight: LIT.uNight }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    vertexShader: 'varying vec2 vUv; varying vec3 vP; void main(){ vUv = uv; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform sampler2D t; uniform float uTime; uniform float uNight; varying vec2 vUv; varying vec3 vP; void main(){ float id = fract(sin(dot(floor(vP.xz / 5.0), vec2(12.98, 78.2))) * 437.5), on = id > 0.75 ? step(0.3, fract(sin(floor(uTime * 8.0) + id * 50.0) * 4375.5)) : 1.0; vec4 c = texture2D(t, vUv); gl_FragColor = vec4(pow(c.rgb, vec3(1.6)) * c.a * (0.12 + 2.6 * uNight) * on, 1.0); }' });
+  function buildShopSigns(group, S) {
+    [[S.board, shopSignMat], [S.neon, shopNeonMat]].forEach(function (q) {
+      if (!q[0].length) return;
+      var pos = [], uv = [], nor = [];
+      q[0].forEach(function (d) {      /* centre x, y, z, along x, along z, half width, half height, u0, v0, u1, v1 */
+        var A = [d[0] - d[3] * d[5], d[2] - d[4] * d[5]], B = [d[0] + d[3] * d[5], d[2] + d[4] * d[5]], y0 = d[1] - d[6], y1 = d[1] + d[6];
+        pos.push(A[0], y0, A[1], B[0], y0, B[1], B[0], y1, B[1], A[0], y0, A[1], B[0], y1, B[1], A[0], y1, A[1]);
+        uv.push(d[7], d[8], d[9], d[8], d[9], d[10], d[7], d[8], d[9], d[10], d[7], d[10]); for (var k = 0; k < 6; k++) nor.push(-d[4], 0, d[3]);
+      });
+      var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      var m = new THREE.Mesh(g, q[1]); if (q[1] === shopNeonMat) m.renderOrder = 7; else m.receiveShadow = true; group.add(m);
+    });
+  }
   function buildLamps(group, lamps) {
     var l0 = lamps[0], im = new THREE.InstancedMesh(shareGeo(lampGeo, l0[0], l0[1], l0[2], 400), lampMat, lamps.length), gp = [], gc = [], gs = [];
     lamps.forEach(function (l, i) {
@@ -3011,7 +3118,7 @@
     var t = jz * 240 + jx, b0 = BLD.TS[t], b1 = BLD.TS[t + 1];
     var ox = -HALF + jx * 256, oz = -HALF + jz * 256, occ = detail === 2 ? new Uint8Array(128 * 128) : null;
     if (b1 <= b0) return occ;
-    var P = [], N = [], Cc = [], W = [], M = [], topH = 99;      /* topH: how high the wall being drawn is, from its floor to the eave */
+    var SG = { board: [], neon: [] }, P = [], N = [], Cc = [], W = [], M = [], topH = 99;      /* topH: how high the wall being drawn is, from its floor to the eave */
     function tri(a, b, c, col, wa, wb, wc, flat, mat) {
       var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
@@ -3212,12 +3319,24 @@
         }
         /* a 70s shopfront awning over the footpath along city and shop fronts */
         if ((st === 7 || st === 8) && road && road.d < 26 && ESW[road.e] && fl > 4 && hash(b, 18, 1) < 0.8) {
-          var ay = gy + 3.1, adep = Math.min(2.6, SWW + 0.2);
+          var ay = Math.max(terrainH(fa[0] + fnx, fa[1] + fnz), terrainH(fc[0] + fnx, fc[1] + fnz), terrainH((fa[0] + fc[0]) / 2 + fnx, (fa[1] + fc[1]) / 2 + fnz)) + 3.1, adep = Math.min(2.6, SWW + 0.2);
           for (var sgA = 0; sgA < 1; sgA++) {
             var ma = [(fa[0] + fc[0]) / 2 + fnx * adep / 2, (fa[1] + fc[1]) / 2 + fnz * adep / 2];
             if (onCarriageway(ma[0] + fnx * adep / 2, ma[1] + fnz * adep / 2, -1, 0.2)) break;
             boxB(ma[0], ma[1], ftx, ftz, fl / 2, adep / 2, ay, ay + 0.12, cAwn, 0);
             boxB(ma[0] + fnx * (adep / 2 - 0.05), ma[1] + fnz * (adep / 2 - 0.05), ftx, ftz, fl / 2, 0.05, ay - 0.05, ay + 0.42, cAwnF, 0);
+            /* a sign on the edge of the awning, read from the street, and perhaps some neon on the wall above */
+            var nsg = Math.max(1, Math.floor(fl / 9)), rx = fnz, rz = -fnx, faceX = ma[0] + fnx * (adep / 2 + 0.03), faceZ = ma[1] + fnz * (adep / 2 + 0.03);
+            for (var sq = 0; sq < nsg; sq++) {
+              if (hash(b, sq, 71) < 0.14) continue;
+              var off2 = (sq + 0.5) / nsg * fl - fl / 2, hw2 = Math.min(2.5, fl / nsg * 0.44), wi = (hash(b, sq, 72) * SIGN_WORDS.length) | 0, uu = (wi % 4) / 4, vv = 1 - (((wi / 4) | 0) + 1) / 16;
+              boxB(faceX + ftx * off2 - fnx * 0.06, faceZ + ftz * off2 - fnz * 0.06, ftx, ftz, hw2 + 0.05, 0.05, ay + 0.1, ay + 0.2 + hw2 * 0.375 + 0.1, cAwn, 0);
+              SG.board.push([faceX + ftx * off2, ay + 0.15 + hw2 * 0.1875 + 0.03, faceZ + ftz * off2, rx, rz, hw2, hw2 * 0.1875, uu + 0.001, vv + 0.001, uu + 0.249, vv + 0.0615]);
+              if (hash(b, sq, 73) < 0.42 && hgt > 7) {
+                var ni = (hash(b, sq, 74) * 8) | 0, nu = (ni % 4) / 4, nv = 0.5 - ((ni / 4) | 0) * 0.5, wx0 = (fa[0] + fc[0]) / 2 + ftx * (off2 + hw2 * 0.7), wz0 = (fa[1] + fc[1]) / 2 + ftz * (off2 + hw2 * 0.7);
+                SG.neon.push([wx0 + fnx * 0.95, ay + 2.55, wz0 + fnz * 0.95, fnx, fnz, 0.85, 0.85, nu, nv, nu + 0.25, nv + 0.5]);
+              }
+            }
           }
         }
         /* shrubs under the front windows */
@@ -3256,7 +3375,7 @@
           }
         }
         /* a front fence along the footpath, with a gap for the driveway */
-        if (road && road.d < 30 && ESW[road.e] && hash(b, 15, 1) < 0.82) {
+        if (road && road.d < 30 && ESW[road.e] && st !== 7 && st !== 8 && hash(b, 15, 1) < 0.82) {      /* v15: no garden hedges in front of shops */
           var ft = hash(b, 19, 1) < 0.2 ? 7 : st === 1 || st === 2 ? (hash(b, 16, 1) < 0.7 ? 6 : 1) : st === 3 ? (hash(b, 16, 1) < 0.6 ? 6 : 8) : st === 4 ? (hash(b, 16, 1) < 0.6 ? 1 : 0) : (hash(b, 16, 1) < 0.5 ? 8 : 0);
           if (ft) {
             var side = ((cx - road.x) * -road.tz + (cz - road.z) * road.tx) > 0 ? 1 : -1;
@@ -3293,7 +3412,7 @@
       g.setAttribute('aMat', new THREE.Float32BufferAttribute(M, 2));
       var mesh = new THREE.Mesh(g, houseMat);
       mesh.castShadow = detail === 2; mesh.receiveShadow = detail === 2;
-      group.add(mesh);
+      group.add(mesh); buildShopSigns(group, SG);
     }
     return occ;
   }
@@ -5421,9 +5540,9 @@
     waterU.uSun.value.copy(sdir); waterU.uSunCol.value.copy(sunc).multiplyScalar(sunUp); waterU.uZen.value.copy(zen); waterU.uHor.value.copy(hor);
     waterU.uFogC.value.copy(hor); waterU.uFogN.value = W.fn; waterU.uFogF.value = W.ff; waterU.uCloud.value = W.cloud; waterU.uWind.value = W.wind;
     /* the sky now lights the scene through the environment map, so the hemisphere fill is lighter */
-    hemi.intensity *= scene.environment ? 0.55 : 1;
+    hemi.intensity *= scene.environment ? 0.55 : 1; hemi.intensity += 0.2 * sstep(0.3, 0.05, Math.abs(e - 0.05));
     updateEnv(dt);
-    exposure = 0.92 + 0.85 * night + 0.25 * W.dark * (1 - night);
+    exposure = 0.95 + 0.72 * night + 0.25 * W.dark * (1 - night) + 0.5 * sstep(0.34, 0.06, e) * (1 - night);      /* v15: the camera opens up as the sun goes down */
     return e;
   }
   function setWeather(name, fromAuto, instant) {
@@ -8631,6 +8750,7 @@
   /* ==========================================================
      START-UP AND MAIN LOOP
      ========================================================== */
+  var sigNight = 0, sigPaint = []; carG.traverse(function (o) { if (o.isMesh && o.material.isMeshPhysicalMaterial && !o.material.transparent && sigPaint.indexOf(o.material) < 0) sigPaint.push(o.material); });
   var running = false, last = 0, lampT = 0, headDir = new THREE.Vector3(), shake = 0;
   var shF = new THREE.Vector3(), shR = new THREE.Vector3(), shU = new THREE.Vector3(), shC = new THREE.Vector3();
   function warm(done) {
@@ -8680,6 +8800,10 @@
     carG.updateMatrixWorld();
     LIT.uHeadPos.value.set(2.1, 0.68, 0).applyMatrix4(carG.matrixWorld);
     headDir.set(Math.cos(car.h), -0.1, -Math.sin(car.h)).normalize(); LIT.uHeadDir.value.copy(headDir);
+    /* v15: street lamps fall on the Sigma too, so it stays orange at night */
+    var near = 0; for (var qL = 0; qL < NL; qL++) { var Lq = LIT.uLamps.value[qL]; if (Lq.w > 0) { var dq = (Lq.x - car.x) * (Lq.x - car.x) + (Lq.z - car.z) * (Lq.z - car.z) + 30; near += 30 / dq; } }
+    sigNight += ((0.045 + 0.16 * Math.min(1.4, near)) * LIT.uNight.value - sigNight) * Math.min(1, dt * 6);
+    sigPaint.forEach(function (m) { m.emissive.setRGB(1, 0.62, 0.32).multiply(m.color).multiplyScalar(sigNight * 2.2); });
     if (sigma.lens) sigma.lens.emissive.setRGB(1.0, 0.92, 0.75).multiplyScalar(lightsOn ? 2.2 : 0);
     if (sigma.tail) sigma.tail.emissive.setRGB(1, 0.05, 0.03).multiplyScalar(car.brake ? 2.2 : lightsOn ? 0.9 : 0.05);
     lampT += dt; if (lampT > 0.3) { lampT = 0; updateLampUniform(); }

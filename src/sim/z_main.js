@@ -370,6 +370,7 @@
   /* ==========================================================
      START-UP AND MAIN LOOP
      ========================================================== */
+  var sigNight = 0, sigPaint = []; carG.traverse(function (o) { if (o.isMesh && o.material.isMeshPhysicalMaterial && !o.material.transparent && sigPaint.indexOf(o.material) < 0) sigPaint.push(o.material); });
   var running = false, last = 0, lampT = 0, headDir = new THREE.Vector3(), shake = 0;
   var shF = new THREE.Vector3(), shR = new THREE.Vector3(), shU = new THREE.Vector3(), shC = new THREE.Vector3();
   function warm(done) {
@@ -419,6 +420,10 @@
     carG.updateMatrixWorld();
     LIT.uHeadPos.value.set(2.1, 0.68, 0).applyMatrix4(carG.matrixWorld);
     headDir.set(Math.cos(car.h), -0.1, -Math.sin(car.h)).normalize(); LIT.uHeadDir.value.copy(headDir);
+    /* v15: street lamps fall on the Sigma too, so it stays orange at night */
+    var near = 0; for (var qL = 0; qL < NL; qL++) { var Lq = LIT.uLamps.value[qL]; if (Lq.w > 0) { var dq = (Lq.x - car.x) * (Lq.x - car.x) + (Lq.z - car.z) * (Lq.z - car.z) + 30; near += 30 / dq; } }
+    sigNight += ((0.045 + 0.16 * Math.min(1.4, near)) * LIT.uNight.value - sigNight) * Math.min(1, dt * 6);
+    sigPaint.forEach(function (m) { m.emissive.setRGB(1, 0.62, 0.32).multiply(m.color).multiplyScalar(sigNight * 2.2); });
     if (sigma.lens) sigma.lens.emissive.setRGB(1.0, 0.92, 0.75).multiplyScalar(lightsOn ? 2.2 : 0);
     if (sigma.tail) sigma.tail.emissive.setRGB(1, 0.05, 0.03).multiplyScalar(car.brake ? 2.2 : lightsOn ? 0.9 : 0.05);
     lampT += dt; if (lampT > 0.3) { lampT = 0; updateLampUniform(); }

@@ -88,7 +88,7 @@
     var t = jz * 240 + jx, b0 = BLD.TS[t], b1 = BLD.TS[t + 1];
     var ox = -HALF + jx * 256, oz = -HALF + jz * 256, occ = detail === 2 ? new Uint8Array(128 * 128) : null;
     if (b1 <= b0) return occ;
-    var P = [], N = [], Cc = [], W = [], M = [], topH = 99;      /* topH: how high the wall being drawn is, from its floor to the eave */
+    var SG = { board: [], neon: [] }, P = [], N = [], Cc = [], W = [], M = [], topH = 99;      /* topH: how high the wall being drawn is, from its floor to the eave */
     function tri(a, b, c, col, wa, wb, wc, flat, mat) {
       var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
@@ -289,12 +289,24 @@
         }
         /* a 70s shopfront awning over the footpath along city and shop fronts */
         if ((st === 7 || st === 8) && road && road.d < 26 && ESW[road.e] && fl > 4 && hash(b, 18, 1) < 0.8) {
-          var ay = gy + 3.1, adep = Math.min(2.6, SWW + 0.2);
+          var ay = Math.max(terrainH(fa[0] + fnx, fa[1] + fnz), terrainH(fc[0] + fnx, fc[1] + fnz), terrainH((fa[0] + fc[0]) / 2 + fnx, (fa[1] + fc[1]) / 2 + fnz)) + 3.1, adep = Math.min(2.6, SWW + 0.2);
           for (var sgA = 0; sgA < 1; sgA++) {
             var ma = [(fa[0] + fc[0]) / 2 + fnx * adep / 2, (fa[1] + fc[1]) / 2 + fnz * adep / 2];
             if (onCarriageway(ma[0] + fnx * adep / 2, ma[1] + fnz * adep / 2, -1, 0.2)) break;
             boxB(ma[0], ma[1], ftx, ftz, fl / 2, adep / 2, ay, ay + 0.12, cAwn, 0);
             boxB(ma[0] + fnx * (adep / 2 - 0.05), ma[1] + fnz * (adep / 2 - 0.05), ftx, ftz, fl / 2, 0.05, ay - 0.05, ay + 0.42, cAwnF, 0);
+            /* a sign on the edge of the awning, read from the street, and perhaps some neon on the wall above */
+            var nsg = Math.max(1, Math.floor(fl / 9)), rx = fnz, rz = -fnx, faceX = ma[0] + fnx * (adep / 2 + 0.03), faceZ = ma[1] + fnz * (adep / 2 + 0.03);
+            for (var sq = 0; sq < nsg; sq++) {
+              if (hash(b, sq, 71) < 0.14) continue;
+              var off2 = (sq + 0.5) / nsg * fl - fl / 2, hw2 = Math.min(2.5, fl / nsg * 0.44), wi = (hash(b, sq, 72) * SIGN_WORDS.length) | 0, uu = (wi % 4) / 4, vv = 1 - (((wi / 4) | 0) + 1) / 16;
+              boxB(faceX + ftx * off2 - fnx * 0.06, faceZ + ftz * off2 - fnz * 0.06, ftx, ftz, hw2 + 0.05, 0.05, ay + 0.1, ay + 0.2 + hw2 * 0.375 + 0.1, cAwn, 0);
+              SG.board.push([faceX + ftx * off2, ay + 0.15 + hw2 * 0.1875 + 0.03, faceZ + ftz * off2, rx, rz, hw2, hw2 * 0.1875, uu + 0.001, vv + 0.001, uu + 0.249, vv + 0.0615]);
+              if (hash(b, sq, 73) < 0.42 && hgt > 7) {
+                var ni = (hash(b, sq, 74) * 8) | 0, nu = (ni % 4) / 4, nv = 0.5 - ((ni / 4) | 0) * 0.5, wx0 = (fa[0] + fc[0]) / 2 + ftx * (off2 + hw2 * 0.7), wz0 = (fa[1] + fc[1]) / 2 + ftz * (off2 + hw2 * 0.7);
+                SG.neon.push([wx0 + fnx * 0.95, ay + 2.55, wz0 + fnz * 0.95, fnx, fnz, 0.85, 0.85, nu, nv, nu + 0.25, nv + 0.5]);
+              }
+            }
           }
         }
         /* shrubs under the front windows */
@@ -333,7 +345,7 @@
           }
         }
         /* a front fence along the footpath, with a gap for the driveway */
-        if (road && road.d < 30 && ESW[road.e] && hash(b, 15, 1) < 0.82) {
+        if (road && road.d < 30 && ESW[road.e] && st !== 7 && st !== 8 && hash(b, 15, 1) < 0.82) {      /* v15: no garden hedges in front of shops */
           var ft = hash(b, 19, 1) < 0.2 ? 7 : st === 1 || st === 2 ? (hash(b, 16, 1) < 0.7 ? 6 : 1) : st === 3 ? (hash(b, 16, 1) < 0.6 ? 6 : 8) : st === 4 ? (hash(b, 16, 1) < 0.6 ? 1 : 0) : (hash(b, 16, 1) < 0.5 ? 8 : 0);
           if (ft) {
             var side = ((cx - road.x) * -road.tz + (cz - road.z) * road.tx) > 0 ? 1 : -1;
@@ -370,7 +382,7 @@
       g.setAttribute('aMat', new THREE.Float32BufferAttribute(M, 2));
       var mesh = new THREE.Mesh(g, houseMat);
       mesh.castShadow = detail === 2; mesh.receiveShadow = detail === 2;
-      group.add(mesh);
+      group.add(mesh); buildShopSigns(group, SG);
     }
     return occ;
   }
