@@ -412,7 +412,7 @@
     var pr = shC.dot(shR), pu = shC.dot(shU);
     shC.addScaledVector(shR, Math.round(pr / texel) * texel - pr).addScaledVector(shU, Math.round(pu / texel) * texel - pu);
     sun.target.position.copy(shC); sun.position.copy(shC).addScaledVector(shF, -220);
-    moon.position.set(car.x - 30, car.y + 50, car.z + 20); moon.target.position.set(car.x, car.y, car.z);
+    moon.position.set(car.x + mdir.x * 60, car.y + Math.max(0.12, mdir.y) * 60, car.z + mdir.z * 60); moon.target.position.set(car.x, car.y, car.z);
     /* headlights at dusk, at night and in rain or fog */
     var lightsOn = LIT.uNight.value > 0.05 || W.rain > 0.5 || W.ff < 1200;
     LIT.uHeadOn.value = lightsOn ? 1 : 0;

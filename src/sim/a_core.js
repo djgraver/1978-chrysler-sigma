@@ -23,9 +23,9 @@
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   var GL2 = renderer.capabilities.isWebGL2;
-  var rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, DEPTH_OK = false;
+  var rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, rtRay, DEPTH_OK = false;
   function makeTargets(w, h) {
-    if (rtMain) [rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB].forEach(function (r) { if (r) r.dispose(); });
+    if (rtMain) [rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, rtRay].forEach(function (r) { if (r) r.dispose(); });
     var pw = Math.max(2, Math.round(w * DPR)), ph = Math.max(2, Math.round(h * DPR));
     if (GL2 && THREE.WebGLMultisampleRenderTarget) {
       rtMain = new THREE.WebGLMultisampleRenderTarget(pw, ph, { type: THREE.HalfFloatType, format: THREE.RGBAFormat });
@@ -38,7 +38,7 @@
     }
     function small(d, type) { return new THREE.WebGLRenderTarget(Math.max(2, Math.round(pw / d)), Math.max(2, Math.round(ph / d)), { type: type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }); }
     var hf = GL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
-    rtGlow = small(4, hf); rtGlowB = small(4, hf); rtHalo = small(16, hf); rtHaloB = small(16, hf);
+    rtGlow = small(4, hf); rtGlowB = small(4, hf); rtRay = small(4, hf); rtHalo = small(16, hf); rtHaloB = small(16, hf);
     if (DEPTH_OK) { rtAO = small(2, THREE.UnsignedByteType); rtAOB = small(2, THREE.UnsignedByteType); }
   }
   var LINEAR_RT = GL2 && !!THREE.WebGLMultisampleRenderTarget;
@@ -61,7 +61,7 @@
     '    vec4 L = uLamps[i];',
     '    vec3 v = L.xyz - p; float d2 = dot(v, v);',
     '    float ndl = max(dot(n, v * inversesqrt(d2 + 0.01)), 0.0);',
-    '    acc += vec3(1.0, 0.70, 0.40) * L.w * ndl * 42.0 / (d2 + 7.0) * (1.0 - smoothstep(500.0, 2000.0, d2));',
+    '    acc += vec3(1.0, 0.60, 0.26) * L.w * ndl * 62.0 / (d2 + 9.0) * (1.0 - smoothstep(500.0, 2000.0, d2));',
     '  }',
     '  vec3 hv = p - uHeadPos; float hd = length(hv) + 0.01; vec3 hdir = hv / hd;',
     '  float cone = smoothstep(0.82, 0.965, dot(hdir, uHeadDir));',

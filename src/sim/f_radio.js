@@ -239,7 +239,7 @@
       var s = noise(t, 1.2), f = ctx.createBiquadFilter(), g = ctx.createGain(); f.type = 'bandpass'; f.Q.value = 3; f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(5000, t + 1.1);
       g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.12, t + 0.5); g.gain.linearRampToValueAtTime(0.0001, t + 1.2); s.connect(f); f.connect(g); g.connect(music);
     }
-    var nextT = 0, pause = 0;
+    var nextT = 0, pause = 0, beatT = 0, beatN = 0, beatS = 0.5;
     function tick() {
       if (!ctx || !on || !current) return;
       var ahead = ctx.currentTime + 0.18;
@@ -247,6 +247,7 @@
       while (nextT < ahead) {
         if (!song) { if (pause <= nextT) { song = new Song(current.g, seed++); } else { nextT = pause; continue; } }
         var s16 = 60 / song.bpm / 4, sw = (song.step % 2) ? song.swing * s16 : 0;
+        if (song.step % 4 === 0) { beatT = nextT; beatN++; beatS = 60 / song.bpm; }
         var more = song.play(nextT + sw, s16);
         nextT += s16;
         if (!more) { song = null; jingle(nextT + 0.2); pause = nextT + 1.8; nextT = pause; }
@@ -293,6 +294,8 @@
       volume: function (v) { vol = v; if (master) master.gain.setTargetAtTime(v, ctx.currentTime, 0.05); },
       label: function () { updateLabel(0); },
       decay: function (v) { if (Math.abs(v - dec) > 0.001) { dec = v; tuneUpdate(); } },
-      isOn: function () { return on; }
+      isOn: function () { return on; },
+      /* where the song is, in beats, for people to walk to */
+      beat: function () { return on && song && current && dec < 0.85 ? { bpm: song.bpm, beats: beatN + (ctx.currentTime - beatT) / beatS } : null; }
     };
   })();
