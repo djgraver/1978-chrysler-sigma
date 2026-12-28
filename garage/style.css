@@ -131,6 +131,7 @@ input[type=search],input[type=range]{font:500 16px var(--body)}
 #sheet .tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px}
 #sheet .tabs button{flex:none;background:#efdcae;box-shadow:none;font-weight:500}#sheet .tabs button[aria-pressed=true]{background:var(--ink);color:var(--gold)}
 #sheet table{border-collapse:collapse;width:100%}#sheet td{padding:6px 8px 6px 0;border-top:1px solid #dcc796;vertical-align:top}#sheet td:first-child{width:44%;font-weight:700}
+#sheet td.src{width:26px;padding-right:0;text-align:center;font-weight:700;color:#8a3a12}#sheet .from td:first-child{width:34px;text-align:left}
 #sheet .two{columns:2 340px;column-gap:34px}#sheet .two section{break-inside:avoid}#sheet .two h3{margin-top:10px}
 #sheet ol,#sheet ul{margin:0 0 8px;padding-left:20px}
 .wire{display:flex;align-items:center;flex-wrap:wrap;row-gap:8px;padding:4px 0 10px}

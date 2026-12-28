@@ -60,9 +60,16 @@ function goTo(k, cut) {
 }
 function hoist(up) { if (S.up === up) return; if (!up) { const w = ['wFR', 'wFL', 'wRR', 'wRL'].find(k => !PARTS[k].on); if (w) { say('Put the wheel back on before you let the car down.', 'no'); return; } } if (up && S.run && GEARS[S.gear] && !S.hand) S.gear = 'P'; S.up = up; took(1); if (up) for (const h in HINGE) HINGE[h].to = 0; }
 const worldOf = p => p.root.localToWorld(p.home.clone());
-/* the side of a part you would really look at it from: down onto the engine, up at the floor, back into the boot */
+/* the side of a part you would really look at it from: down onto the engine, up at the floor, back into the boot.
+   The ones named here were tried from a dozen places, and this is where most of their bolts can be seen */
+const FROM = {}; [
+  [[0.20, 0.62, 0.76], 'fuelPump waterPump idleJet distCap starter condenser points exGasket'], [[0.60, 0.80, 0], 'head thermoHsg thermostat accelPump coil heatShield steerBox'], [[0.15, 0.95, 0.20], 'alternator fan fanBelt crankPulley botHose regulator'], [[0.90, 0.70, 0.20], 'throttle dipstick wiperMotor'],
+  [[0.90, 0.60, -0.30], 'batPos masterCyl fuelHose'], [[-0.10, 0.70, 0.70], 'choke'], [[0.70, 0.60, 0.70], 'rocker hornRelay coilLead'], [[0.60, 0.62, 0.50], 'heaterHose vacHose radiator'],
+  [[0.80, -0.60, 0.30], 'mountL mountR'], [[0.70, -0.50, -0.40], 'tieRodR tieRodL'], [[0.10, -0.95, -0.20], 'transPan'], [[-0.50, -0.80, 0.40], 'ujF'], [[0.10, -0.80, 0.50], 'frontArms']
+].forEach(([d, L]) => L.split(' ').forEach(id => { FROM[id] = d; }));
 function sideOf(p, k) {
-  const q = PLACES[k], h = p.home, z = h.z + (p.shift ? p.shift.z : 0), s = Math.abs(z) < 0.05 ? 0.3 : Math.sign(z); if (k === 'bench') return V3(0.12, 0.62, 0.78); if (k === 'bay') return /^(fan|fanBelt|crankPulley|waterPump|botHose|radiator)$/.test(p.id) ? V3(0.60, 0.62, 0.50) : /^(fuelPump|starter|oilSwitch|alternator|exMan|exGasket|heatShield|distributor|condenser|points)$/.test(p.id) ? V3(0.20, 0.62, 0.76 * s) : V3(0.42, 0.80, 0.42 * s); if (k === 'boot' && h.x < -1.85) return V3(0.62, 0.72, -0.12 * s); if (q.world) return V3(k === 'under' ? 0.45 : -0.35, -0.80, 0.50 * s); return v3(q.eye).sub(v3(q.at));
+  const q = PLACES[k], h = p.home, z = h.z + (p.shift ? p.shift.z : 0), s = Math.abs(z) < 0.05 ? 0.3 : Math.sign(z), t = FROM[p.id]; if (k === 'bench') return V3(0.12, 0.62, 0.78);
+  if (t && (k === 'bay' || k === 'under')) return V3(t[0], t[1], t[2] * s); if (k === 'bay') return V3(0.42, 0.80, 0.42 * s); if (k === 'boot' && h.x < -1.85) return V3(0.62, 0.72, -0.12 * s); if (q.world) return V3(k === 'under' ? 0.45 : -0.35, -0.80, 0.50 * s); return v3(q.eye).sub(v3(q.at));
 }
 function focus(p, k, cut) { const q = PLACES[k]; scene.updateMatrixWorld(); const b = BEN[p.id], w = k === 'bench' && b ? b.g.position.clone() : worldOf(p); if (q.ride) w.y -= LIFT.h; if (q.world) w.y += LIFT.max - LIFT.h; const d = clamp(p.size * 1.35 + 0.30, 0.36, 2.0); if (q.inside) { const e = w.y > 1.08 ? V3(-0.02, 0.80, 0.20) : v3(q.eye), L = e.distanceTo(w); if (k === 'dash' && w.y < 0.80 && w.x > 0.4 && p.size < 0.2) e.set(clamp(w.x - 0.42, 0.1, 0.4), clamp(w.y - 0.10, 0.45, 0.62), w.z * 0.72); aim(e.lerp(w, clamp(1 - d / L, 0, 0.7)), w, false, cut || REDUCED); return; }
   aim(w.clone().addScaledVector(sideOf(p, k).normalize(), d), w, false, cut || REDUCED); }

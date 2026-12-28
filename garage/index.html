@@ -48,7 +48,7 @@
 <script>
 /* fetch the shed piece by piece, and show how much of it has come */
 {
-  const FILES = [['three.min.js', 603], ['js/10_core.js', 12], ['js/12_cut.js', 6], ['js/20_sigma.js', 75], ['js/21_shell.js', 13], ['js/30_shed.js', 32], ['js/40_parts.js', 6], ['js/41_bay.js', 51], ['js/42_under.js', 25], ['js/43_cabin.js', 38], ['js/50_circuit.js', 15], ['js/51_engine.js', 14], ['js/52_faults.js', 58], ['js/53_work.js', 40], ['js/54_check.js', 17], ['js/60_tools.js', 17], ['js/61_sound.js', 15], ['js/62_points.js', 8], ['js/63_live.js', 16], ['js/70_book.js', 14], ['js/71_ui.js', 40], ['js/75_weld.js', 8], ['js/80_main.js', 14]];
+  const FILES = [['three.min.js', 603], ['js/10_core.js', 14], ['js/12_cut.js', 6], ['js/20_sigma.js', 73], ['js/21_shell.js', 15], ['js/30_shed.js', 35], ['js/38_figures.js', 2], ['js/40_parts.js', 6], ['js/41_bay.js', 52], ['js/42_under.js', 26], ['js/43_cabin.js', 37], ['js/50_circuit.js', 13], ['js/51_engine.js', 9], ['js/52_faults.js', 55], ['js/53_work.js', 40], ['js/54_check.js', 13], ['js/60_tools.js', 16], ['js/61_sound.js', 12], ['js/62_points.js', 4], ['js/63_live.js', 12], ['js/70_book.js', 12], ['js/71_ui.js', 41], ['js/75_weld.js', 8], ['js/80_main.js', 42]];
   const all = FILES.reduce((a, f) => a + f[1], 0), bar = document.getElementById('bar'), load = document.getElementById('load'); let got = 0;
   const words = ['Opening the roller door', 'Backing the car in', 'Hanging up the spanners', 'Boiling the kettle'];
   const fail = f => { load.textContent = 'Could not fetch ' + f + '. Check your connection and load the page again.'; };

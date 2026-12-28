@@ -31,8 +31,8 @@ function netlist() {
   if (ign !== 'off') { if (k === 1 || k === 2) r('MF', 'AC', 0.01, 'acc'); if (k === 3 || (k === 2 && ign !== 'worn')) r('MF', 'IG', 0.01, 'ign'); if (k === 3) r('MF', 'SW', 0.02, 'crank'); }
   if (wired('inhibitor')) { if (S.gear === 'N' || (S.gear === 'P' && good('inhibitor'))) r('SW', 'SS', 0.03, 'inh'); if (S.gear === 'R') r('GA', 'RV', 0.03, 'rev'); }
   /* ignition: ballast (bypassed while cranking), coil, points */
-  r('IG', 'CB', wired('ballast') && good('ballast') ? 1.5 : OPEN, 'ballast'); if (S.rel.sol && k === 3 && wired('starter')) r('ST', 'CB', 0.08, 'bypass');
-  r('CB', 'CN', wired('coil') && good('coil') ? 1.5 : OPEN, 'coil');
+  r('IG', 'CB', wired('ballast') && good('ballast') ? FIG.ballast : OPEN, 'ballast'); if (S.rel.sol && k === 3 && wired('starter')) r('ST', 'CB', 0.08, 'bypass');
+  r('CB', 'CN', wired('coil') && good('coil') ? FIG.coil : OPEN, 'coil');
   if (PARTS.points.on && PARTS.distributor.on) { const g = PARTS.points.val.gap, c = PARTS.points.cond, base = c === 'burnt' ? 1.9 : 0.04, dwell = clamp(0.58 - (g - 0.5) * 0.7, 0.12, 0.9); r('CN', 'E', !turning || c === 'closed' || g < 0.08 ? base : base + 3 * (1 / dwell - 1), 'points'); }
   /* lamps */
   const sr = wired('stalkR') ? con('stalkR') : 'off', fuse = (i, a, b) => r(a, b, wired('fuse' + i) && good('fuse' + i) ? 0.006 : OPEN, 'f' + i);

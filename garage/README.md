@@ -20,6 +20,7 @@ It loads nothing from anywhere else.
 - The multimeter and test lamp work on 79 real points in the wiring. Volts and ohms come from solving the circuit.
 - **Manual** has fault finding, how-to steps, figures, wiring and an index of parts.
 - There are 108 faults: mechanical, electrical and interior. A Master job has two at once.
+- On a phone or tablet it draws a lighter picture. Add `?draw=light` or `?draw=full` to the address to choose for yourself.
 
 ## How it works
 
@@ -29,13 +30,16 @@ So a part that is out makes the same trouble as a part that is broken, and mendi
 
 | File | What it holds |
 | --- | --- |
+| `js/10_core.js`, `12_cut.js` | Materials, shape building, and the cutter that turns the shell into separate panels |
 | `js/20_sigma.js` | The car's shell, made from `../src/car.js` by `tools/build_car.py`. Do not edit it by hand |
 | `js/21_shell.js`, `30_shed.js` | Openings for the bonnet, boot and doors; the garage |
+| `js/38_figures.js` | Every torque, gap, fill and resistance, with the book it came from. Change a number here and the parts, the hints, the road test and the manual follow |
 | `js/40_parts.js` to `43_cabin.js` | Every part: its shape, fasteners, what is in its way, and what each kind of damage looks like |
 | `js/50_circuit.js`, `51_engine.js` | Wiring, engine, cooling, brakes and suspension |
 | `js/52_faults.js` | The faults, with the owner's words, hints and the reason each one happens |
 | `js/53_work.js`, `54_check.js` | Taking off, putting on, adjusting and filling; the road test, switch check and score |
 | `js/60_tools.js` to `63_live.js` | Tools, sound and music, meter points, moving needles and lamps |
+| `js/75_weld.js` | Joins everything that is standing still into a few big pieces, so there is less to draw |
 | `js/70_book.js`, `71_ui.js`, `80_main.js` | The manual, the cards and sheets, the camera and clicking |
 
 To check every fault can be noticed, mended and handed back, load the page, paste `tools/robot.js` into the console and

@@ -33,7 +33,12 @@ const BARE = { spin: 1, push: 1, twist: 1 };
 const BOLT_CACHE = {};
 function P(id, o) {
   const p = Object.assign({ id, f: [], needs: [], cost: 5, on: true, cond: 'ok', bad: {}, ok: 'Nothing wrong with it.', val: {} }, o);
-  const g = new Geo(); if (o.m) o.m(g); p.grp = Object.keys(g.b).length ? g.build() : new THREE.Group(); p.grp.userData.part = p; p.grp.children.forEach(m => { m.userData.part = p; });
+  const g = new Geo(); if (o.m) o.m(g);
+  /* mv shifts a part from where its numbers put it, and mir turns it over to the other side of the car */
+  if (o.mv || o.mir) {
+    const [x, y, z] = o.mv || [0, 0, 0], k = o.mir ? -1 : 1; p.f = p.f.map(([t, a, d, e]) => { const q = dirOf(d || 'y'); return [t, [a[0] + x, a[1] + y, (a[2] + z) * k], [q.x, q.y, q.z * k], e]; });
+    for (const m in g.b) g.b[m].forEach(([h]) => { h.translate(x, y, z); if (!o.mir) return; h.scale(1, 1, -1); const n = h.index ? Array.from(h.index.array) : Array.from({ length: h.attributes.position.count }, (_, i) => i); for (let i = 0; i < n.length; i += 3) { const t = n[i]; n[i] = n[i + 1]; n[i + 1] = t; } h.setIndex(n); });
+  } p.grp = Object.keys(g.b).length ? g.build() : new THREE.Group(); p.grp.userData.part = p; p.grp.children.forEach(m => { m.userData.part = p; });
   if (!p.grp.userData.home) { p.grp.userData.home = V3(0, 0, 0); p.grp.userData.size = 0.1; }
   p.home = p.grp.userData.home; p.size = p.grp.userData.size;
   if (p.adopt) p.adopt.forEach(m => { m.updateMatrix(); m.position.sub(p.home); p.grp.add(m); m.userData.part = p; m.userData.own = true; });

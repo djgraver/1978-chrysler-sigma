@@ -56,6 +56,6 @@ function stepCar(dt) { S.t += dt; wiring(dt); stepEngine(dt); if (S.wip && Math.
 function pass(minutes) { const n = Math.round(minutes * 60 / 6 / 0.05); for (let i = 0; i < n; i++) { if (i % 12 === 0) wiring(0.6); stepEngine(0.05); } S.t += minutes; }
 /* the numbers a good car leaves the shed with */
 const SPEC = {
-  points: { gap: [0.45, 0.55, 0.50, 'mm', 'Points gap'] }, plug: { gap: [0.70, 0.80, 0.75, 'mm', 'Plug gap'] }, distributor: { deg: [4, 7, 5, '° before top', 'Ignition timing'] },
-  rocker: { gap: [0.12, 0.18, 0.15, 'mm', 'Inlet valve clearance, hot'] }, fanBelt: { slack: [7, 13, 10, 'mm', 'Fan belt slack'] }, hbCable: { clicks: [5, 8, 6, 'clicks', 'Handbrake travel'] }, idle: [700, 900, 'rpm']
+  points: { gap: [...FIG.points, 'mm', 'Points gap'] }, plug: { gap: [...FIG.plugGap, 'mm', 'Plug gap'] }, distributor: { deg: [...FIG.timing, '° before top', 'Ignition timing'] },
+  rocker: { gap: [...FIG.valveIn, 'mm', 'Inlet valve clearance, hot'] }, fanBelt: { slack: [...FIG.fanBelt, 'mm', 'Fan belt slack'] }, hbCable: { clicks: [...FIG.handbrake, 'clicks', 'Handbrake travel'] }, idle: [...FIG.idle, 'rpm']
 };
