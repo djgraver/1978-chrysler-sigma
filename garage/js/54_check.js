@@ -29,7 +29,7 @@ function outOfSpec() { const L = []; ['points', 'distributor', 'rocker', 'fanBel
 
 /* once round the block. Returns what the driver notices, good and bad, in the order it happens. */
 function roadTest() {
-  const L = [], bad = t => L.push({ ok: false, t }), ok = t => L.push({ ok: true, t }), stop = t => { bad(t); return { lines: L, drove: false }; }; took(20);
+  const L = [], bad = t => L.push({ ok: false, t }), ok = t => L.push({ ok: true, t }), stop = t => { bad(t); S.thr = 0; S.brake = 0; return { lines: L, drove: false }; }; took(20);
   if (S.up > 0.05) return stop('It is still up on the hoist. Bring it down first.'); if (S.run) { S.key = 0; S.run = false; S.rpm = 0; }
   const off = leftOver().filter(q => q.sev === 3); if (off.length) return stop(off.length === 1 ? off[0].t : off.length + ' parts are still on the bench. ' + off[0].t); const w = ['wFR', 'wFL', 'wRR', 'wRL'].find(k => PARTS[k].f.some(f => f.st < 2)); if (w && !JOB.faults.some(q => q.parts[w] === 'loose')) return stop('The wheel nuts are loose. You get as far as the gutter.');
   Object.assign(S, { key: 2, gear: 'P', thr: 0.02, brake: 0.5, lights: 0, fan: 0, wip: 0, ind: 0, haz: 0, radio: 0, horn: 0, lighter: 0 }); const run = (s, f) => { for (let i = 0; i < s * 30; i++) { stepCar(1 / 30); if (f) f(); } }; run(0.4); const dash = amp(S.I, 'lOil') > 0.05, clicks = S.click || 0; let peak = 0, fired = 0; S.key = 3; run(4.5, () => { peak = Math.max(peak, S.rpm); if (S.run) { fired = 1; S.key = 2; } });
@@ -49,7 +49,7 @@ function roadTest() {
   if (amp(S.I, 'lOil') > 0.05) bad('The oil lamp stays on.'); if (PARTS.rocker.val.gap > 0.2) bad('Tick, tick, tick from the top of the engine.'); if (S.atf < 4.6) bad('It is slow to take up in Drive, and it slips.'); if (S.oil < 1.2) bad('The bottom of the engine is knocking. Turn it off!');
   /* stop */
   const b = brakes(); if (b.spongy > 0.2) bad('The brake pedal is spongy.'); else if (b.travel > 0.8) bad('The brake pedal goes nearly to the floor.'); if (con('hbCable') === 'ok' && !inSpec('hbCable')) bad('The handbrake comes up too far before it bites.'); const said = {}; ORDER.forEach(id => { const p = PARTS[id]; if (p.cond !== 'ok' && FEEL[id] && !said[FEEL[id]]) { said[FEEL[id]] = 1; bad(FEEL[id]); } });
-  if (con('battery') === 'dead' || S.soc < 0.2) bad('The battery is close to flat.'); if (!L.some(q => !q.ok)) ok('Brakes straight, steers straight, no rattles.'); if (!S.run) bad('It stalls on the way home.'); S.key = 0; S.brake = 0; S.hand = 1; S.gear = 'P'; run(1.5); return { lines: L, drove: true };
+  if (con('battery') === 'dead' || S.soc < 0.2) bad('The battery is close to flat.'); if (!L.some(q => !q.ok)) ok('Brakes straight, steers straight, no rattles.'); if (!S.run) bad('It stalls on the way home.'); S.key = 0; S.brake = 0; S.thr = 0; S.hand = 1; S.gear = 'P'; run(1.5); return { lines: L, drove: true };
 }
 /* hand the keys back */
 function handBack() {

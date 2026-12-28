@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<title>The Sigma Shed</title>
+<meta name="claude:search" content="A 1970s home garage game in 3D. Press the red button to put a hidden fault on an orange 1978 Chrysler Sigma, then find it and fix it with real tools: spanners, a multimeter, a timing light, a torque wrench. Over a hundred mechanical, electrical and interior faults, a workshop manual, and six original 70s tunes on the stereo. A car mechanic simulator and repair puzzle.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2a160c">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="starting">
+<canvas id="gl" tabindex="0" aria-label="The shed, with the car in it. Drag to look around, scroll to move closer, click a part or a bolt to work on it."></canvas>
+<div id="points" aria-hidden="true"></div>
+<div id="tip" role="status"></div>
+
+<header id="top">
+  <h1>The Sigma Shed</h1>
+  <div id="clock" title="Time and parts on this job"></div>
+  <div id="radio" role="group" aria-label="Shed stereo"></div>
+  <nav aria-label="Books">
+    <button id="b-manual" data-a="manual">Manual</button><button id="b-book" data-a="jobs">Job book</button><button id="b-sound" data-a="mute" aria-pressed="false">Sound on</button>
+  </nav>
+</header>
+
+<aside id="job" aria-label="Job card"></aside>
+<aside id="card" aria-label="Part card"></aside>
+<section id="ctl" aria-label="Driver's controls" hidden></section>
+<div id="notes" aria-live="polite"></div>
+
+<footer id="foot">
+  <nav id="places" aria-label="Places to work"></nav>
+  <div id="roll" role="toolbar" aria-label="Tools"></div>
+</footer>
+
+<div id="sheet" hidden></div>
+<div id="fade" aria-hidden="true"><p></p></div>
+
+<main id="start">
+  <div class="sign">
+    <h2>The Sigma Shed</h2>
+    <p class="lead">There is a 1978 Chrysler Sigma in the shed, and it was running fine when it came in.</p>
+    <p>Press the button and something goes wrong with it. The owner tells you what they noticed. You find out what it is, mend it with your own hands, and give back the keys.</p>
+    <div id="begin"><div class="bar"><i id="bar"></i></div><p id="load">Opening the roller door</p></div>
+  </div>
+</main>
+<noscript>This game needs JavaScript.</noscript>
+
+<script>
+/* fetch the shed piece by piece, and show how much of it has come */
+{
+  const FILES = [['three.min.js', 603], ['js/10_core.js', 12], ['js/20_sigma.js', 75], ['js/21_shell.js', 13], ['js/30_shed.js', 32], ['js/40_parts.js', 6], ['js/41_bay.js', 51], ['js/42_under.js', 25], ['js/43_cabin.js', 38], ['js/50_circuit.js', 15], ['js/51_engine.js', 14], ['js/52_faults.js', 58], ['js/53_work.js', 40], ['js/54_check.js', 17], ['js/60_tools.js', 17], ['js/61_sound.js', 15], ['js/62_points.js', 8], ['js/63_live.js', 16], ['js/70_book.js', 14], ['js/71_ui.js', 40], ['js/80_main.js', 14]];
+  const all = FILES.reduce((a, f) => a + f[1], 0), bar = document.getElementById('bar'), load = document.getElementById('load'); let got = 0;
+  const words = ['Opening the roller door', 'Backing the car in', 'Hanging up the spanners', 'Boiling the kettle'];
+  const fail = f => { load.textContent = 'Could not fetch ' + f + '. Check your connection and load the page again.'; };
+  const next = i => { if (i >= FILES.length) return; const s = document.createElement('script'); s.src = FILES[i][0]; s.onload = () => { got += FILES[i][1]; bar.style.width = Math.round(got / all * 90) + '%'; load.textContent = words[Math.min(3, Math.floor(got / all * 4))]; setTimeout(() => next(i + 1), 0); }; s.onerror = () => fail(FILES[i][0]); document.body.appendChild(s); };
+  addEventListener('error', e => { if (document.body.classList.contains('starting') && e.message) load.textContent = 'Something broke on the way in: ' + e.message; });
+  /* the lettering first, because signs, dials and labels are painted with it */
+  const faces = ['400 20px Caprasimo', '400 20px "Special Elite"', '500 20px "Archivo Narrow"', '700 20px "Archivo Narrow"', '400 20px "Covered By Your Grace"'];
+  Promise.race([Promise.all(faces.map(f => document.fonts ? document.fonts.load(f) : 0)), new Promise(r => setTimeout(r, 4000))]).catch(() => 0).then(() => next(0));
+}
+</script>
+</body>
+</html>

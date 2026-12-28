@@ -6,6 +6,9 @@ const ORANGE = '#e8590c', HINGE = {};           /* HINGE.bonnet = { g, open, k, 
 const DOOR_POLY = [[0.768, 0.618], [0.800, 0.572], [0.831, 0.511], [0.864, 0.413], [0.876, 0.331], [0.862, 0.195], [0.808, 0.028], [-0.117, 0.028], [-0.103, 0.354], [-0.128, 0.618], [-0.146, 0.900], [-0.128, 0.992], [0.268, 0.976], [0.318, 0.957], [0.450, 0.853], [0.768, 0.618]].slice(0, -1).map(p => [p[0], p[1] + H0]);
 {
   const HEAD = SG.glslSd('sdDoor', DOOR_POLY) + 'bool inBon(vec3 p){float a=abs(p.z);return p.x>0.957+0.05*(1.0-a*a/0.45)&&a<0.641&&p.x<2.092&&p.y>0.60;}\nbool inBoot(vec3 p){return p.x<-1.506&&abs(p.z)<0.672&&p.x>-2.012&&p.y>0.80;}\nbool inDoor(vec3 p,float s){return p.z*s>0.42&&sdDoor(p.xy)<0.0;}\n';
+  /* the same three openings again, for the mouse: a ray has to pass where the shader has cut */
+  const inPoly = (x, y) => { let k = false; for (let i = 0, j = DOOR_POLY.length - 1; i < DOOR_POLY.length; j = i++) { const a = DOOR_POLY[i], b = DOOR_POLY[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) k = !k; } return k; };
+  const HOLE = { bn: p => { const a = Math.abs(p.z); return p.x > 0.957 + 0.05 * (1 - a * a / 0.45) && a < 0.641 && p.x < 2.092 && p.y > 0.60; }, bt: p => p.x < -1.506 && Math.abs(p.z) < 0.672 && p.x > -2.012 && p.y > 0.80, dR: p => p.z > 0.42 && inPoly(p.x, p.y), dL: p => -p.z > 0.42 && inPoly(p.x, p.y) };
   const cache = new Map();
   const carve = (mat, key, cond, extra) => {
     const id = mat.uuid + key; if (cache.has(id)) return cache.get(id);
@@ -26,14 +29,14 @@ const DOOR_POLY = [[0.768, 0.618], [0.800, 0.572], [0.831, 0.511], [0.864, 0.413
     if (!m.isMesh) return;
     m.updateMatrixWorld(true); box.setFromObject(m);
     const plain = m.position.lengthSq() < 1e-9 && Math.abs(m.rotation.x) + Math.abs(m.rotation.y) + Math.abs(m.rotation.z) < 1e-6;
-    const mk = (mat, to) => { const c = new THREE.Mesh(m.geometry, mat); c.castShadow = m.castShadow; c.receiveShadow = m.receiveShadow; c.renderOrder = m.renderOrder; to.add(c); return c; };
+    const mk = (mat, to, key) => { const c = new THREE.Mesh(m.geometry, mat); c.castShadow = m.castShadow; c.receiveShadow = m.receiveShadow; c.renderOrder = m.renderOrder; c.userData.solid = HOLE[key]; to.add(c); return c; };
     if (m.material === SG.floorMat) { m.visible = false; return; }
     if (plain) {
       const cond = [];
       const sideMetal = [SG.paintSide, SG.paintLow, SG.chromeSide, SG.glassSide].includes(m.material), inDoorBox = box.max.x > -0.1 && box.min.x < 0.80 && box.max.y > 0.33 && Math.max(box.max.z, -box.min.z) > 0.6 && m.material !== SG.paintCap && m.material !== SG.chromeCap && m.material !== SG.glassCap;
-      if (inDoorBox) { mk(carve(m.material, 'dR', '!inDoor(vLoc,1.0)'), dR); mk(carve(m.material, 'dL', '!inDoor(vLoc,-1.0)'), dL); cond.push('inDoor(vLoc,1.0)', 'inDoor(vLoc,-1.0)'); }
-      if (m.material === SG.paintSide) { mk(carve(m.material, 'bn', '!inBon(vLoc)', under), bon); mk(carve(m.material, 'bt', '!inBoot(vLoc)', under), boot); cond.push('inBon(vLoc)', 'inBoot(vLoc)'); }
-      if (cond.length) m.material = carve(m.material, 'body' + cond.length, cond.join('||'));
+      const cut = []; if (inDoorBox) { cut.push('dR', 'dL'); mk(carve(m.material, 'dR', '!inDoor(vLoc,1.0)'), dR, 'dR'); mk(carve(m.material, 'dL', '!inDoor(vLoc,-1.0)'), dL, 'dL'); cond.push('inDoor(vLoc,1.0)', 'inDoor(vLoc,-1.0)'); }
+      if (m.material === SG.paintSide) { cut.push('bn', 'bt'); mk(carve(m.material, 'bn', '!inBon(vLoc)', under), bon, 'bn'); mk(carve(m.material, 'bt', '!inBoot(vLoc)', under), boot, 'bt'); cond.push('inBon(vLoc)', 'inBoot(vLoc)'); }
+      if (cut.length) m.userData.solid = p => !cut.some(k => HOLE[k](p)); if (cond.length) m.material = carve(m.material, 'body' + cond.length, cond.join('||'));
     } else {
       const c = box.getCenter(V3(0, 0, 0));
       /* handles, lock and mirror ride on the doors */
