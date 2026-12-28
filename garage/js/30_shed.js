@@ -49,7 +49,7 @@ const DUST = [];
     for (let i = 0; i < 9000; i++) { const y = hh * 0.76 + Math.pow(rnd(), 1.4) * hh * 0.24; g.fillStyle = ['rgba(60,48,34,.28)', 'rgba(240,220,180,.25)'][i % 2]; const r = 1 + (y / hh - 0.75) * 14; g.fillRect(rnd() * w, y, r * 1.6, r); }
     g.strokeStyle = '#cfc7b4'; g.lineWidth = 5; const hx = w * 0.43, hy = hh * 0.77; g.beginPath(); g.moveTo(hx, hy); g.lineTo(hx, hy - 120); g.moveTo(hx - 80, hy - 128); g.lineTo(hx + 80, hy - 112); g.moveTo(hx - 66, hy - 104); g.lineTo(hx + 66, hy - 136); g.stroke(); [['#d1542a', -60], ['#f2efe4', -30], ['#3b6d86', 24], ['#e2a02e', 52]].forEach(([c, d]) => { g.fillStyle = c; g.fillRect(hx + d, hy - 118, 24, 38); });
   });
-  const out = new THREE.Mesh(new THREE.PlaneGeometry(9.4, 3.6), new THREE.MeshBasicMaterial({ map: view, toneMapped: false })); out.position.set(x0 - 3.2, 2.42, 0); out.rotation.y = Math.PI / 2; scene.add(out);
+  const out = new THREE.Mesh(new THREE.PlaneGeometry(11, 4.5), new THREE.MeshBasicMaterial({ map: view, toneMapped: false })); out.position.set(x0 - 3.4, 2.2, 0); out.rotation.y = Math.PI / 2; scene.add(out);
   const apron = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 9), new THREE.MeshStandardMaterial({ color: COL('#b39a74'), roughness: 1 })); apron.rotation.x = -Math.PI / 2; apron.position.set(x0 - 1.8, -0.01, 0); apron.receiveShadow = true; scene.add(apron);
   /* ---------- roof: iron on timber ---------- */
   const iron = art(512, 64, (g, w, hh) => { for (let x = 0; x < w; x++) { const c = 118 + 46 * Math.sin(x / w * Math.PI * 32); g.fillStyle = 'rgb(' + (c | 0) + ',' + (c * 0.95 | 0) + ',' + (c * 0.86 | 0) + ')'; g.fillRect(x, 0, 1, hh); } }, { repeat: [4, 1] });

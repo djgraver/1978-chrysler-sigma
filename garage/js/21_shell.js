@@ -47,9 +47,11 @@ const DOOR_POLY = [[0.768, 0.618], [0.800, 0.572], [0.831, 0.511], [0.864, 0.413
 
   /* ---------- engine bay ---------- */
   const g = new Geo(), OR = '#c64a0a';
+  /* how high the wheel arch dome reaches at x: the inner wing has to clear it */
+  const domeTop = x => { let t = 0.44; SG.ARCH_F.forEach(p => { const dx = p[0] - SG.AX_F, dy = p[1] - SG.TYRE_R, d = Math.hypot(dx, dy) || 1, X = p[0] + dx / d * 0.062, Y = p[1] + dy / d * 0.066; if (Math.abs(X - x) < 0.055) t = Math.max(t, Y); }); return t; };
   [1, -1].forEach(s => {
     sheet(range(0.94, 2.03, 22).map(x => {
-      const arch = Math.max(0, 1 - Math.pow((x - SG.AX_F) / 0.40, 2)), top = 0.44 + 0.27 * Math.sqrt(arch), d = SG.deck(x, 0.645);
+      const top = domeTop(x), d = SG.deck(x, 0.645);
       return [[x, d - 0.004, s * 0.655], [x, d - 0.018, s * 0.638], [x, d - 0.055, s * 0.628], [x, Math.min(top + 0.06, d - 0.06), s * 0.60], [x, Math.min(top + 0.045, d - 0.07), s * 0.50], [x, top - 0.005, s * 0.405], [x, 0.40, s * 0.386], [x, 0.30, s * 0.380]];
     }), 'paint', OR, CAR);
     g.lathe([[0.001, 0.045], [0.05, 0.045], [0.062, 0.036], [0.085, 0.030], [0.100, 0.0], [0.115, -0.06]], [1.40, 0.795, s * 0.52], 'y', 'paint', OR, 28);   /* strut tower */
