@@ -18,6 +18,8 @@ const PLACES = {
   bench: { t: 'Bench', n: 'The bench', d: 'What comes off the car goes here, small things on top and big things on the floor.', z: [], eye: [0.35, 1.78, -1.72], at: [0.05, 0.98, -3.05], lead: 0.35, max: 2.2 }
 };
 ['wFR', 'wFL', 'wRR', 'wRL'].forEach(k => { const h = PARTS[k].home, q = PLACES[k]; q.at = [h.x, h.y, h.z]; q.eye[0] = h.x + (h.x > 0 ? 0.42 : -0.42); });
+/* parts borrowed whole from the body were never measured */
+ORDER.forEach(id => { const p = PARTS[id]; if ((p.adopt || p.size === 0.1) && p.grp.children.length) p.size = new THREE.Box3().setFromObject(p.grp).getSize(new THREE.Vector3()).length() || 0.1; });
 const ROLE = { bay: 'bay', front: 'front', boot: 'boot', cabin: 'cabin', doorR: 'doorR', doorL: 'doorL' }, EYELINE = /^(dash|hood|cluster|dashBulb|radio|heatCtl|hornPad|steerWheel|shroud|stalkR|stalkL|key|ignSwitch|lighter)$/;
 const placeOf = p => p.z === 'under' ? (p.home.x + (p.shift ? p.shift.x : 0) > 0.05 ? 'under' : 'tail') : p.z === 'dash' ? (EYELINE.test(p.id) ? 'seat' : 'dash') : ROLE[p.z] || p.z;
 
@@ -46,13 +48,15 @@ function frameShift() { const w = innerWidth, h = innerHeight; if (!UI.on) { if 
 
 /* ---------- walking about ---------- */
 let cutT = 0;
+/* a phone has no room for the job card and the car at once */
+const tuck = () => { if (innerWidth <= 640) UI.shut = true; };
 function goTo(k, cut) {
-  const q = PLACES[k], was = PLACES[UI.place]; UI.place = k; UI.open = false; CAM.drift = false; if (UI.sel && placeOf(UI.sel) !== k && !(k === 'bench' && !UI.sel.on) && !(k === 'seat' && UI.sel.z === 'dash')) UI.sel = null;
+  const q = PLACES[k], was = PLACES[UI.place]; UI.place = k; UI.open = false; CAM.drift = false; if (k !== 'shed') tuck(); if (UI.sel && placeOf(UI.sel) !== k && !(k === 'bench' && !UI.sel.on) && !(k === 'seat' && UI.sel.z === 'dash')) UI.sel = null;
   if (k !== 'bench') for (const h in HINGE) { const o = (q.open || []).includes(h) ? 1 : 0; if (HINGE[h].to !== o) { HINGE[h].to = o; sfx(o ? 'creak' : 'door'); } } if (q.up !== undefined && S.up !== q.up) hoist(q.up); if (q.ctl && innerWidth > 640) showCtl(true); else if (was.ctl && !q.ctl) showCtl(false);
   const far = cut || q.inside || was.inside || q.world || was.world, set = () => aim(v3(q.eye), v3(q.at), q.look, far); if (far && !cut && !REDUCED) { canvas.style.transition = 'opacity .13s'; canvas.style.opacity = 0; clearTimeout(cutT); cutT = setTimeout(() => { set(); canvas.style.opacity = 1; }, 140); } else { canvas.style.opacity = 1; set(); }
   const b = $('places').querySelector('[data-id="' + k + '"]'); if (b && drawnOnce) setTimeout(() => { const c = $('places').querySelector('[data-id="' + k + '"]'), P_ = $('places'); if (c) P_.scrollTo({ left: c.offsetLeft - P_.clientWidth / 2 + c.offsetWidth / 2, behavior: REDUCED ? 'auto' : 'smooth' }); }, 30);
 }
-function hoist(up) { if (S.up === up) return; if (up && S.run && GEARS[S.gear] && !S.hand) S.gear = 'P'; S.up = up; took(1); if (up) for (const h in HINGE) HINGE[h].to = 0; }
+function hoist(up) { if (S.up === up) return; if (!up) { const w = ['wFR', 'wFL', 'wRR', 'wRL'].find(k => !PARTS[k].on); if (w) { say('Put the wheel back on before you let the car down.', 'no'); return; } } if (up && S.run && GEARS[S.gear] && !S.hand) S.gear = 'P'; S.up = up; took(1); if (up) for (const h in HINGE) HINGE[h].to = 0; }
 const worldOf = p => p.root.localToWorld(p.home.clone());
 /* the side of a part you would really look at it from: down onto the engine, up at the floor, back into the boot */
 function sideOf(p, k) {
@@ -71,7 +75,7 @@ const MOVES = []; const tween = (T, fn) => new Promise(ok => { MOVES.push({ t: 0
 let line = Promise.resolve(), jobs = 0; const queue = fn => { jobs++; line = line.then(fn).catch(e => { console.error(e); }).then(() => { jobs--; refresh(); }); return line; };
 function stepMoves(dt) { for (let i = MOVES.length - 1; i >= 0; i--) { const m = MOVES[i]; m.t += dt; const k = Math.min(1, m.t / m.T); m.fn(k); if (k >= 1) { MOVES.splice(i, 1); m.ok(); } } if (MOVES.length) shade(2); }
 const TURNS = /^(hand|s\d+|plugskt|torque|phil|flat|pliers|trim|strap)$/;
-function pickTool(id) { if (TOOL.id === id) return; TOOL.id = id; if (id === 'meter' || id === 'lamp') { if (!TOOL.black) TOOL.black = POINTS[2]; UI.sel = null; UI.lead = 'red'; } if (id === 'torque' && UI.assist && UI.sel) { const f = UI.sel.f.find(q => q.tq); if (f) TOOL.nm = f.tq; } sfx('clink'); const b = $('roll').querySelector('[data-id="' + id + '"]'); if (b && innerWidth <= 1180) { const R = $('roll'); R.scrollTo({ left: b.closest('fieldset').offsetLeft + b.offsetLeft - R.clientWidth / 2, behavior: 'auto' }); } }
+function pickTool(id) { if (TOOL.id === id) return; TOOL.id = id; if (id === 'meter' || id === 'lamp') { if (!TOOL.black) TOOL.black = POINTS[2]; UI.sel = null; UI.lead = 'red'; tuck(); } if (id === 'torque' && UI.assist && UI.sel) { const f = UI.sel.f.find(q => q.tq); if (f) TOOL.nm = f.tq; } sfx('clink'); }
 const noise = f => { const t = f.type.replace(/\d+/, ''); sfx(/^(h|n|plugs|pipe)$/.test(t) ? 'ratchet' : /^(ph|fl|cl|wing)$/.test(t) ? 'screw' : 'snap'); };
 async function bolt(f, want) {
   if (UI.assist && TOOL.id !== f.tool && !(TOOL.id === 'torque' && want !== 0 && f.tq && f.st >= 2)) { TOOL.id = f.tool; drawRoll(); } const was = f.st, tight = TOOL.id === 'torque'; if (want === undefined && !tight) want = f.st >= 2 ? 0 : 2; if (!turn(f, tight ? undefined : want)) return false;
@@ -166,7 +170,7 @@ function hover(x, y) {
 const nearDot = (x, y, r) => { let b = null, m = r; DOTS.forEach(d => { const k = Math.hypot(d.x - x, d.y - y); if (k < m) { m = k; b = d; } }); return b; };
 function press(x, y, touch) {
   hoverOff(); if (TOOL.id === 'meter' || TOOL.id === 'lamp') { const d = nearDot(x, y, touch ? 30 : 20); if (d) { probe(d.q); refresh(); return; } if (DOTS.length) return; } const f = TURNS.test(TOOL.id) ? hitBolt(x, y, touch ? 21 : 14) : null; if (f) { UI.sel = f.part; drawCard(); queue(() => bolt(f)); return; }
-  if (UI.place !== 'shed') { const h = hitPart(x, y); if (h && h.p) { const p = h.p; UI.sel = p; if (FITS[TOOL.id] && FITS[TOOL.id](p)) applyTool(p); refresh(); return; } } if (UI.place === 'shed' || UI.place === 'bench') { const h = hitShed(x, y); if (h) { h.f(); refresh(); return; } } UI.sel = null; UI.open = false; refresh();
+  if (UI.place !== 'shed') { const h = hitPart(x, y); if (h && h.p) { const p = h.p; UI.sel = p; tuck(); if (FITS[TOOL.id] && FITS[TOOL.id](p)) applyTool(p); refresh(); return; } } if (UI.place === 'shed' || UI.place === 'bench') { const h = hitShed(x, y); if (h) { h.f(); refresh(); return; } } UI.sel = null; UI.open = false; refresh();
 }
 /* ---------- fingers and mice ---------- */
 {
@@ -182,10 +186,12 @@ let MOUSE = null, lastMouse = '';
 
 /* ---------- the part you have picked: a ghost of it where it belongs, or its shape seen through whatever is in front ---------- */
 const XRAY = new THREE.MeshBasicMaterial({ color: COL('#ffc95e'), transparent: true, opacity: 0.42, depthWrite: false, depthFunc: THREE.GreaterDepth, side: THREE.FrontSide });
+/* measured from a little in front of itself, so that a part does not shine through its own front */
+const NEARER = { value: 0.05 }; XRAY.onBeforeCompile = sh => { sh.uniforms.nearer = NEARER; sh.vertexShader = 'uniform float nearer;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vec4 qq = projectionMatrix * vec4(mvPosition.xyz * (1.0 - nearer / length(mvPosition.xyz)), 1.0); gl_Position.z = qq.z / qq.w * gl_Position.w;'); };
 const GH = []; let ghostId = '';
 function drawGhost() {
   const p = UI.sel, id = p && (!p.on || !p.fixed) ? p.id + p.on + p.f.map(f => f.st > 0 ? 1 : 0).join('') : ''; if (id === ghostId) return; GH.forEach(g => g.parent.remove(g)); GH.length = 0; ghostId = id; if (!id) return; const add = (o, at, mat) => { const g = shape(o, mat); g.visible = true; g.position.copy(at); g.traverse(m => { m.renderOrder = 9; }); p.root.add(g); GH.push(g); };
-  if (!p.on) { if (UI.place !== 'bench') add(p.grp, p.home, GHOST); return; } add(p.grp, p.grp.position, XRAY); p.f.forEach(f => { if (f.st > 0 && !BARE[f.type] && !f.hidden) add(f.g, f.g.position, XRAY); });
+  if (!p.on) { if (UI.place !== 'bench') add(p.grp, p.home, GHOST); return; } NEARER.value = clamp(p.size * 0.42, 0.012, 0.34); add(p.grp, p.grp.position, XRAY); p.f.forEach(f => { if (f.st > 0 && !BARE[f.type] && !f.hidden) add(f.g, f.g.position, XRAY); });
 }
 let drawnOnce = false;
 function refresh() { benchSync(); cull(); drawGhost(); drawAll(); drawDots(); frameShift(); drawnOnce = true; shade(3); }

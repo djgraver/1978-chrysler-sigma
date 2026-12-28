@@ -141,7 +141,7 @@ const DUST = [];
   SHED.lead = new THREE.PointLight(COL('#fff2dc'), 0.0, 3.2, 1.5); scene.add(SHED.lead); SHED.sun = sun; SHED.top = top;
   /* a slow drift of dust in the sun */
   const dg = new THREE.BufferGeometry(), dp = new Float32Array(260 * 3); for (let i = 0; i < 260; i++) { dp[i * 3] = x0 + rnd() * 7; dp[i * 3 + 1] = rnd() * 2.8; dp[i * 3 + 2] = (rnd() - 0.5) * 5; } dg.setAttribute('position', new THREE.BufferAttribute(dp, 3));
-  const dust = new THREE.Points(dg, new THREE.PointsMaterial({ size: 0.008, color: COL('#ffdca0'), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending })); scene.add(dust); SHED.dust = dust;
+  const dust = new THREE.Points(dg, new THREE.PointsMaterial({ size: 0.010, map: art(32, 32, g => { const r = g.createRadialGradient(16, 16, 1, 16, 16, 16); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 32, 32); }), color: COL('#ffdca0'), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending })); scene.add(dust); SHED.dust = dust;
   if (!REDUCED) SHED.spin.push(t => { dust.rotation.y = Math.sin(t * 0.02) * 0.12; dust.position.y = Math.sin(t * 0.07) * 0.12; });
 }
 /* what shiny things see: the shed itself, photographed once from where the car stands */

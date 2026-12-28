@@ -4,6 +4,7 @@ An orange 1978 Chrysler Sigma GL (GE series, Astron 2000) modelled from photogra
 
 - `index.html` is the simulator.
 - `viewer.html` is the car on its own, to orbit and inspect.
+- `garage/` is The Sigma Shed, a separate game: the same car in a 1970s garage, with a button that generates a fault for you to find and repair. See [garage/README.md](garage/README.md).
 
 ## Running it
 

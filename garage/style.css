@@ -161,7 +161,7 @@ input[type=search],input[type=range]{font:500 16px var(--body)}
 #start .k{display:block;font-size:15px;color:#dcbf8a;margin:10px 0 5px}
 #fade{position:fixed;inset:0;background:#140a05;z-index:7;display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .5s}#fade.on{opacity:1}#fade p{font:400 clamp(24px,5vw,40px)/1.1 var(--fat);color:var(--gold);text-align:center;padding:0 20px}
 #points b{position:fixed;left:0;top:0;width:15px;height:15px;margin:-8px 0 0 -8px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 2px #1b1410;z-index:2;pointer-events:none}
-#points b.red{background:#ff4a2a;box-shadow:0 0 0 3px #fff}#points b.black{background:#000;box-shadow:0 0 0 3px #fff}
+#points b.red,#points b.black{z-index:3}#points b.red{background:#ff4a2a;box-shadow:0 0 0 3px #fff}#points b.black{background:#000;box-shadow:0 0 0 3px #fff}
 
 @media(max-width:1180px){#radio input{display:none}#radio b{min-width:120px;max-width:150px}#ctl{width:min(420px,calc(100% - 366px))}.incar #notes{width:300px}}
 @media(max-width:900px){
@@ -171,14 +171,15 @@ input[type=search],input[type=range]{font:500 16px var(--body)}
  .incar #card{display:none}.incar #notes{left:50%;right:auto;transform:translateX(-50%);align-items:center;bottom:calc(var(--foot) + 47%)}
 }
 @media(max-width:640px){
- #job{left:8px;right:8px;width:auto;top:70px;max-height:46%}#job.shut{right:auto}
+ #top nav button{padding:0 8px;font-size:14px}#clock{width:58px;font-size:13px}#radio [data-v="-1"]{display:none}#meter{width:auto;max-width:100%;height:132px;margin:0 auto 8px}
+ #job{left:8px;right:8px;width:auto;top:70px;max-height:46%;z-index:5}#job.shut{right:auto}
  #card{left:8px;right:8px;width:auto;top:auto;bottom:calc(var(--foot) + 8px);max-height:44%}
- #card.low{max-height:62px;overflow:hidden}
+ #card.low{max-height:none;overflow:hidden;padding-bottom:0}#card.low>:not(.dymo){display:none}#card.low .dymo{margin-bottom:0}
  #notes{bottom:auto;top:124px}.incar #notes{bottom:auto;top:124px}
  #ctl{left:8px;width:calc(100% - 16px);bottom:calc(var(--foot) + 8px);max-height:50%}
  #ctl .grid{grid-template-columns:1fr}
  #places{padding:0 8px}#roll{padding:6px 8px 8px;gap:12px}
- #start{padding:0 8px 8px}#start .sign{padding:24px 18px 18px;max-height:calc(100% - 8px)}.big .press{width:112px;height:112px}
+ #start{padding:0 8px 8px}#start .sign{padding:24px 18px 18px;max-height:calc(100% - 8px)}.big .press{width:120px;height:120px}.big .press span{inset:14px;font-size:17px}
  #sheet{padding:8px}#sheet>div{padding:0 14px 16px}#sheet td:first-child{width:42%}
  #job .row{grid-template-columns:1fr 1fr}
 }

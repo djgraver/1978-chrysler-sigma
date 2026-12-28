@@ -48,9 +48,10 @@ function pull(f) {
 }
 /* some things are only wrong because they are loose */
 function settle(p) { if ((p.cond === 'loose' || p.cond === 'slipped') && p.on && p.id !== 'fanBelt' && p.f.every(f => f.st >= 2)) { p.cond = 'ok'; showPart(p); } }
+const isWheel = p => p.id[0] === 'w' && p.z === p.id;
 const held = p => p.f.filter(f => f.st > 0 && !BARE[f.type]);
 function take(p) {
-  if (p.fixed) return no('That stays on the car.'); if (!p.on) return no('It is already off.'); const r = reach(p); if (r) return no(r); if (S.run) return no('Turn the engine off first.');
+  if (p.fixed) return no('That stays on the car.'); if (!p.on) return no('It is already off.'); if (isWheel(p) && S.up < 0.5) return no('Raise the car first, or it will land on the disc.'); const r = reach(p); if (r) return no(r); if (S.run) return no('Turn the engine off first.');
   const b = blockers(p); if (b.length) return no(cap(the(PARTS[b[0]])) + (b.length > 1 ? ' and ' + (b.length - 1) + ' other thing' + (b.length > 2 ? 's are' : ' is') : ' is') + ' in the way.');
   const h = held(p); if (h.length) return no('Still held on by ' + h.length + ' × ' + h[0].words + '.'); if (p.f.some(f => f.type === 'spin' && f.st > 0) && TOOL.id !== 'strap') return no('It is on tight. Use the filter strap.');
   if (p.tape || p.glue) return no('That stays where it is. Fix it in place.');
@@ -70,7 +71,7 @@ function wet(p, off) {
 }
 const topOf = p => ORDER.filter(id => !PARTS[id].on && PARTS[id].needs.includes(p.id) && (id === 'battery' || (p.id !== 'batNeg' && p.id !== 'batPos')));
 function canFit(p) { const r = reach(p); if (r) return no(r); if (S.run) return no('Turn the engine off first.'); const b = blockers(p); if (b.length) return no(cap(the(PARTS[b[0]])) + ' is in the way.'); const t = topOf(p); if (t.length) return no(cap(the(PARTS[t[0]])) + ' has to go on before this.'); return true; }
-function fit(p) { if (p.on) return no('It is already on.'); if (!canFit(p)) return false; p.on = true; p.f.forEach(f => { f.st = BARE[f.type] ? 2 : 1; f.got = 0; }); if (p.cond === 'off' && p.id !== 'latchRodR' && p.id !== 'latchRodL') p.cond = 'ok'; took(1.2); if (p.id === 'oilFilter') S.oil = Math.max(0, S.oil - 0.2); if (p.id === 'fanBelt' && p.fresh) p.val.slack = 26; p.fresh = 0; showPart(p); say(p.f.some(f => !BARE[f.type]) ? 'It is in place, with the bolts started by hand. Now do them up.' : cap(the(p)) + ' is back on.', 'ok'); settle(p); return true; }
+function fit(p) { if (p.on) return no('It is already on.'); if (isWheel(p) && S.up < 0.5) return no('Raise the car first.'); if (!canFit(p)) return false; p.on = true; p.f.forEach(f => { f.st = BARE[f.type] ? 2 : 1; f.got = 0; }); if (p.cond === 'off' && p.id !== 'latchRodR' && p.id !== 'latchRodL') p.cond = 'ok'; took(1.2); if (p.id === 'oilFilter') S.oil = Math.max(0, S.oil - 0.2); if (p.id === 'fanBelt' && p.fresh) p.val.slack = 26; p.fresh = 0; showPart(p); say(p.f.some(f => !BARE[f.type]) ? 'It is in place, with the bolts started by hand. Now do them up.' : cap(the(p)) + ' is back on.', 'ok'); settle(p); return true; }
 /* what a new one costs: some things get mended down the road, not replaced */
 const priceOf = p => p.id[0] === 'w' && p.z[0] === 'w' && p.cond === 'flat' ? 3.5 : p.cost;
 function buy(p) {
