@@ -1,0 +1,4 @@
+<!DOCTYPE html><meta charset=utf-8><style>body{margin:0}canvas{display:block}</style><canvas id=gl></canvas><script src=three.min.js></script><script src=js/10_core.js></script><script src=js/20_sigma.js></script><script src=js/21_shell.js></script><script src=js/30_shed.js></script><script>
+SHED.dress();makeReflections();
+function shot(w,h,p,t,fov){renderer.setPixelRatio(1);renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=fov||46;camera.updateProjectionMatrix();camera.position.set(...p);camera.lookAt(...t);renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);return canvas.toDataURL('image/jpeg',.9)}
+window.ready=1</script>
