@@ -241,7 +241,13 @@ function frame(now) {
   if (!news) { LOOP.ran = false; if (++LOOP.rest === 14 && VIEW.now < VIEW.top && !document.hidden) { sharp(VIEW.top); renderer.render(scene, camera); due = 0; } return; }
   if (busy && LOOP.ran && LOOP.rest === 0) pace(raw); LOOP.rest = 0; LOOP.ran = true; if (due > 0) due--; if (LITE) { SHED.spin.forEach(f => f(T0)); scene.updateMatrixWorld(); LOOP.look = glance(); } sharp(VIEW.pr); if (shadows > 0) { shadows--; renderer.shadowMap.needsUpdate = true; } if (!frame.stop) renderer.render(scene, camera);
 }
-document.addEventListener('visibilitychange', wake); canvas.addEventListener('webglcontextrestored', () => { shade(3); wake(); });
+document.addEventListener('visibilitychange', wake); 
+/* the graphics card came back after dropping out: draw every picture, the reflections and the little screens afresh */
+function afterReset() {
+  PICTURES.concat(SG.PICTURES).forEach(t => t.redraw()); if (scene.environment) { makeReflections(true); if (TT.sc) TT.sc.environment = scene.environment; }
+  if (UI.sel) partPic(UI.sel); if ($('meter')) meterStep(true); shade(3); wake();
+}
+canvas.addEventListener('webglcontextrestored', afterReset);
 addEventListener('resize', size); document.addEventListener('visibilitychange', () => { if (AC) document.hidden ? AC.suspend() : AC.resume(); });
 (async () => {
   const say_ = (t, w) => { performance.mark(t); $('load').textContent = t; $('bar').style.width = w + '%'; return new Promise(r => setTimeout(r, 20)); }; await say_('Painting the signs', 92); CABIN.dress(); SHED.dress(); await say_('Polishing the chrome', 95); makeReflections(); await say_('Laying out the tools', 97); toolPictures(96); await say_('Kettle is on', 99); freshCar(); weld(); scene.autoUpdate = false; aim(v3(PLACES.shed.eye), v3(PLACES.shed.at), false, true); cull(); drawAll(); drawRadio(); drawStart(); size(); requestAnimationFrame(t => { last = t; frame(t); }); window.ready = 1;

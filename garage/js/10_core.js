@@ -113,12 +113,16 @@ class Geo {
     G.position.copy(c); G.userData.home = c.clone(); G.userData.size = box.isEmpty() ? 0.1 : box.getSize(V3(0, 0, 0)).length(); return G;
   }
 }
-/* flat artwork: labels, dials, posters */
+/* flat artwork: labels, dials, posters. Each one can be drawn again: when the graphics card drops out (phones do this while
+   the browser is put aside) canvases may come back empty, and an empty picture is black. See afterReset */
+const PICTURES = [], DICE = { n: 7 };
 function art(w, h, draw, o) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
   /* a phone screen has no use for the big pictures at full size */
-  let p = c; if (LITE && w * h > 6e5) { p = document.createElement('canvas'); p.width = w / 2; p.height = h / 2; p.getContext('2d').drawImage(c, 0, 0, w / 2, h / 2); }
-  const t = new THREE.CanvasTexture(p); t.encoding = THREE.sRGBEncoding; t.anisotropy = LITE ? 2 : 8; if (o && o.repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(o.repeat[0], o.repeat[1]); } return t;
+  const half = LITE && w * h > 6e5 ? 2 : 1, sheet = (W, H) => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; }, c = sheet(w / half, h / half), g = c.getContext('2d', { willReadFrequently: true });
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = LITE ? 2 : 8; if (o && o.repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(o.repeat[0], o.repeat[1]); }
+  /* the same throw of the dice each time, so stains and grain stay where they were */
+  const dice = DICE.n; t.redraw = () => { const now = DICE.n; DICE.n = dice; c.width = w / half; if (half === 1) draw(g, w, h); else { const big = sheet(w, h); draw(big.getContext('2d'), w, h); g.drawImage(big, 0, 0, c.width, c.height); } t.needsUpdate = true; if (PICTURES.includes(t)) DICE.n = now; };
+  t.redraw(); PICTURES.push(t); return t;
 }
 function decal(w, h, tex, pos, rot, o) {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial(Object.assign({ map: tex, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -2 }, o || {})));

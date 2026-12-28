@@ -2,7 +2,7 @@
 const SHED = { spin: [], lamps: [], x0: -4.3, x1: 4.4, z0: -3.5, z1: 3.5, h: 3.35 };
 const DUST = [];
 {
-  let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const rnd = () => (DICE.n = (DICE.n * 16807) % 2147483647) / 2147483647;
   const speck = (g, w, h, n, cols, a, b) => { for (let i = 0; i < n; i++) { g.fillStyle = cols[i % cols.length]; const r = a + rnd() * (b - a); g.fillRect(rnd() * w, rnd() * h, r, r); } };
   const { x0, x1, z0, z1, h } = SHED, S = new Geo(), wall = (w, ht, tex, pos, ry, o) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, ht), new THREE.MeshStandardMaterial(Object.assign({ map: tex, roughness: 0.92 }, o || {}))); m.position.set(...pos); m.rotation.y = ry; m.receiveShadow = true; scene.add(m); return m; };
   /* ---------- floor ---------- */
@@ -144,13 +144,13 @@ const DUST = [];
   const dust = new THREE.Points(dg, new THREE.PointsMaterial({ size: 0.010, map: art(32, 32, g => { const r = g.createRadialGradient(16, 16, 1, 16, 16, 16); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 32, 32); }), color: COL('#ffdca0'), transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending })); scene.add(dust); SHED.dust = dust;
   if (!REDUCED) SHED.spin.push(t => { dust.rotation.y = Math.sin(t * 0.02) * 0.12; dust.position.y = Math.sin(t * 0.07) * 0.12; });
 }
-/* what shiny things see: the shed itself, photographed once from where the car stands */
-function makeReflections() {
-  const rt = new THREE.WebGLCubeRenderTarget(LITE ? 128 : 256, LITE ? { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, encoding: THREE.sRGBEncoding, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter } : { type: THREE.HalfFloatType, format: THREE.RGBAFormat }), cube = new THREE.CubeCamera(0.1, 40, rt), hid = [CAR, SHED.dust, ...SHED.solid.children.filter(m => m.userData.mat === 'glass')], tm = renderer.toneMapping, ex = renderer.toneMappingExposure, K = 0.4, raw = [];
+/* what shiny things see: the shed itself, photographed once from where the car stands, and again if the graphics card forgot it */
+function makeReflections(again) {
+  const rt = new THREE.WebGLCubeRenderTarget(LITE ? 128 : 256, LITE ? { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, encoding: THREE.sRGBEncoding, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter } : { type: THREE.HalfFloatType, format: THREE.RGBAFormat }), cube = new THREE.CubeCamera(0.1, 40, rt), hid = [CAR, SHED.dust, ...SHED.solid.children.filter(m => m.userData.mat === 'glass'), ...WELD.sets.filter(s => s.key === 'glass').map(s => s.mesh)].filter(m => m.visible), tm = renderer.toneMapping, ex = renderer.toneMappingExposure, K = 0.4, raw = [];
   /* the light version keeps the picture in 8 bits, taken a bit dark so that the lamps still fit */
   if (LITE) { renderer.toneMapping = THREE.LinearToneMapping; renderer.toneMappingExposure = K; scene.traverse(m => { if (m.isMesh && !m.material.toneMapped && m.visible) raw.push(m.material); }); raw.forEach(m => m.color.multiplyScalar(K)); } else renderer.toneMapping = THREE.NoToneMapping;
-  hid.forEach(m => { m.visible = false; }); cube.position.set(0.8, 1.0, 0.2); scene.add(cube); cube.update(renderer, scene); scene.remove(cube); renderer.toneMapping = tm; renderer.toneMappingExposure = ex; raw.forEach(m => m.color.multiplyScalar(1 / K)); hid.forEach(m => { m.visible = true; });
-  if (LITE) { softLight(rt, 128, K); scene.environment = rt.texture; } else { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromCubemap(rt.texture).texture; pm.dispose(); rt.dispose(); } SG.ROAD.value.copy(COL('#8d7f6c'));
+  scene.environment = null; hid.forEach(m => { m.visible = false; }); cube.position.set(0.8, 1.0, 0.2); scene.add(cube); cube.updateMatrixWorld(true); cube.update(renderer, scene); scene.remove(cube); renderer.toneMapping = tm; renderer.toneMappingExposure = ex; raw.forEach(m => m.color.multiplyScalar(1 / K)); hid.forEach(m => { m.visible = true; });
+  if (LITE) { if (!again) softLight(rt, 128, K); scene.environment = rt.texture; } else { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromCubemap(rt.texture).texture; pm.dispose(); rt.dispose(); } SG.ROAD.value.copy(COL('#8d7f6c'));
 }
 /* the light version again: the soft light from all round is worked out once as nine numbers (spherical harmonics) instead of
    being looked up in the picture for every pixel, and reflections take one look instead of eight */
