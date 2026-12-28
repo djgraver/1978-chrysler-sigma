@@ -538,7 +538,7 @@
     }
 
     /* ---------- the book ---------- */
-    var book = new THREE.Group(); book.visible = false; carG.add(book);
+    var book = new THREE.Group(); book.visible = false; var bookSeat = new THREE.Group(); bookSeat.position.y = sigma.cab; carG.add(bookSeat); bookSeat.add(book);
     var uBookL = { value: new THREE.Vector3() };
     var blank = new THREE.CanvasTexture(document.createElement('canvas'));
     function pageMat(back) {

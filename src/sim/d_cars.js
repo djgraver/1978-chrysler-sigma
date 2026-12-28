@@ -11,7 +11,7 @@
   sigma.wheels.forEach(function (w) { w.rotation.order = 'YZX'; });
   var WB = sigma.axF - sigma.axR;
   var VMAX = 100 / 3.6;
-  var VEH = { m: 1150, a: 1.157, b: 1.358, h: 0.52, tw: 0.675, Iz: 1850, Ip: 1650, Ir: 520, rw: sigma.tyreR,
+  var VEH = { m: 1150, a: 1.157, b: 1.358, h: 0.52, tw: 0.675, Iz: 1850, Ip: 1650, Ir: 520, rw: 0.305,
               ratios: [2.2, 2.45, 1.45, 1.0], fd: 3.55, eff: 0.86, kF: 23500, kR: 21500, cF: 2100, cR: 1900 };
   VEH.L = VEH.a + VEH.b;
   var CGX = sigma.axF - VEH.a;                         /* CG along the model's x axis */
@@ -260,7 +260,7 @@
     carG.position.set(car.x - c2 * CGX, car.y, car.z + s2 * CGX);
     carG.rotation.set(car.roll, car.h, car.pitch);
     for (q = 0; q < 4; q++) {
-      var w = sigma.wheels[q], spinRate = car.vx / VEH.rw * (q >= 2 ? 1 + car.wheelspin * 3 : 1);
+      var w = sigma.wheels[q], spinRate = car.vx / sigma.tyreR * (q >= 2 ? 1 + car.wheelspin * 3 : 1);
       if (q >= 2 && keys.Space && Math.abs(car.vx) > 1.5) spinRate = 0;
       car.spin[q] -= spinRate * dt;
       w.position.y = sigma.tyreR + clamp(car.comp[q], -0.11, 0.09);
@@ -398,9 +398,9 @@
   var steerWheel = null;
   (function () {
     if (sigma.sw) sigma.sw.visible = false;
-    var outer = new THREE.Group(); outer.position.set(0.47, 0.885, 0.37); outer.rotation.set(0, Math.PI / 2, 0); outer.rotateX(0.42);
+    var outer = new THREE.Group(); outer.position.set(0.47, 0.885 + sigma.cab, 0.37); outer.rotation.set(0, Math.PI / 2, 0); outer.rotateX(0.42);
     var inner = new THREE.Group(); outer.add(inner);
-    var mat = new THREE.MeshStandardMaterial({ color: C('#1a1714'), roughness: 0.6 }), metal = new THREE.MeshStandardMaterial({ color: C('#b8bcbf'), roughness: 0.3, metalness: 1 });
+    var mat = new THREE.MeshStandardMaterial({ color: C('#1a1714'), roughness: 0.6 }), metal = new THREE.MeshStandardMaterial({ color: C('#9a9ea1'), roughness: 0.55, metalness: 0.8 });
     inner.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.016, 10, 40), mat));
     [0, 2.2, -2.2].forEach(function (a) { var sp = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.022, 0.012), metal); sp.position.set(Math.cos(a - Math.PI / 2) * 0.09, Math.sin(a - Math.PI / 2) * 0.09, 0); sp.rotation.z = a - Math.PI / 2; inner.add(sp); });
     var hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 20), mat); hub.rotation.x = Math.PI / 2; inner.add(hub);
@@ -556,9 +556,9 @@
         }
       }
       carG.updateMatrixWorld();
-      [[2.18, 0.69, 0.53], [2.18, 0.69, -0.53]].forEach(function (p) { lp.set(p[0], p[1], p[2]).applyMatrix4(carG.matrixWorld); put(lp.x, lp.y, lp.z, 1.0, 0.9, 0.7, 1.5); });
+      [[2.12, 0.66, 0.51], [2.12, 0.66, -0.51]].forEach(function (p) { lp.set(p[0], p[1], p[2]).applyMatrix4(carG.matrixWorld); put(lp.x, lp.y, lp.z, 1.0, 0.9, 0.7, 1.5); });
       var br2 = car.brake ? 1 : 0.45;
-      [[-2.16, 0.84, 0.6], [-2.16, 0.84, -0.6]].forEach(function (p) { lp.set(p[0], p[1], p[2]).applyMatrix4(carG.matrixWorld); put(lp.x, lp.y, lp.z, br2, 0.03, 0.02, car.brake ? 1.2 : 0.8); });
+      [[-2.09, 0.79, 0.54], [-2.09, 0.79, -0.54]].forEach(function (p) { lp.set(p[0], p[1], p[2]).applyMatrix4(carG.matrixWorld); put(lp.x, lp.y, lp.z, br2, 0.03, 0.02, car.brake ? 1.2 : 0.8); });
     }
     for (var k = n; k < CARGLOW_N; k++) cgSize[k] = 0;
     cgGeo.attributes.position.needsUpdate = true; cgGeo.attributes.color.needsUpdate = true; cgGeo.attributes.size.needsUpdate = true;

@@ -9,7 +9,7 @@
      ========================================================== */
   var Driver = (function () {
     var root = new THREE.Group(), headG = new THREE.Group(), torsoG = new THREE.Group();
-    carG.add(root);
+    carG.add(root); root.position.y = sigma.cab;
     function M(hex, rough, metal, extra) {
       return litMaterial(std(Object.assign({ color: new THREE.Color(hex), roughness: rough, metalness: metal || 0, flatShading: true }, extra || {})),
         { key: 'drv8' + hex.replace('#', '') + (extra && extra.transparent ? 't' : '') + (extra && extra.side ? 'd' : '') });
