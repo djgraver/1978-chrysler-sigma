@@ -512,11 +512,12 @@
   /* soft contact shadows under traffic and pedestrians */
   var BLOBS = 600, blobUsed = { cars: 0, peds: 0 };
   var blobMesh = (function () {
-    var c = document.createElement('canvas'); c.width = c.height = 64;
-    var g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 4, 32, 32, 32);
-    gr.addColorStop(0, 'rgba(0,0,0,0.65)'); gr.addColorStop(0.6, 'rgba(0,0,0,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-    var t = new THREE.CanvasTexture(c);
+    var t = picture(64, 64, function (g) {
+      var gr = g.createRadialGradient(32, 32, 4, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(0,0,0,0.65)'); gr.addColorStop(0.6, 'rgba(0,0,0,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    });
+    t.encoding = THREE.LinearEncoding;
     var geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
     var m = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, color: 0x000000 }), BLOBS);
     m.count = 0; m.frustumCulled = false; m.renderOrder = 2; scene.add(m);
