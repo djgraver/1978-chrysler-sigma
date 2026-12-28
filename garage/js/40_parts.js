@@ -23,12 +23,13 @@ function boltMesh(type, big) {
   else if (t === 'pin') g.tube([[0.010, -0.002, 0], [-0.006, 0, 0.001], [-0.009, 0.004, 0.003]], 0.0011, 'steel', y, 10, 5).tor(0.0025, 0.0011, [0.012, -0.002, 0], 'y', 'steel', y, 6.3, 12);
   else if (t === 'wing') g.cyl(0.006, 0.010, [0, 0.005, 0], 'y', 'steel', y, 12).rbox(0.030, 0.012, 0.003, [0, 0.012, 0], 'steel', y, 0.0012);
   else if (t === 'plug') g.rbox(0.013, 0.012, 0.010, [0, 0.004, 0], 'plastic', '#e8e1cf', 0.002);
-  else if (t === 'twist' || t === 'push') g.cyl(0.006, 0.004, [0, 0.002, 0], 'y', 'plastic', '#d8cfba', 12);
   else if (t === 'trim') g.cyl(0.0055, 0.003, [0, 0.0015, 0], 'y', 'plastic', '#8b7a5a', 12);
   else if (t === 'pipe') g.hex(0.010, 0.014, [0, 0.004, 0], 'y', 'steel', '#b8a35a');
-  else if (t === 'spin') return new THREE.Group();
+  else if (t === 'spin' || t === 'push' || t === 'twist') return new THREE.Group();
   return g.build(V3(0, 0, 0));
 }
+/* these three have no head to show: the part itself is what you take hold of */
+const BARE = { spin: 1, push: 1, twist: 1 };
 const BOLT_CACHE = {};
 function P(id, o) {
   const p = Object.assign({ id, f: [], needs: [], cost: 5, on: true, cond: 'ok', bad: {}, ok: 'Nothing wrong with it.', val: {} }, o);

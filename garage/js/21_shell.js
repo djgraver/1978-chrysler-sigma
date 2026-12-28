@@ -52,7 +52,7 @@ const DOOR_POLY = [[0.768, 0.618], [0.800, 0.572], [0.831, 0.511], [0.864, 0.413
   [1, -1].forEach(s => {
     sheet(range(0.94, 2.03, 22).map(x => {
       const top = domeTop(x), d = SG.deck(x, 0.645);
-      return [[x, d - 0.004, s * 0.655], [x, d - 0.018, s * 0.638], [x, d - 0.055, s * 0.628], [x, Math.min(top + 0.06, d - 0.06), s * 0.60], [x, Math.min(top + 0.045, d - 0.07), s * 0.50], [x, top - 0.005, s * 0.405], [x, 0.40, s * 0.386], [x, 0.30, s * 0.380]];
+      return [[x, d - 0.004, s * 0.655], [x, d - 0.018, s * 0.638], [x, d - 0.055, s * 0.628], [x, Math.min(top + 0.06, d - 0.06), s * 0.60], [x, Math.min(top + 0.045, d - 0.07), s * 0.50], [x, top + 0.02, s * 0.394], [x, 0.40, s * 0.386], [x, 0.30, s * 0.380]];
     }), 'paint', OR, CAR);
     g.lathe([[0.001, 0.045], [0.05, 0.045], [0.062, 0.036], [0.085, 0.030], [0.100, 0.0], [0.115, -0.06]], [1.40, 0.795, s * 0.52], 'y', 'paint', OR, 28);   /* strut tower */
     for (let k = 0; k < 3; k++) { const a = k * 2.094 + 0.5; g.hex(0.013, 0.010, [1.40 + 0.068 * Math.cos(a), 0.833, s * 0.52 + 0.068 * Math.sin(a)], 'y'); }
@@ -89,16 +89,17 @@ const DOOR_POLY = [[0.768, 0.618], [0.800, 0.572], [0.831, 0.511], [0.864, 0.413
   const win = SG.roundPoly(SG.WIN_F, 0.016);
   const along = []; DOOR_POLY.forEach((p, i) => { const q = DOOR_POLY[(i + 1) % DOOR_POLY.length], n = Math.max(1, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.04)); for (let k = 0; k < n; k++) along.push([lerp(p[0], q[0], k / n), lerp(p[1], q[1], k / n)]); });
   const zAt = (x, y) => { const p = SG.sidePoint(x, clamp(y, 0.32, 1.27), 1, 0); return p.z; };
-  const skin = (pts, holes, inset, mat, col, to, s) => { const sh = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1]))); (holes || []).forEach(h => sh.holes.push(new THREE.Path(h.map(p => new THREE.Vector2(p[0], p[1]))))); const ge = new THREE.ShapeGeometry(sh, 8).toNonIndexed(), P = ge.attributes.position, C = new Float32Array(P.count * 3), c = COL(col); for (let i = 0; i < P.count; i++) { P.setZ(i, s * (zAt(P.getX(i), P.getY(i)) - inset)); C.set([c.r, c.g, c.b], i * 3); } ge.setAttribute('color', new THREE.BufferAttribute(C, 3)); ge.computeVertexNormals(); const m = new THREE.Mesh(ge, MAT[mat]); m.receiveShadow = true; to.add(m); return m; };
+  const doorZ = y => 0.690 - 0.035 * (y - 0.36);   /* the flat inner face of a door */
+  const skin = (pts, holes, inset, mat, col, to, s, flat) => { const sh = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1]))); (holes || []).forEach(h => sh.holes.push(new THREE.Path(h.map(p => new THREE.Vector2(p[0], p[1]))))); const ge = new THREE.ShapeGeometry(sh, 8).toNonIndexed(), P = ge.attributes.position, C = new Float32Array(P.count * 3), c = COL(col); for (let i = 0; i < P.count; i++) { P.setZ(i, s * (flat ? doorZ(P.getY(i)) : zAt(P.getX(i), P.getY(i)) - inset)); C.set([c.r, c.g, c.b], i * 3); } ge.setAttribute('color', new THREE.BufferAttribute(C, 3)); ge.computeVertexNormals(); const m = new THREE.Mesh(ge, MAT[mat]); m.receiveShadow = true; to.add(m); return m; };
   const oval = (x, y, a, b) => range(0, 6.0, 16).map(t => [x + a * Math.cos(t), y + b * Math.sin(t)]);
   const lower = DOOR_POLY.filter(p => p[1] < 0.93).map(p => [clamp(p[0], -0.118, 0.86), p[1]]), upper = along.filter(p => p[1] >= 0.90);
   [[1, dR], [-1, dL]].forEach(([s, D]) => {
-    sheet([0, 0.035, 0.075].map(d => along.concat([along[0]]).map(p => [p[0], p[1], s * (zAt(p[0], p[1]) - 0.002 - (p[1] > 0.93 ? d * 0.5 : d))])), 'paint', ORANGE, D);
+    sheet([0, 0.035, 0.075].map(d => along.concat([along[0]]).map(p => [p[0], p[1], s * (d === 0.075 && p[1] <= 0.93 ? doorZ(p[1]) : zAt(p[0], p[1]) - 0.002 - (p[1] > 0.93 ? d * 0.5 : d))])), 'paint', ORANGE, D);
     sheet([0, 0.05, 0.10].map(d => along.concat([along[0]]).map(p => { const c = [0.36, 0.72], k = 1.012; return [c[0] + (p[0] - c[0]) * k, c[1] + (p[1] - c[1]) * k, s * (zAt(p[0], p[1]) - 0.004 - (p[1] > 0.93 ? d * 0.45 : d))]; })), 'paint', '#c64a0a', CAR);
-    skin(lower, [oval(0.12, 0.58, 0.10, 0.11), oval(0.45, 0.60, 0.12, 0.13), oval(0.68, 0.60, 0.07, 0.08)], 0.072, 'paint', '#d3540e', D, s);
+    skin(lower, [oval(0.12, 0.58, 0.10, 0.11), oval(0.45, 0.60, 0.12, 0.13), oval(0.68, 0.60, 0.07, 0.08)], 0, 'paint', '#d3540e', D, s, true);
     skin(upper, [win], 0.035, 'plastic', '#2a2622', D, s);
   });
-  CAR.userData = { sheet, skin, zAt, range, put, bon, boot, dR, dL };
+  CAR.userData = { sheet, skin, zAt, doorZ, range, put, bon, boot, dR, dL };
 }
 /* move the hinges toward where they were asked to be */
 function stepHinges(dt) {
