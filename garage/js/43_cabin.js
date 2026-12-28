@@ -4,7 +4,8 @@ const DIAL = {}, CABIN = {};
   const CR = '#c9bd9f', CRD = '#a99c7e', BK = '#1d1c1b', VIN = '#24211e', D = 0.36;
   /* ---------- dash ---------- */
   FIX('dash', { n: 'Dashboard', z: 'dash', d: 'Padded vinyl over steel.', ok: 'No cracks. That is rare.', m: g => {
-    g.rbox(0.31, 0.055, 1.33, [0.725, 0.892, 0], 'plastic', VIN, 0.022).rbox(0.050, 0.055, 1.33, [0.590, 0.862, 0], 'plastic', VIN, 0.018).rbox(0.030, 0.150, 1.32, [0.590, 0.780, 0], 'plastic', BK, 0.010);
+    /* the pad follows the curve of the windscreen */
+    const edge = [-0.651, -0.60, -0.50, -0.40, -0.25, 0, 0.25, 0.40, 0.50, 0.60, 0.651].map(z => [0.858 - 0.17 * z * z, z]); g.plate([[0.586, 0.651], [0.586, -0.651]].concat(edge), 0.025, [0, 0.892, 0], 'y', 'plastic', VIN, null, 0.015).rbox(0.050, 0.055, 1.33, [0.590, 0.862, 0], 'plastic', VIN, 0.018).rbox(0.030, 0.150, 1.32, [0.590, 0.780, 0], 'plastic', BK, 0.010);
     g.box(0.004, 0.012, 1.30, [0.5735, 0.838, 0], 'paint', '#7a4522'); [-0.60, 0.60].forEach(z => { g.rbox(0.012, 0.045, 0.085, [0.572, 0.795, z], 'plastic', '#0e0e0e', 0.004); for (let i = 0; i < 4; i++) g.box(0.004, 0.003, 0.074, [0.565, 0.780 + i * 0.010, z], 'plastic', '#3a3a38'); });
     g.rbox(0.30, 0.016, 0.50, [0.75, 0.668, D], 'plastic', BK, 0.006).rbox(0.16, 0.12, 0.10, [0.80, 0.80, 0.20], 'cast', '#33312d', 0.01); g.rbox(0.10, 0.028, 0.016, [0.60, 0.92, 0], 'plastic', '#0e0e0e', 0.004); } });
   P('hood', { n: 'Instrument surround', z: 'dash', cost: 16, d: 'Four screws, two of them where you cannot see.', f: [[0.940, 0.20], [0.940, -0.20], [0.812, 0.20], [0.812, -0.20]].map(q => ['ph', [0.503, q[0], D + q[1]], '-x']), ok: 'Not cracked.', m: g => g.rbox(0.12, 0.016, 0.44, [0.560, 0.957, D], 'plastic', VIN, 0.007).rbox(0.075, 0.015, 0.44, [0.542, 0.803, D], 'plastic', VIN, 0.006).rbox(0.10, 0.16, 0.016, [0.552, 0.880, D + 0.212], 'plastic', VIN, 0.006).rbox(0.10, 0.16, 0.016, [0.552, 0.880, D - 0.212], 'plastic', VIN, 0.006) });
