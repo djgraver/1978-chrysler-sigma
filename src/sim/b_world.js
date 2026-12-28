@@ -591,9 +591,8 @@
     'DRY CLEANING', 'WET CLEANING', 'TOYS', 'BAIT', 'Pianos', 'FONDUE', 'MACRAME', 'WATERBEDS', 'HATS', 'Hats for tall people', 'THURSDAYS', 'THE SAME SHOP', 'Stationery', 'COFFEE LOUNGE', 'RECORDS', 'SHOE REPAIRS',
     'SOUL REPAIRS', 'Optician', 'PLEASE COME IN', 'SORRY', 'EVERYTHING', 'Almost everything', 'CLOUDS', 'SPARE PARTS', 'BATTERIES', 'Tea Rooms', 'NEXT DOOR', 'ORANGE', 'KEEP DRIVING', 'Wound while you wait', 'HUMMING', 'MUM\u2019S'];
   var shopSignTex = (function () {
-    var c = document.createElement('canvas'); c.width = 2048; c.height = 1536; var g = c.getContext('2d'), t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
     var PAIR = [['#c4491a', '#f6e7c4'], ['#e2a52e', '#3a1d10'], ['#f0e3c2', '#a5371a'], ['#23453f', '#f0c75a'], ['#5a2a1c', '#f3b04a'], ['#2f5f73', '#f6e7c4'], ['#7a1f24', '#f4d9a6'], ['#f0e3c2', '#23453f'], ['#1f1a17', '#ff8a2a'], ['#d98a9a', '#4a1722']];
-    function draw() {
+    var t = picture(2048, 1536, function (g) {
       SIGN_WORDS.forEach(function (w, i) {
         var x = (i % 4) * 512, y = ((i / 4) | 0) * 96, P = PAIR[(i * 7 + (i >> 3)) % PAIR.length], st = (i * 5) % 7;
         g.save(); g.beginPath(); g.rect(x, y, 512, 96); g.clip(); g.fillStyle = P[0]; g.fillRect(x, y, 512, 96);
@@ -605,18 +604,15 @@
         do { g.font = fam.replace('PX', sz); sz -= 2; } while (g.measureText(w).width > 420 && sz > 20);
         g.fillText(w, x + 256, y + (st === 1 || st === 4 ? 40 : 50)); g.restore();
       });
-      t.needsUpdate = true;
-    }
-    draw();
-    if (document.fonts && document.fonts.load) Promise.all(['600 40px "Space Grotesk"', '500 40px "EB Garamond"', 'italic 400 40px "EB Garamond"'].map(function (f) { return document.fonts.load(f); })).then(draw, function () {});
+    }, 8);
+    if (document.fonts && document.fonts.load) Promise.all(['600 40px "Space Grotesk"', '500 40px "EB Garamond"', 'italic 400 40px "EB Garamond"'].map(function (f) { return document.fonts.load(f); })).then(t.redraw, function () {});
     return t;
   })();
   var shopSignMat = litMaterial(std({ map: shopSignTex, roughness: 0.55, metalness: 0 }), { key: 'sign', fhead: 'uniform float uTime;\n',
     color: 'diffuseColor.rgb *= 0.86 + 0.2 * dfbm(vWP.xy * 1.7 + vWP.z);',
     post: '{ float sid = dh1(floor(vWP.xz / 7.0)), buzz = sid > 0.8 ? step(0.25, dh1(vec2(floor(uTime * 11.0), floor(sid * 90.0)))) : 1.0; gl_FragColor.rgb += diffuseColor.rgb * uNight * step(0.3, sid) * buzz * 1.05; }' });
   /* neon: an eye, a moon, a hand, a key, a fish, a spiral, a cup, a clock with no hands */
-  var shopNeonTex = (function () {
-    var c = document.createElement('canvas'); c.width = 1024; c.height = 512; var g = c.getContext('2d');
+  var shopNeonTex = picture(1024, 512, function (g) {
     var COL = ['#ff5a2a', '#ffd36a', '#ff4f7a', '#5affc0', '#57b8ff', '#ff8a2a', '#ff5a5a', '#c08bff'];
     function P(i, f) {
       var x = (i % 4) * 256 + 128, y = ((i / 4) | 0) * 256 + 128;
@@ -631,8 +627,7 @@
     P(5, function () { g.beginPath(); for (var a = 0; a < 21; a += 0.2) g.lineTo(Math.cos(a) * a * 4.3, Math.sin(a) * a * 4.3); g.stroke(); });
     P(6, function () { path([[-60, -20], [-48, 62], [34, 62], [46, -20], [-60, -20]]); g.beginPath(); g.arc(56, 14, 24, -1.4, 1.6); g.stroke(); [-34, -6, 22].forEach(function (x) { g.beginPath(); g.moveTo(x, -40); g.bezierCurveTo(x + 16, -56, x - 16, -72, x, -92); g.stroke(); }); });
     P(7, function () { g.beginPath(); g.arc(0, 0, 82, 0, 7); g.stroke(); for (var k = 0; k < 12; k++) { var a = k * Math.PI / 6; path([[Math.cos(a) * 64, Math.sin(a) * 64], [Math.cos(a) * 74, Math.sin(a) * 74]]); } });
-    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
-  })();
+  });
   var shopNeonMat = new THREE.ShaderMaterial({ uniforms: { t: { value: shopNeonTex }, uTime: LIT.uTime, uNight: LIT.uNight }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     vertexShader: 'varying vec2 vUv; varying vec3 vP; void main(){ vUv = uv; vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: 'uniform sampler2D t; uniform float uTime; uniform float uNight; varying vec2 vUv; varying vec3 vP; void main(){ float id = fract(sin(dot(floor(vP.xz / 5.0), vec2(12.98, 78.2))) * 437.5), on = id > 0.75 ? step(0.3, fract(sin(floor(uTime * 8.0) + id * 50.0) * 4375.5)) : 1.0; vec4 c = texture2D(t, vUv); gl_FragColor = vec4(pow(c.rgb, vec3(1.6)) * c.a * (0.12 + 2.6 * uNight) * on, 1.0); }' });

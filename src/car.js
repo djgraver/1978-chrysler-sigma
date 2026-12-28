@@ -19,10 +19,10 @@
   function C(hex) { return new THREE.Color(hex).convertSRGBToLinear(); }
 
   /* ---------- environment and lights ---------- */
-  (function () {
+  function lightRoom() {
     var c = document.createElement('canvas');
     c.width = 1024; c.height = 512;
-    var g = c.getContext('2d');
+    var g = c.getContext('2d', { willReadFrequently: true });
     var grad = g.createLinearGradient(0, 0, 0, 512);
     grad.addColorStop(0, '#8fa9c4');
     grad.addColorStop(0.46, '#e6edf3');
@@ -38,7 +38,8 @@
     var pm = new THREE.PMREMGenerator(renderer);
     scene.environment = pm.fromEquirectangular(tex).texture;
     tex.dispose(); pm.dispose();
-  })();
+  }
+  lightRoom();
   scene.add(new THREE.HemisphereLight(0xffffff, 0x6a6660, 0.75));
   var key = new THREE.DirectionalLight(0xffffff, 0.95);
   key.position.set(3.5, 8, 5);
@@ -641,9 +642,16 @@
     m.position.copy(f.p); m.quaternion.copy(f.q);
     return m;
   }
+  /* A picture drawn by the page. When the graphics card is reset (the computer sleeps, a driver restarts), the browser hands
+     back empty canvases, and the lamps, plates, grille and seats would turn black. So the canvas is asked for in ordinary
+     memory (willReadFrequently), and the drawing is kept so that it can be done again: PICTURES are redrawn after a reset. */
+  var PICTURES = [];
   function canvasTex(w, h, draw) {
-    var c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
-    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; return t;
+    var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+    t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
+    c.addEventListener('contextrestored', t.redraw);
+    t.redraw(); PICTURES.push(t); return t;
   }
   /* the grille: wide flat honeycomb bars with the orange body showing dimly behind them */
   function hexTexture(wM, hM) {
@@ -668,15 +676,15 @@
   var SHEET = null;
   function photoSheet() {
     if (SHEET) return SHEET;
-    SHEET = canvasTex(1024, 768, function (g) { g.fillStyle = '#8d9499'; g.fillRect(0, 0, 1024, 768); });
     var im = new Image();
-    im.onload = function () {
-      var g = SHEET.image.getContext('2d'), P = CELL.plate, r = 26, x0 = P[0], y0 = P[1], x1 = x0 + P[2], y1 = y0 + P[3];
-      g.clearRect(0, 0, 1024, 768); g.save(); g.beginPath(); g.rect(0, 0, 1024, P[1]);
+    SHEET = canvasTex(1024, 768, function (g) {
+      if (!im.complete || !im.naturalWidth) { g.fillStyle = '#8d9499'; g.fillRect(0, 0, 1024, 768); return; }
+      var P = CELL.plate, r = 26, x0 = P[0], y0 = P[1], x1 = x0 + P[2], y1 = y0 + P[3];
+      g.save(); g.beginPath(); g.rect(0, 0, 1024, P[1]);
       g.moveTo(x0 + r, y0); g.arcTo(x1, y0, x1, y1, r); g.arcTo(x1, y1, x0, y1, r); g.arcTo(x0, y1, x0, y0, r); g.arcTo(x0, y0, x1, y0, r); g.closePath(); g.clip();
-      g.drawImage(im, 0, 0, 1024, 768); g.restore(); SHEET.needsUpdate = true;
-    };
-    im.src = PHOTO; return SHEET;
+      g.drawImage(im, 0, 0, 1024, 768); g.restore();
+    });
+    im.onload = SHEET.redraw; im.src = PHOTO; return SHEET;
   }
   function lensTexture() { return photoSheet(); }
   /* point a mesh's 0..1 texture coordinates at one piece of the sheet, trimmed by a hair so the neighbours don't bleed in */
@@ -1161,6 +1169,7 @@
   if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
   window.addEventListener('resize', resize);
   resize();
+  canvas.addEventListener('webglcontextrestored', function () { lightRoom(); PICTURES.forEach(function (t) { t.redraw(); }); });
   setView('front34');
   /*TESTHOOK*/
 

@@ -340,7 +340,7 @@
     gg.fillStyle = '#ffb347'; gg.font = '600 ' + Math.round(r * 0.22) + 'px "Space Grotesk", system-ui, sans-serif'; gg.textAlign = 'center'; gg.textBaseline = 'middle';
     gg.fillText(car.v < -0.2 ? 'R' : String(car.gear), w - r - 2, h / 2 + r * 0.7);
   }
-  window.addEventListener('resize', function () { GD = 0; });
+  window.addEventListener('resize', function () { GD = 0; }); gc.addEventListener('contextrestored', function () { GD = 0; });
   /* v15: a quieter screen. With a mouse, the buttons and the list of keys fade while you drive and come back when the mouse moves. */
   var quietT = null;
   function wakeHud() { document.body.classList.remove('quiet'); clearTimeout(quietT); quietT = setTimeout(function () { if (Math.abs(car.vx) > 1 && $('envPanel').hidden && $('radioPanel').hidden && $('optPanel').hidden) document.body.classList.add('quiet'); else wakeHud(); }, 7000); }
@@ -348,7 +348,7 @@
 
   var mm = $('map'), mg = mm.getContext('2d'), MMS = 150, MMR = 320;
   function sizeMap() { MMS = mm.clientWidth || 150; var d = Math.min(2, window.devicePixelRatio || 1); mm.width = MMS * d; mm.height = MMS * d; mg.setTransform(d, 0, 0, d, 0, 0); }
-  sizeMap(); window.addEventListener('resize', sizeMap);
+  sizeMap(); window.addEventListener('resize', sizeMap); mm.addEventListener('contextrestored', sizeMap);
   function drawMap() {
     var s = MMS / (2 * MMR), ox = MMS / 2 - car.x * s, oz = MMS / 2 - car.z * s;
     mg.fillStyle = '#2b2a26'; mg.fillRect(0, 0, MMS, MMS);
@@ -400,6 +400,12 @@
   }
   if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
   window.addEventListener('resize', resize);
+
+  /* v17: the graphics card was reset. three.js sends the shapes again; the pictures and the reflections are made again here */
+  canvas.addEventListener('webglcontextrestored', function () {
+    PICTURES.concat(sigma.pictures).forEach(function (t) { t.redraw(); });
+    MapBook.redraw(); renewEnv();
+  });
 
   /* ==========================================================
      START-UP AND MAIN LOOP

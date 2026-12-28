@@ -46,6 +46,18 @@
   scene.fog = new THREE.Fog(0xbfd0de, 900, 17000);
   var camera = new THREE.PerspectiveCamera(55, 1, 0.3, 46000);
 
+  /* A picture drawn by the page, as a texture. When the graphics card is reset (the computer sleeps, a driver restarts), the
+     browser hands back empty canvases and everything painted this way would turn black. So the canvas is asked for in ordinary
+     memory (willReadFrequently), and the drawing is kept so that it can be done again: PICTURES are redrawn after a reset. */
+  var PICTURES = [];
+  function picture(w, h, draw, aniso) {
+    var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), t = new THREE.CanvasTexture(c);
+    t.encoding = THREE.sRGBEncoding; t.anisotropy = aniso || 1;
+    t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
+    c.addEventListener('contextrestored', t.redraw);
+    t.redraw(); PICTURES.push(t); return t;
+  }
+
   /* shared lighting uniforms: street lamps and the Sigma's headlights reach these materials */
   var NL = 24;
   var LIT = {

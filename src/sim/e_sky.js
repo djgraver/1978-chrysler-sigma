@@ -95,6 +95,8 @@
     if (old) old.dispose();
   }
 
+  function renewEnv() { envKey = ''; envLast = -99; }
+
   /* weather presets: cloud cover, cloud darkness, fog near/far, rain, snow, wind, wetness, snow lying everywhere */
   var WEATHERS = {
     clear: { cloud: 0.12, dark: 0.0, fn: 900, ff: 17000, rain: 0, snow: 0, wind: 0.3, wet: 0, all: 0, snowline: 1170 },

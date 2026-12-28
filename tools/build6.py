@@ -35,7 +35,7 @@ model = model.replace(k2, "var sw = SIG_SW = add(new THREE.TorusGeometry(0.185")
 for bad in ('scene.', 'renderer.', 'stage.', 'camera.'):
     assert bad not in model, bad
 model = ('  function buildSigma() {\n    var SIG_LENS = null, SIG_SW = null;\n' + model +
-         '\n    return { group: car, wheels: WHEELS, tyreR: TYRE_R, axF: AX_F, axR: AX_R, lens: SIG_LENS, tail: redLens, sw: SIG_SW, road: ROAD, cab: CAB };\n  }\n')
+         '\n    return { group: car, wheels: WHEELS, tyreR: TYRE_R, axF: AX_F, axR: AX_R, lens: SIG_LENS, tail: redLens, sw: SIG_SW, road: ROAD, cab: CAB, pictures: PICTURES };\n  }\n')
 
 # The core comes first, then the car model, then the rest in file-name order.
 parts = [read(f) for f in sorted(glob.glob(os.path.join(SRC, 'sim', '*.js')))]

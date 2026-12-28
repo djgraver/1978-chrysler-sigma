@@ -89,7 +89,7 @@
       g.fillStyle = col; g.fillRect(0, 0, TW, TH);
       if (!noiseC) {
         noiseC = document.createElement('canvas'); noiseC.width = noiseC.height = 256;
-        var ng = noiseC.getContext('2d'), id = ng.createImageData(256, 256);
+        var ng = noiseC.getContext('2d', { willReadFrequently: true }), id = ng.createImageData(256, 256);
         for (var i = 0; i < id.data.length; i += 4) { var v = 120 + Math.random() * 40; id.data[i] = v; id.data[i + 1] = v * 0.97; id.data[i + 2] = v * 0.9; id.data[i + 3] = 255; }
         ng.putImageData(id, 0, 0);
       }
@@ -105,7 +105,7 @@
       var tx = fx - i, tz = fz - j, k = j * LN + i;
       return ((LW[k] ? 1 : 0) * (1 - tx) + (LW[k + 1] ? 1 : 0) * tx) * (1 - tz) + ((LW[k + LN] ? 1 : 0) * (1 - tx) + (LW[k + LN + 1] ? 1 : 0) * tx) * tz;
     }
-    var landC = document.createElement('canvas'), landG = landC.getContext('2d');
+    var landC = document.createElement('canvas'), landG = landC.getContext('2d', { willReadFrequently: true });
     /* water and bush under the streets, sampled from the same 20 m grids the ground is made from */
     function landLayer(g, X0, Z0, x, y, w, h, s, step) {
       var lw = Math.ceil(w / step), lh = Math.ceil(h / step), m = step / s;
@@ -129,7 +129,7 @@
     }
     /* a seeded random stream, so the same destination is always circled the same way */
     function rng(seed) { var s = (seed >>> 0) || 1; return function () { s = (s + 0x6D2B79F5) | 0; var t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-    var inkC = document.createElement('canvas'), inkG = inkC.getContext('2d');
+    var inkC = document.createElement('canvas'), inkG = inkC.getContext('2d', { willReadFrequently: true });
     function inkLine(h, pts, w) {
       h.globalCompositeOperation = 'source-over'; h.strokeStyle = '#c8141c'; h.lineWidth = w;
       h.beginPath(); h.moveTo(pts[0][0], pts[0][1]); for (var i = 1; i < pts.length; i++) h.lineTo(pts[i][0], pts[i][1]); h.stroke();
@@ -504,7 +504,7 @@
     function newEntry() {
       var c = document.createElement('canvas'); c.width = TW; c.height = TH;
       var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = ANISO;
-      return { c: c, g: c.getContext('2d'), tex: t, key: null, used: 0 };
+      return { c: c, g: c.getContext('2d', { willReadFrequently: true }), tex: t, key: null, used: 0 };
     }
     function pageTex(n) {
       var e = cache.get(n), want = pageKey(n);
@@ -521,6 +521,8 @@
       drawPage(e.g, n); e.key = want; e.tex.needsUpdate = true; e.used = ++useN;
       return e.tex;
     }
+    /* after the graphics card has been reset: the open pages at once, the others when they are next wanted */
+    function redraw() { noiseC = null; cache.forEach(function (e) { e.key = null; }); pinned.forEach(pageTex); }
     /* draw the pages either side ahead of time, a page at a time when the browser is idle */
     var ahead = [], aheadBusy = false;
     function prefetch() {
@@ -763,7 +765,7 @@
       if (code === 'Escape') st.raiseT = 0;
     }
 
-    return { update: update, grip: grip, down: down, move: move, up: up, away: away, wheel: wheel, key: key, state: st, flipTo: flipTo, openAt: openAt,
+    return { update: update, redraw: redraw, grip: grip, down: down, move: move, up: up, away: away, wheel: wheel, key: key, state: st, flipTo: flipTo, openAt: openAt,
              dbg: { setRest: setRest, RDIR: RDIR, ensure: ensure, pageTex: pageTex, drawPage: drawPage, spreads: function () { return SPREADS; }, cur: function () { return cur; }, links: LINKS, pageAt: pageAt, spreadAt: spreadAt, book: book,
-                    render: function (n) { ensure(); var c = document.createElement('canvas'); c.width = TW; c.height = TH; drawPage(c.getContext('2d'), n); return c.toDataURL('image/png'); } } };
+                    render: function (n) { ensure(); var c = document.createElement('canvas'); c.width = TW; c.height = TH; drawPage(c.getContext('2d', { willReadFrequently: true }), n); return c.toDataURL('image/png'); } } };
   })();

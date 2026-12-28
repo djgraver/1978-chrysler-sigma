@@ -134,12 +134,7 @@
     ].join('\n'),
     rough: 'roughnessFactor = mix(0.85, 0.25, uWet * 0.8 + 0.1 * smoothstep(0.62, 0.8, dfbm(vWP.xz * 0.55 + 7.0)));'
   });
-  function textTex(w, h, draw) {
-    var c = document.createElement('canvas'); c.width = w; c.height = h;
-    draw(c.getContext('2d'), w, h);
-    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
-    return t;
-  }
+  function textTex(w, h, draw) { return picture(w, h, draw, 4); }
   var signTex = textTex(256, 512, function (g, w, h) {
     g.fillStyle = '#f4efe2'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#c4361d'; g.fillRect(0, 0, w, 210);
