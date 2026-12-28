@@ -7,39 +7,55 @@ const COL = hex => new THREE.Color(hex).convertSRGBToLinear();
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const canvas = $('gl'), renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+/* A phone gets the light version of the drawing: fewer pixels, smaller pictures and a simpler edge on the shadows. The car,
+   the parts and the work are the same. ?draw=light or ?draw=full in the address picks one by hand. */
+const LITE = (() => { const q = /[?&]draw=(light|full)/.exec(location.search); return q ? q[1] === 'light' : navigator.maxTouchPoints > 0 && !matchMedia('(any-pointer: fine)').matches; })();
+const canvas = $('gl'), renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }), PR = Math.min(devicePixelRatio || 1, LITE ? 1.5 : 2);
+renderer.setPixelRatio(PR);
 renderer.outputEncoding = THREE.sRGBEncoding; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(46, 1, 0.02, 60);
 const lift = new THREE.Group(); scene.add(lift);            /* the hoist raises this group: the car and everything on it */
+if (LITE) {
+  /* four looks at the shadow map instead of sixteen */
+  const C = THREE.ShaderChunk, t = C.shadowmap_pars_fragment, i = t.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )') + 41, j = t.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )');
+  C.shadowmap_pars_fragment = t.slice(0, i) + '\n vec2 tx=vec2(1.0)/shadowMapSize, q=shadowCoord.xy*shadowMapSize-0.5, f=fract(q); q=(floor(q)+0.5)*tx;\n' +
+    ' shadow=mix(mix(texture2DCompare(shadowMap,q,shadowCoord.z),texture2DCompare(shadowMap,q+vec2(tx.x,0.0),shadowCoord.z),f.x),mix(texture2DCompare(shadowMap,q+vec2(0.0,tx.y),shadowCoord.z),texture2DCompare(shadowMap,q+tx,shadowCoord.z),f.x),f.y);\n' + t.slice(j);
+}
 
 /* ---------- materials: a handful of surfaces, coloured by vertex, all with the same workshop grime ---------- */
-const GRIME = 'varying vec3 vG;\nfloat gh(vec3 p){p=fract(p*vec3(443.897,441.423,437.195));p+=dot(p,p.yxz+19.19);return fract((p.x+p.y)*p.z);}\n' +
-  'float gn(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(mix(gh(i),gh(i+vec3(1,0,0)),f.x),mix(gh(i+vec3(0,1,0)),gh(i+vec3(1,1,0)),f.x),f.y),mix(mix(gh(i+vec3(0,0,1)),gh(i+vec3(1,0,1)),f.x),mix(gh(i+vec3(0,1,1)),gh(i+vec3(1,1,1)),f.x),f.y),f.z);}\n';
-function grimy(mat, amt, key) {
+/* the grime is one small repeating picture: patches in red, fine speckle in green, dull spots in blue */
+const GRIT = (() => {
+  const N = 256, D = new Uint8Array(N * N * 4); let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const noise = n => { const L = Float32Array.from({ length: n * n }, () => 0.7 * rnd() + 0.3 * rnd()), out = new Float32Array(N * N); for (let y = 0; y < N; y++) { const v = y / N * n, j = v | 0, fy = ease(v - j), j1 = (j + 1) % n; for (let x = 0; x < N; x++) { const u = x / N * n, i = u | 0, fx = ease(u - i), i1 = (i + 1) % n; out[y * N + x] = lerp(lerp(L[j * n + i], L[j * n + i1], fx), lerp(L[j1 * n + i], L[j1 * n + i1], fx), fy); } } return out; };
+  const a = noise(10), b = noise(32), c = noise(91), d = noise(58); for (let i = 0; i < N * N; i++) { D[i * 4] = 255 * (a[i] * 0.6 + b[i] * 0.4); D[i * 4 + 1] = 255 * c[i]; D[i * 4 + 2] = 255 * d[i]; D[i * 4 + 3] = 255; }
+  const t = new THREE.DataTexture(D, N, N, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return { value: t };
+})();
+const GRIME = 'uniform sampler2D tGrit;\nvarying vec3 vG;\nvec4 grit(vec3 p){vec3 a=abs(cross(dFdx(p),dFdy(p)));return texture2D(tGrit,(a.y>max(a.x,a.z)?p.xz:a.x>a.z?p.zy:p.xy)*2.0833);}\n';
+function grimy(mat, amt) {
   mat.onBeforeCompile = sh => {
+    sh.uniforms.tGrit = GRIT; sh.uniforms.uGrime = { value: amt };
     sh.vertexShader = 'varying vec3 vG;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vG = position;');
-    sh.fragmentShader = GRIME + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n float gA=gn(vG*21.0)*0.6+gn(vG*67.0)*0.4; float gB=smoothstep(0.42,0.80,gA)*' + amt.toFixed(2) + ';\n diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.045,0.032,0.020),gB); diffuseColor.rgb*=0.86+0.28*gn(vG*190.0);')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor=clamp(roughnessFactor+gB*0.45+(gn(vG*120.0)-0.5)*0.12,0.05,1.0);')
+    sh.fragmentShader = 'uniform float uGrime;\n' + GRIME + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n vec4 gT=grit(vG); float gB=smoothstep(0.42,0.80,gT.r)*uGrime;\n diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.045,0.032,0.020),gB)*(0.86+0.28*gT.g);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor=clamp(roughnessFactor+gB*0.45+(gT.b-0.5)*0.12,0.05,1.0);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n metalnessFactor*=1.0-0.75*gB;');
   };
-  mat.customProgramCacheKey = () => 'gr' + key; return mat;
+  mat.customProgramCacheKey = () => 'grimy'; mat.userData.grime = amt; return mat;
 }
 const std = o => new THREE.MeshStandardMaterial(Object.assign({ vertexColors: true, side: THREE.DoubleSide }, o));
 const MAT = {
-  steel: grimy(std({ metalness: 0.92, roughness: 0.34, envMapIntensity: 1.2 }), 0.30, 's'),
-  cast: grimy(std({ metalness: 0.45, roughness: 0.66 }), 0.55, 'c'),
-  paint: grimy(std({ metalness: 0.05, roughness: 0.42 }), 0.26, 'p'),
-  plastic: grimy(std({ metalness: 0, roughness: 0.52 }), 0.12, 'l'),
-  rubber: grimy(std({ metalness: 0, roughness: 0.86 }), 0.18, 'r'),
+  steel: grimy(std({ metalness: 0.92, roughness: 0.34, envMapIntensity: 1.2 }), 0.30),
+  cast: grimy(std({ metalness: 0.45, roughness: 0.66 }), 0.55),
+  paint: grimy(std({ metalness: 0.05, roughness: 0.42 }), 0.26),
+  plastic: grimy(std({ metalness: 0, roughness: 0.52 }), 0.12),
+  rubber: grimy(std({ metalness: 0, roughness: 0.86 }), 0.18),
   clean: std({ metalness: 0, roughness: 0.6 }),
   chrome: std({ metalness: 1, roughness: 0.12, envMapIntensity: 1.5 }),
   glass: std({ metalness: 0, roughness: 0.06, transparent: true, opacity: 0.38, depthWrite: false }),
   glow: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })
 };
 const HI = {}, GHOST = new THREE.MeshBasicMaterial({ color: COL('#ffb545'), transparent: true, opacity: 0.30, depthWrite: false, side: THREE.DoubleSide });
-for (const k in MAT) { if (k === 'glow') { HI[k] = MAT[k]; continue; } const m = MAT[k].clone(); m.onBeforeCompile = MAT[k].onBeforeCompile; m.customProgramCacheKey = MAT[k].customProgramCacheKey; m.emissive = COL('#7a3200'); m.emissiveIntensity = 0.85; HI[k] = m; }
+for (const k in MAT) { if (k === 'glow') { HI[k] = MAT[k]; continue; } const m = MAT[k].clone(); m.onBeforeCompile = MAT[k].onBeforeCompile; m.customProgramCacheKey = MAT[k].customProgramCacheKey; m.emissive = COL('#7a3200'); m.emissiveIntensity = 0.85; m.polygonOffset = true; m.polygonOffsetFactor = m.polygonOffsetUnits = -1; HI[k] = m; }
 
 /* ---------- a small modelling kit: primitives gathered by material and welded into one mesh each ---------- */
 const UP = V3(0, 1, 0), AXIS = { x: V3(1, 0, 0), y: V3(0, 1, 0), z: V3(0, 0, 1), '-x': V3(-1, 0, 0), '-y': V3(0, -1, 0), '-z': V3(0, 0, -1) };
@@ -48,7 +64,6 @@ const v3 = p => V3(p[0], p[1], p[2]);
 class Geo {
   constructor() { this.b = {}; }
   put(g, mat, col, pos, dir, spin) {
-    if (g.index) g = g.toNonIndexed();
     const m = new THREE.Matrix4(), q = new THREE.Quaternion();
     if (dir) q.setFromUnitVectors(UP, dirOf(dir));
     if (spin) q.multiply(new THREE.Quaternion().setFromAxisAngle(UP, spin));
@@ -88,10 +103,10 @@ class Geo {
     const G = new THREE.Group(), box = new THREE.Box3();
     const out = [];
     for (const k in this.b) {
-      let n = 0; this.b[k].forEach(e => { n += e[0].attributes.position.count; });
-      const P = new Float32Array(n * 3), N = new Float32Array(n * 3), Q = new Float32Array(n * 3); let o = 0;
-      this.b[k].forEach(([g, c]) => { const a = g.attributes, L = a.position.count; P.set(a.position.array, o * 3); N.set(a.normal.array, o * 3); for (let i = 0; i < L; i++) { Q[(o + i) * 3] = c.r; Q[(o + i) * 3 + 1] = c.g; Q[(o + i) * 3 + 2] = c.b; } o += L; g.dispose(); });
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('color', new THREE.BufferAttribute(Q, 3)); g.computeBoundingBox(); box.union(g.boundingBox); out.push([k, g]);
+      let n = 0, ni = 0; this.b[k].forEach(([g]) => { n += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; });
+      const P = new Float32Array(n * 3), N = new Float32Array(n * 3), Q = new Float32Array(n * 3), I = new (n > 65535 ? Uint32Array : Uint16Array)(ni); let o = 0, oi = 0;
+      this.b[k].forEach(([g, c]) => { const a = g.attributes, L = a.position.count, x = g.index && g.index.array; P.set(a.position.array, o * 3); N.set(a.normal.array, o * 3); for (let i = 0; i < L; i++) { Q[(o + i) * 3] = c.r; Q[(o + i) * 3 + 1] = c.g; Q[(o + i) * 3 + 2] = c.b; } if (x) for (let i = 0; i < x.length; i++) I[oi++] = x[i] + o; else for (let i = 0; i < L; i++) I[oi++] = i + o; o += L; });
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('color', new THREE.BufferAttribute(Q, 3)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingBox(); box.union(g.boundingBox); out.push([k, g]);
     }
     const c = center || (box.isEmpty() ? V3(0, 0, 0) : box.getCenter(V3(0, 0, 0)));
     out.forEach(([k, g]) => { g.translate(-c.x, -c.y, -c.z); const m = new THREE.Mesh(g, MAT[k]); m.userData.mat = k; m.castShadow = k !== 'glass' && k !== 'glow'; m.receiveShadow = true; if (k === 'glass') m.renderOrder = 4; G.add(m); });
@@ -101,7 +116,9 @@ class Geo {
 /* flat artwork: labels, dials, posters */
 function art(w, h, draw, o) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; if (o && o.repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(o.repeat[0], o.repeat[1]); } return t;
+  /* a phone screen has no use for the big pictures at full size */
+  let p = c; if (LITE && w * h > 6e5) { p = document.createElement('canvas'); p.width = w / 2; p.height = h / 2; p.getContext('2d').drawImage(c, 0, 0, w / 2, h / 2); }
+  const t = new THREE.CanvasTexture(p); t.encoding = THREE.sRGBEncoding; t.anisotropy = LITE ? 2 : 8; if (o && o.repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(o.repeat[0], o.repeat[1]); } return t;
 }
 function decal(w, h, tex, pos, rot, o) {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial(Object.assign({ map: tex, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -2 }, o || {})));

@@ -1,7 +1,7 @@
 /* Made by garage/tools/build_car.py from src/car.js. Change the car there, not here. */
 function buildSigma(THREE) {
   function C(hex) { return new THREE.Color(hex).convertSRGBToLinear(); }
-  var lensMat;
+  var lensMat, FRAME;
   /* ---------- small maths helpers ---------- */
   /* lamps, indicators and number plate, cut out of the owner's own photos and squared up (tools/lab/mkphoto.py).
      The build puts src/car_photos.jpg in here, so the page still loads nothing from outside. */
@@ -186,7 +186,7 @@ function buildSigma(THREE) {
       if (o.metal) fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + o.metal);
       sh.fragmentShader = fs;
     };
-    mat.customProgramCacheKey = function () { return o.key; };
+    mat.customProgramCacheKey = function () { return o.key; }; mat.userData.patch = o;
     return mat;
   }
 
@@ -207,7 +207,7 @@ function buildSigma(THREE) {
       sh.fragmentShader = 'uniform vec3 uRoad;\n' + sh.fragmentShader.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' +
         '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\n  { vec3 rw = inverseTransformDirection(reflect(-geometry.viewDir, geometry.normal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
     };
-    mat.customProgramCacheKey = function () { return 'mirror' + (key ? key.call(mat) : ''); };
+    mat.customProgramCacheKey = function () { return 'mirror' + (key ? key.call(mat) : ''); }; mat.userData.mirror = true;
     return mat;
   }
   function chromeMat() { return new THREE.MeshStandardMaterial({ color: C('#e6eaee'), metalness: 1, roughness: 0.16, envMapIntensity: 1.25, side: THREE.DoubleSide }); }
@@ -350,7 +350,7 @@ function buildSigma(THREE) {
   var BACK = '0.62,0.57,0.49';
   var capHead = glslSd('sdWS', WS_POLY) + glslSd('sdRG', RG_POLY) + glslSd('sdL1', LV1) + glslSd('sdL2', LV2) + 'float gD; float gL;\n' + LINE;
   var capCut = '  vec2 gq=vec2(abs(vLoc.z),vLoc.y); gD = vLoc.x>-0.2 ? sdWS(gq) : sdRG(gq); gL = vLoc.x<-0.9 ? min(sdL1(gq),sdL2(gq)) : 1.0;\n';
-  var sideHead = glslSd('sdWR', winPoly(WIN_R)) + glslSd('sdWF', winPoly(WIN_F)) + glslLines('dFr', [hub([[-0.150, 0.972], [-0.134, 0.700], [-0.128, 0.618]]), hub([[-1.050, 0.672], [-1.005, 0.720], [-0.885, 0.870], [-0.770, 0.985], [-0.720, 0.991], [-0.110, 0.992], [0.268, 0.976], [0.318, 0.957], [0.450, 0.853], [0.768, 0.618]])]) + 'float gD;\n' + LINE;
+  var sideHead = glslSd('sdWR', winPoly(WIN_R)) + glslSd('sdWF', winPoly(WIN_F)) + glslLines('dFr', FRAME = [hub([[-0.150, 0.972], [-0.134, 0.700], [-0.128, 0.618]]), hub([[-1.050, 0.672], [-1.005, 0.720], [-0.885, 0.870], [-0.770, 0.985], [-0.720, 0.991], [-0.110, 0.992], [0.268, 0.976], [0.318, 0.957], [0.450, 0.853], [0.768, 0.618]])]) + 'float gD;\n' + LINE;
   var sideCut = '  gD = min(sdWR(vLoc.xy), sdWF(vLoc.xy)) + ' + TRIM + ';\n';
   var lowHead = glslSd('sdAF', ARCH_F) + glslSd('sdAR', ARCH_R) + glslLines('dSeam', SEAMS) + glslPL('yPin', PIN) + LINE;
 
@@ -981,5 +981,5 @@ function buildSigma(THREE) {
 
 
 
-  return { car: car, AX_F: AX_F, AX_R: AX_R, TRACK_F: TRACK_F, TRACK_R: TRACK_R, TYRE_R: TYRE_R, TYRE_W: TYRE_W, HUB: HUB, ARCH_F: ARCH_F, ARCH_R: ARCH_R, WELL: WELL, LAMP: LAMP, LAMP_Y: LAMP_Y, RING_R: RING_R, WS: WS, P: P, sidePoint: sidePoint, sideZ: sideZ, yS: yS, zS: zS, yB: yB, yM: yM, zG: zG, deck: deck, topY: topY, zRail: zRail, wsY: wsY, rgY: rgY, hub: hub, glslSd: glslSd, roundPoly: roundPoly, WIN_F: WIN_F, WIN_R: WIN_R, WHEEL: WHEEL, paintCap: paintCap, paintSide: paintSide, paintLow: paintLow, chromeCap: chromeCap, chromeSide: chromeSide, glassCap: glassCap, glassSide: glassSide, floorMat: floorMat, dark: dark, chrome: chrome, rubber: rubber, blackSatin: blackSatin, satinAl: satinAl, redLens: redLens, tyreMat: tyreMat, rimMat: rimMat, castAl: castAl, trimDark: trimDark, lensMat: lensMat, paintMat: paintMat, glassMat: glassMat, mirror: mirror, canvasTex: canvasTex, photoSheet: photoSheet, onSheet: onSheet, CELL: CELL, plateMat: plateMat, curve: curve, ROAD: ROAD, HANDLES: HANDLES, MIRROR: MIRROR, LOCK: LOCK };
+  return { car: car, AX_F: AX_F, AX_R: AX_R, TRACK_F: TRACK_F, TRACK_R: TRACK_R, TYRE_R: TYRE_R, TYRE_W: TYRE_W, HUB: HUB, ARCH_F: ARCH_F, ARCH_R: ARCH_R, WELL: WELL, LAMP: LAMP, LAMP_Y: LAMP_Y, RING_R: RING_R, WS: WS, P: P, sidePoint: sidePoint, sideZ: sideZ, yS: yS, zS: zS, yB: yB, yM: yM, zG: zG, deck: deck, topY: topY, zRail: zRail, wsY: wsY, rgY: rgY, hub: hub, glslSd: glslSd, roundPoly: roundPoly, WIN_F: WIN_F, WIN_R: WIN_R, WHEEL: WHEEL, paintCap: paintCap, paintSide: paintSide, paintLow: paintLow, chromeCap: chromeCap, chromeSide: chromeSide, glassCap: glassCap, glassSide: glassSide, floorMat: floorMat, dark: dark, chrome: chrome, rubber: rubber, blackSatin: blackSatin, satinAl: satinAl, redLens: redLens, tyreMat: tyreMat, rimMat: rimMat, castAl: castAl, trimDark: trimDark, lensMat: lensMat, paintMat: paintMat, glassMat: glassMat, mirror: mirror, canvasTex: canvasTex, photoSheet: photoSheet, onSheet: onSheet, CELL: CELL, plateMat: plateMat, curve: curve, ROAD: ROAD, HANDLES: HANDLES, MIRROR: MIRROR, LOCK: LOCK, patch: patch, winPoly: winPoly, WS_POLY: WS_POLY, RG_POLY: RG_POLY, LV1: LV1, LV2: LV2, SEAMS: SEAMS, PIN: PIN, TRIM: TRIM, TRIMC: TRIMC, FRAME: FRAME };
 }

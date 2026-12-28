@@ -1,48 +1,58 @@
-/* The Sigma's body made to come apart: bonnet, boot and front doors are cut out of the shell in the shader and hung on
+/* The Sigma's body made to come apart: bonnet, boot and front doors are cut out of the shell as it loads and hung on
    hinges, and behind them there is now something to look at (engine bay sheet metal, floorpan, door frames, boot). */
 const SG = buildSigma(THREE), CAR = SG.car, H0 = SG.HUB; lift.add(CAR);
+SG.BAR = [[-0.662, H0 + 0.6425], [-0.645, H0 + 0.9705], [-0.625, H0 + 0.9695], [-0.642, H0 + 0.6415]];   /* the bar that divides the back door's glass */
 const ORANGE = '#e8590c', HINGE = {};           /* HINGE.bonnet = { g, open, k, axis, max } */
 
 const DOOR_POLY = [[0.768, 0.618], [0.800, 0.572], [0.831, 0.511], [0.864, 0.413], [0.876, 0.331], [0.862, 0.195], [0.808, 0.028], [-0.117, 0.028], [-0.103, 0.354], [-0.128, 0.618], [-0.146, 0.900], [-0.128, 0.992], [0.268, 0.976], [0.318, 0.957], [0.450, 0.853], [0.768, 0.618]].slice(0, -1).map(p => [p[0], p[1] + H0]);
 {
-  const HEAD = SG.glslSd('sdDoor', DOOR_POLY) + 'bool inBon(vec3 p){float a=abs(p.z);return p.x>0.957+0.05*(1.0-a*a/0.45)&&a<0.641&&p.x<2.092&&p.y>0.60;}\nbool inBoot(vec3 p){return p.x<-1.506&&abs(p.z)<0.672&&p.x>-2.012&&p.y>0.80;}\nbool inDoor(vec3 p,float s){return p.z*s>0.42&&sdDoor(p.xy)<0.0;}\n';
-  /* the same three openings again, for the mouse: a ray has to pass where the shader has cut */
-  const inPoly = (x, y) => { let k = false; for (let i = 0, j = DOOR_POLY.length - 1; i < DOOR_POLY.length; j = i++) { const a = DOOR_POLY[i], b = DOOR_POLY[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) k = !k; } return k; };
-  const HOLE = { bn: p => { const a = Math.abs(p.z); return p.x > 0.957 + 0.05 * (1 - a * a / 0.45) && a < 0.641 && p.x < 2.092 && p.y > 0.60; }, bt: p => p.x < -1.506 && Math.abs(p.z) < 0.672 && p.x > -2.012 && p.y > 0.80, dR: p => p.z > 0.42 && inPoly(p.x, p.y), dL: p => -p.z > 0.42 && inPoly(p.x, p.y) };
-  const cache = new Map();
-  const carve = (mat, key, cond, extra) => {
-    const id = mat.uuid + key; if (cache.has(id)) return cache.get(id);
-    const m = mat.clone(), first = mat.onBeforeCompile, fk = mat.customProgramCacheKey;
-    m.onBeforeCompile = (sh, r) => {
-      if (first) first.call(m, sh, r);
-      if (!/varying vec3 vLoc/.test(sh.vertexShader)) { sh.vertexShader = 'varying vec3 vLoc;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLoc = position;'); sh.fragmentShader = 'varying vec3 vLoc;\n' + sh.fragmentShader; }
-      sh.fragmentShader = sh.fragmentShader.replace('varying vec3 vLoc;\n', 'varying vec3 vLoc;\n' + HEAD).replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n if(' + cond + ') discard;\n');
-      if (extra) sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', extra + '\n#include <roughnessmap_fragment>');
-    };
-    m.customProgramCacheKey = () => (fk ? fk.call(mat) : '') + key + (mat.isMeshPhysicalMaterial ? 'P' : 'S'); cache.set(id, m); return m;
-  };
   const hinge = (name, pos, axis, max) => { const g = new THREE.Group(); g.position.set(pos[0], pos[1], pos[2]); CAR.add(g); const inner = new THREE.Group(); inner.position.set(-pos[0], -pos[1], -pos[2]); g.add(inner); HINGE[name] = { g, inner, axis, max, k: 0, to: 0 }; return inner; };
   const bon = hinge('bonnet', [0.985, 0.895, 0], 'z', 0.98), boot = hinge('boot', [-1.515, 0.985, 0], 'z', -1.12), dR = hinge('doorR', [0.855, 0.6, 0.795], 'y', 1.08), dL = hinge('doorL', [0.855, 0.6, -0.795], 'y', -1.08);
-  const under = '  if(!gl_FrontFacing) diffuseColor.rgb=vec3(0.60,0.105,0.008);';
-  const box = new THREE.Box3(), kids = CAR.children.slice();
+  /* the openings, and the outlines of the glass and the wheel arches */
+  const door = outline(DOOR_POLY), inDoor = s => (x, y, z) => Math.max(0.42 - z * s, door(x, y));
+  const inBon = (x, y, z) => { const a = Math.abs(z); return Math.max(0.957 + 0.05 * (1 - a * a / 0.45) - x, a - 0.641, x - 2.092, 0.60 - y); }, inBoot = (x, y, z) => Math.max(x + 1.506, Math.abs(z) - 0.672, -2.012 - x, 0.80 - y);
+  const oWS = outline(SG.WS_POLY), oRG = outline(SG.RG_POLY), oL1 = outline(SG.LV1), oL2 = outline(SG.LV2), oWR = outline(SG.winPoly(SG.WIN_R)), oWF = outline(SG.winPoly(SG.WIN_F)), oAF = outline(SG.ARCH_F), oAR = outline(SG.ARCH_R);
+  const capD = (x, y, z) => x > -0.2 ? oWS(Math.abs(z), y) : oRG(Math.abs(z), y), sideD = (x, y) => Math.min(oWR(x, y), oWF(x, y)) + +SG.TRIM, arches = (x, y) => Math.min(oAF(x, y), oAR(x, y));
+  /* how far it is to the nearest drawn line: louvres, shut lines, slots, pinstripe, vents, finger hollows */
+  const dFr = strokes(SG.FRAME), dSeam = strokes(SG.SEAMS), dPin = strokes([SG.PIN]), room = (x, y, x0, y0, a, b) => Math.hypot(Math.max(Math.abs(x - x0) - a, 0), Math.max(Math.abs(y - y0) - b, 0));
+  const MARKS = {
+    pc: (x, y, z) => x > -0.88 ? 9 : Math.min(oL1(Math.abs(z), y), oL2(Math.abs(z), y)),
+    ps: (x, y, z) => { const a = Math.abs(z); return Math.min(x > 0.94 ? Math.abs(a - 0.641) : 9, x > 0.89 && x < 1.11 && a < 0.66 ? Math.abs(x - 0.955 - 0.05 * (1 - a * a / 0.45)) : 9, x > 0.79 && x < 0.975 ? Math.abs(a - 0.641 - (0.965 - x) * 0.42) : 9, x < -1.49 ? Math.abs(a - 0.672) : 9, x < 0.81 && x > -1.07 ? dFr(x, y) : 9, room(x, a, 0.915, 0.37, 0.02, 0.17)); },
+    pl: (x, y) => Math.min(dSeam(x, y), dPin(x, y), room(x, y, 0.968, H0 + 0.228, 0.08, 0.066), room(x, y, 0.043, H0 + 0.532, 0.068, 0.042), room(x, y, -0.861, H0 + 0.556, 0.068, 0.042))
+  };
+  const LINED = {}, lined = m => { const o = m.userData.patch; return LINED[o.key] = LINED[o.key] || SG.patch(SG.paintMat(), { key: o.key + 'L', head: o.head, cut: o.key === 'pc' ? '  vec2 gq=vec2(abs(vLoc.z),vLoc.y); gL=min(sdL1(gq),sdL2(gq));\n' : '', color: o.color, back: o.back }); };
+  const plainPaint = SG.paintMat(), bright = SG.mirror(new THREE.MeshStandardMaterial({ color: COL('#e6eaee'), metalness: 1, roughness: 0.16, envMapIntensity: 1.25, side: THREE.DoubleSide })), clear = SG.glassMat(), frit = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.006, 0.006, 0.006), roughness: 0.06, metalness: 0, envMapIntensity: 1.1, side: THREE.DoubleSide });
+  const piece = (sk, T, mat, to, cast, back) => { if (!T.length) return; const c = new THREE.Mesh(sk.geo(T), mat); c.castShadow = cast; c.userData.shell = true; if (back) c.userData.back = back; if (mat === clear) c.renderOrder = 5; to.add(c); };
+  const box = new THREE.Box3(), kids = CAR.children.slice(), drop = new Set([SG.chromeCap, SG.glassCap, SG.chromeSide, SG.glassSide, SG.floorMat]);
   kids.forEach(m => {
     if (!m.isMesh) return;
     m.updateMatrixWorld(true); box.setFromObject(m);
-    const plain = m.position.lengthSq() < 1e-9 && Math.abs(m.rotation.x) + Math.abs(m.rotation.y) + Math.abs(m.rotation.z) < 1e-6;
-    const mk = (mat, to, key) => { const c = new THREE.Mesh(m.geometry, mat); c.castShadow = m.castShadow; c.receiveShadow = m.receiveShadow; c.renderOrder = m.renderOrder; c.userData.solid = HOLE[key]; to.add(c); return c; };
-    if (m.material === SG.floorMat) { m.visible = false; return; }
-    if (plain) {
-      const cond = [];
-      const sideMetal = [SG.paintSide, SG.paintLow, SG.chromeSide, SG.glassSide].includes(m.material), inDoorBox = box.max.x > -0.1 && box.min.x < 0.80 && box.max.y > 0.33 && Math.max(box.max.z, -box.min.z) > 0.6 && m.material !== SG.paintCap && m.material !== SG.chromeCap && m.material !== SG.glassCap;
-      const cut = []; if (inDoorBox) { cut.push('dR', 'dL'); mk(carve(m.material, 'dR', '!inDoor(vLoc,1.0)'), dR, 'dR'); mk(carve(m.material, 'dL', '!inDoor(vLoc,-1.0)'), dL, 'dL'); cond.push('inDoor(vLoc,1.0)', 'inDoor(vLoc,-1.0)'); }
-      if (m.material === SG.paintSide) { cut.push('bn', 'bt'); mk(carve(m.material, 'bn', '!inBon(vLoc)', under), bon, 'bn'); mk(carve(m.material, 'bt', '!inBoot(vLoc)', under), boot, 'bt'); cond.push('inBon(vLoc)', 'inBoot(vLoc)'); }
-      if (cut.length) m.userData.solid = p => !cut.some(k => HOLE[k](p)); if (cond.length) m.material = carve(m.material, 'body' + cond.length, cond.join('||'));
-    } else {
+    const plain = m.position.lengthSq() < 1e-9 && Math.abs(m.rotation.x) + Math.abs(m.rotation.y) + Math.abs(m.rotation.z) < 1e-6, mat = m.material;
+    if (drop.has(mat)) { CAR.remove(m); return; }
+    if (!plain) {
       const c = box.getCenter(V3(0, 0, 0));
       /* handles, lock and mirror ride on the doors */
-      if (Math.abs(c.z) > 0.7 && c.x > -0.10 && c.x < 0.56 && c.y > 0.6 && c.y < 1.06) (c.z > 0 ? dR : dL).add(m);
+      if (Math.abs(c.z) > 0.7 && c.x > -0.10 && c.x < 0.56 && c.y > 0.6 && c.y < 1.06) (c.z > 0 ? dR : dL).add(m); return;
     }
+    const cap = mat === SG.paintCap, side = mat === SG.paintSide, low = mat === SG.paintLow, s = box.max.z > -box.min.z ? 1 : -1;
+    if (!cap && !(box.max.x > -0.1 && box.min.x < 0.80 && box.max.y > 0.33 && Math.max(box.max.z, -box.min.z) > 0.6)) return;
+    /* which part of the car each bit belongs to */
+    const sk = new Skin(m.geometry); let rest = sk.all, a; const bits = []; if (low) rest = sk.cut(rest, arches)[1];
+    if (!cap) { for (const [q, to] of box.min.z < -0.42 && box.max.z > 0.42 ? [[1, dR], [-1, dL]] : [[s, s > 0 ? dR : dL]]) { [a, rest] = sk.cut(rest, inDoor(q)); bits.push([a, to, 0]); } if (side) { [a, rest] = sk.cut(rest, inBon); bits.push([a, bon, 3]); [a, rest] = sk.cut(rest, inBoot); bits.push([a, boot, 3]); } }
+    bits.push([rest, CAR, 0]); CAR.remove(m);
+    bits.forEach(([T, to, back]) => {
+      if (!T.length) return; if (!cap && !side && !low) { piece(sk, T, mat, to, m.castShadow); return; }
+      if (!low) {
+        const f = cap ? capD : sideD, w = cap ? +SG.TRIMC : +SG.TRIM, e = cap ? 0.014 : 0.0085; let inn, trim, black; [inn, T] = sk.cut(T, (x, y, z) => f(x, y, z) - w);
+        if (inn.length) {
+          [inn, trim] = sk.cut(inn, f); piece(sk, trim, bright, to, false); const q = cap ? null : outline(SG.BAR);
+          [inn, black] = sk.cut(inn, q ? (x, y, z) => Math.max(f(x, y, z) + e, -q(x, y)) : (x, y, z) => f(x, y, z) + e); piece(sk, black, frit, to, false); piece(sk, inn, clear, to, false);
+        }
+      }
+      const [d, p] = sk.near(T, MARKS[mat.userData.patch.key], 0.010); back = back || (low ? 2 : 1); piece(sk, p, plainPaint, to, true, back); piece(sk, d, lined(mat), to, true, back);
+    });
   });
+  SG.BRIGHT = bright; SG.PLAIN = plainPaint;
   /* ---------- helpers for sheet metal that follows the shell ---------- */
   const put = (g, to) => { const b = g.build(); to.add(b); return b; };
   const sheet = (rows, mat, col, to) => { const P = [], C = [], c = COL(col); for (let i = 0; i < rows.length - 1; i++) for (let j = 0; j < rows[i].length - 1; j++) { const a = rows[i][j], b = rows[i + 1][j], d = rows[i][j + 1], e = rows[i + 1][j + 1]; [a, b, d, b, e, d].forEach(q => { P.push(q[0], q[1], q[2]); C.push(c.r, c.g, c.b); }); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.computeVertexNormals(); const m = new THREE.Mesh(g, MAT[mat]); m.receiveShadow = m.castShadow = true; to.add(m); return m; };

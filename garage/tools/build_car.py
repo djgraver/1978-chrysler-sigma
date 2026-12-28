@@ -17,9 +17,16 @@ i = m.index("  (function () {\n    var iron = new THREE"); m = m[:i] + m[m.index
 i = m.index('  /* ==========================================================\n     INTERIOR'); m = m[:i]
 m = m.replace("  makeWheel(AX_F, TRACK_F / 2, 1); makeWheel(AX_F, -TRACK_F / 2, -1);\n  makeWheel(AX_R, TRACK_R / 2, 1); makeWheel(AX_R, -TRACK_R / 2, -1);", "")
 m = m.replace('    var lensMat = new', '    lensMat = new')
-m = '  var lensMat;\n' + m
+m = '  var lensMat, FRAME;\n' + m
 assert 'scene.' not in m and 'renderer.' not in m
-keep = 'AX_F AX_R TRACK_F TRACK_R TYRE_R TYRE_W HUB ARCH_F ARCH_R WELL LAMP LAMP_Y RING_R WS P sidePoint sideZ yS zS yB yM zG deck topY zRail wsY rgY hub glslSd roundPoly WIN_F WIN_R WHEEL paintCap paintSide paintLow chromeCap chromeSide glassCap glassSide floorMat dark chrome rubber blackSatin satinAl redLens tyreMat rimMat castAl trimDark lensMat paintMat glassMat mirror canvasTex photoSheet onSheet CELL plateMat curve ROAD HANDLES MIRROR LOCK'.split()
+# the shed cuts the shell up once, on loading, and needs to know how each surface was meant to be drawn
+def mark(old, new):
+    global m
+    assert m.count(old) == 1, (m.count(old), old); m = m.replace(old, new)
+mark("    mat.customProgramCacheKey = function () { return o.key; };", "    mat.customProgramCacheKey = function () { return o.key; }; mat.userData.patch = o;")
+mark("glslLines('dFr', [", "glslLines('dFr', FRAME = [")
+mark("    mat.customProgramCacheKey = function () { return 'mirror' + (key ? key.call(mat) : ''); };", "    mat.customProgramCacheKey = function () { return 'mirror' + (key ? key.call(mat) : ''); }; mat.userData.mirror = true;")
+keep = 'AX_F AX_R TRACK_F TRACK_R TYRE_R TYRE_W HUB ARCH_F ARCH_R WELL LAMP LAMP_Y RING_R WS P sidePoint sideZ yS zS yB yM zG deck topY zRail wsY rgY hub glslSd roundPoly WIN_F WIN_R WHEEL paintCap paintSide paintLow chromeCap chromeSide glassCap glassSide floorMat dark chrome rubber blackSatin satinAl redLens tyreMat rimMat castAl trimDark lensMat paintMat glassMat mirror canvasTex photoSheet onSheet CELL plateMat curve ROAD HANDLES MIRROR LOCK patch winPoly WS_POLY RG_POLY LV1 LV2 SEAMS PIN TRIM TRIMC FRAME'.split()
 missing = [k for k in keep if k != 'lensMat' and not re.search(r'(var|function|,)\s*' + k + r'\b', m)]
 assert not missing, missing
 out = '/* Made by garage/tools/build_car.py from src/car.js. Change the car there, not here. */\nfunction buildSigma(THREE) {\n  function C(hex) { return new THREE.Color(hex).convertSRGBToLinear(); }\n' + m + '\n  return { car: car, ' + ', '.join(k + ': ' + k for k in keep) + ' };\n}\n'

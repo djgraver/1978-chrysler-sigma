@@ -25,7 +25,8 @@ const placeOf = p => p.z === 'under' ? (p.home.x + (p.shift ? p.shift.x : 0) > 0
 
 /* ---------- the camera ---------- */
 const CAM = { at: V3(0, 0, 0), eye: V3(0, 0, 0), yaw: 0, pitch: 0, dist: 3, fov: 46, look: false, go: null, drift: true };
-const VIEW = { pr: Math.min(devicePixelRatio || 1, 2), max: Math.min(devicePixelRatio || 1, 2), slow: 0, n: 0 };
+/* pr is how many pixels are drawn for each one on the page while things move, top is for when they stand still */
+const VIEW = { pr: PR, max: PR, top: Math.min(devicePixelRatio || 1, 2), low: Math.min(PR, 0.8), now: 0, sum: 0, n: 0, was: null, good: 0 };
 const rise = () => PLACES[UI.place].ride ? LIFT.h : 0;
 const polar = (eye, at) => { const d = eye.clone().sub(at), r = d.length(); return { yaw: Math.atan2(d.z, d.x), pitch: Math.asin(d.y / r), dist: r }; };
 function aim(eye, at, look, cut) {
@@ -38,11 +39,12 @@ function stepCam(dt) {
   if (CAM.look) { camera.position.copy(CAM.eye); camera.position.y += up; camera.lookAt(camera.position.clone().sub(d)); }
   else { const o = CAM.at.clone(); o.y += up; let r = CAM.dist; const lim = [[-4.05, 4.2], [0.10, 3.15], [-3.28, 3.3]]; ['x', 'y', 'z'].forEach((k, i) => { const e = o[k] + d[k] * r; if (e < lim[i][0] && d[k] < 0) r = Math.max(0.12, (lim[i][0] - o[k]) / d[k]); if (e > lim[i][1] && d[k] > 0) r = Math.max(0.12, (lim[i][1] - o[k]) / d[k]); }); camera.position.copy(o).addScaledVector(d, r); camera.lookAt(o); }
   const f = CAM.fov + (w < h ? 14 : 0); if (camera.fov !== f) { camera.fov = f; camera.updateProjectionMatrix(); } camera.updateMatrixWorld();
-  const L = PLACES[UI.place].lead || 0; SHED.lead.intensity += ((UI.on ? L : 0) - SHED.lead.intensity) * 0.15; SHED.lead.position.copy(camera.position); SHED.lead.position.y += 0.12;
+  const L = PLACES[UI.place].lead || 0; const dl = (UI.on ? L : 0) - SHED.lead.intensity; SHED.lead.intensity += Math.abs(dl) < 0.004 ? dl : dl * 0.15; SHED.lead.position.copy(camera.position); SHED.lead.position.y += 0.12;
 }
 /* slide the picture so that what you look at sits between the two cards */
+function sharp(pr, all) { if (!all && VIEW.now === pr) return; VIEW.now = pr; renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false); wake(); }
 function size() {
-  const w = innerWidth, h = innerHeight; renderer.setPixelRatio(VIEW.pr); renderer.setSize(w, h, false); camera.aspect = w / h; frameShift(); footSize(); if (drawnOnce) drawCard();
+  const w = innerWidth, h = innerHeight; sharp(VIEW.pr, true); camera.aspect = w / h; frameShift(); footSize(); if (drawnOnce) drawCard();
 }
 function frameShift() { const w = innerWidth, h = innerHeight; if (!UI.on) { if (w > 900) camera.setViewOffset(w, h, -w * 0.16, 0, w, h); else camera.setViewOffset(w, h, 0, h * 0.22, w, h); } else if (w <= 640) camera.setViewOffset(w, h, 0, UI.ctl || UI.sel || UI.open ? h * 0.16 : h * 0.02, w, h); else { const L = UI.ctl && w > 900 ? $('ctl').offsetWidth + 24 : UI.shut ? 0 : $('job').offsetWidth, R = $('card').offsetWidth; camera.setViewOffset(w, h, clamp((R - L) / 2, -w * 0.16, w * 0.12), h * 0.02, w, h); } camera.updateProjectionMatrix(); }
 
@@ -120,7 +122,7 @@ function partPic(p) {
 { let at = null; document.addEventListener('pointerdown', e => { if (e.target.id === 'pic') { at = [e.clientX, e.clientY]; e.target.setPointerCapture(e.pointerId); } }); document.addEventListener('pointermove', e => { if (!at || !UI.sel) return; UI.yaw += (e.clientX - at[0]) * 0.012; UI.tilt = clamp(UI.tilt + (e.clientY - at[1]) * 0.012, -1.5, 1.5); at = [e.clientX, e.clientY]; if (!TT.wait) { TT.wait = 1; requestAnimationFrame(() => { TT.wait = 0; if (UI.sel) partPic(UI.sel); }); } }); addEventListener('pointerup', () => { at = null; }); }
 
 /* ---------- what is worth drawing from here ---------- */
-let shadows = 3; const shade = n => { shadows = Math.max(shadows, n); }; let PICK = [], SHELL = [];
+let shadows = 3, due = 3; const shade = n => { shadows = Math.max(shadows, n); }, wake = () => { due = Math.max(due, 2); }; let PICK = [], SHELL = [];
 function zoneOn(z) {
   const k = UI.place, up = LIFT.h > 0.04 || S.up; if (z[0] === 'w') return !/^(seat|dash|cabin|boot|doorR|doorL)$/.test(k); if (z === 'bay') return HINGE.bonnet.k > 0.01 || HINGE.bonnet.to > 0 || k === 'under' || (k[0] === 'w' && k[1] === 'F'); if (z === 'front') return !/^(seat|dash|tail|boot)$/.test(k); if (z === 'under') return up || k[0] === 'w' || k === 'bay' || k === 'under' || k === 'tail'; if (z === 'boot') return HINGE.boot.k > 0.01 || HINGE.boot.to > 0; return !/^(under|tail|bay|boot)$/.test(k) || k === 'boot' && z === 'cabin';
 }
@@ -129,16 +131,16 @@ function cull() {
   ORDER.forEach(id => { const p = PARTS[id], z = zoneOn(p.z) || al[id], v = p.on && !p.flying && !(p.hide && p.hide()) && z; p.grp.visible = !!v; const w = work(p.z); if (v && w) p.grp.traverse(m => { if (m.isMesh && m.visible) PICK.push(m); }); p.f.forEach(f => { f.g.visible = !!(v && f.st > 0 && !f.hidden && (w || (UI.place === 'shed' && z && p.z[0] === 'w'))); }); });
   for (const id in BEN) BEN[id].g.traverse(m => { if (m.isMesh) PICK.push(m); }); shade(2);
 }
-/* glass and chrome are drawn as extra coats over the painted shape, so only the paint counts as something solid */
-{ const paint_ = new Set(), all = []; const walk = o => { if (o.userData.part || o.userData.fast) return; if (o.isMesh && !o.material.transparent) { all.push(o); if (o.material.isMeshPhysicalMaterial) paint_.add(o.geometry); } o.children.forEach(walk); }; walk(CAR); all.forEach(o => { if (o.material.isMeshPhysicalMaterial || !paint_.has(o.geometry)) SHELL.push(o); }); }
+/* everything of the bodywork that is solid: what you cannot see through */
+{ const walk = o => { if (o.userData.part || o.userData.fast) return; if (o.isMesh && !o.material.transparent) SHELL.push(o); o.children.forEach(walk); }; walk(CAR); }
 
 /* ---------- pointing at things ---------- */
 const RAY = new THREE.Raycaster(), NDC = new THREE.Vector2(), PT = V3(0, 0, 0), PT2 = V3(0, 0, 0);
 const ray = (x, y) => { NDC.set(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2); RAY.setFromCamera(NDC, camera); RAY.near = 0; RAY.far = 30; };
 const partFrom = o => { while (o) { if (o.userData.bench) return PARTS[o.userData.bench]; if (o.userData.part) return o.userData.part; o = o.parent; } return null; };
 function shown(o) { while (o) { if (!o.visible) return false; o = o.parent; } return true; }
-/* does a ray really meet the bodywork here, or is this where the door was cut out? */
-const met = q => { if (!shown(q.object)) return false; const k = q.object.userData.solid; if (!k) return true; q.object.worldToLocal(PT2.copy(q.point)); return k(PT2) && !(PT2.y > 0.92 && PT2.x > -1.48 && PT2.x < 0.95); };
+/* the thin pillars round the cabin should not stop you picking what is behind them */
+const met = q => { if (!shown(q.object)) return false; if (!q.object.userData.shell) return true; q.object.worldToLocal(PT2.copy(q.point)); return !(PT2.y > 0.92 && PT2.x > -1.48 && PT2.x < 0.95); };
 function hitPart(x, y) { ray(x, y); const h = RAY.intersectObjects(PICK, false).find(q => shown(q.object)); if (!h) return null; RAY.far = h.distance - 0.015; if (RAY.far > 0) { if (RAY.intersectObjects(SHELL, false).some(met)) return null; } return { p: partFrom(h.object), d: h.distance }; }
 const project = (v, o) => { o.copy(v).project(camera); return o.z > 1 ? null : [(o.x + 1) / 2 * innerWidth, (1 - o.y) / 2 * innerHeight]; };
 function hitBolt(x, y, tol) {
@@ -173,8 +175,9 @@ function press(x, y, touch) {
   if (UI.place !== 'shed') { const h = hitPart(x, y); if (h && h.p) { const p = h.p; UI.sel = p; tuck(); if (FITS[TOOL.id] && FITS[TOOL.id](p)) applyTool(p); refresh(); return; } } if (UI.place === 'shed' || UI.place === 'bench') { const h = hitShed(x, y); if (h) { h.f(); refresh(); return; } } UI.sel = null; UI.open = false; refresh();
 }
 /* ---------- fingers and mice ---------- */
+const FINGERS = new Map();
 {
-  const P = new Map(); let start = null, moved = 0, pinch = 0, lastTap = 0, mid = null; const orbit = (dx, dy) => { CAM.go = null; CAM.drift = false; const s = CAM.look ? -0.0032 * CAM.fov / 58 : 0.0056; CAM.yaw += dx * s; CAM.pitch = clamp(CAM.pitch + dy * s, CAM.look ? -0.9 : PLACES[UI.place].world ? -1.35 : -0.35, CAM.look ? 1.0 : 1.45); }, pan = (dx, dy) => { if (CAM.look) return; CAM.go = null; const k = CAM.dist * 0.0012 * (CAM.fov / 46), e = camera.matrixWorld.elements; CAM.at.x -= (e[0] * dx - e[4] * dy) * k; CAM.at.y = clamp(CAM.at.y - (e[1] * dx - e[5] * dy) * k, 0.05, 2.6); CAM.at.z -= (e[2] * dx - e[6] * dy) * k; };
+  const P = FINGERS; let start = null, moved = 0, pinch = 0, lastTap = 0, mid = null; const orbit = (dx, dy) => { CAM.go = null; CAM.drift = false; const s = CAM.look ? -0.0032 * CAM.fov / 58 : 0.0056; CAM.yaw += dx * s; CAM.pitch = clamp(CAM.pitch + dy * s, CAM.look ? -0.9 : PLACES[UI.place].world ? -1.35 : -0.35, CAM.look ? 1.0 : 1.45); }, pan = (dx, dy) => { if (CAM.look) return; CAM.go = null; const k = CAM.dist * 0.0012 * (CAM.fov / 46), e = camera.matrixWorld.elements; CAM.at.x -= (e[0] * dx - e[4] * dy) * k; CAM.at.y = clamp(CAM.at.y - (e[1] * dx - e[5] * dy) * k, 0.05, 2.6); CAM.at.z -= (e[2] * dx - e[6] * dy) * k; };
   const zoom = f => { CAM.go = null; CAM.drift = false; if (CAM.look) CAM.fov = clamp(CAM.fov * f, 18, 68); else CAM.dist = clamp(CAM.dist * f, 0.22, PLACES[UI.place].max || 3.2); };
   canvas.addEventListener('pointerdown', e => { if (!UI.on) return; canvas.setPointerCapture(e.pointerId); P.set(e.pointerId, [e.clientX, e.clientY]); start = [e.clientX, e.clientY]; if (P.size === 1) moved = 0; else moved = 99; pinch = 0; mid = null; });
   canvas.addEventListener('pointermove', e => { if (!UI.on) return; const o = P.get(e.pointerId); if (!o) { if (e.pointerType === 'mouse') MOUSE = [e.clientX, e.clientY]; return; } const dx = e.clientX - o[0], dy = e.clientY - o[1]; P.set(e.pointerId, [e.clientX, e.clientY]); if (P.size === 1) { moved = Math.max(moved, Math.hypot(e.clientX - start[0], e.clientY - start[1])); if (moved > 7) { hoverOff(); MOUSE = null; canvas.classList.add('drag'); if (e.buttons & 6 || e.shiftKey) pan(dx, dy); else orbit(dx, dy); } } else { const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (pinch) { zoom(pinch / d); pan(m[0] - mid[0], m[1] - mid[1]); } pinch = d; mid = m; } });
@@ -206,14 +209,33 @@ function watch(dt) {
 }
 
 /* ---------- the loop ---------- */
+/* one number for everything in the picture that is not in the weld; while it stays the same there is nothing to draw again */
+function glance() {
+  let h = 7; const add = x => { h = Math.imul(h ^ (x * 16384 | 0), 16777619); }, e = camera.matrixWorld.elements, q = camera.projectionMatrix.elements; for (let i = 0; i < 16; i++) { add(e[i] * 8); add(q[i] * 8); }
+  const look = o => { if (!o.visible) return; if (o.isLight) { add(o.intensity); return; } const m = o.material; if (m && o.layers.mask === 1) { add(o.id); const w = o.matrixWorld.elements; for (let i = 0; i < 15; i++) add(w[i] * 0.25); add(m.id); add(m.opacity); if (m.emissive) add(m.emissive.r + m.emissive.g * 3 + m.emissive.b * 7); if (m.map) add(m.map.version + m.map.id); if (m.emissiveMap) add(m.emissiveMap.version); } const c = o.children; for (let i = 0; i < c.length; i++) look(c[i]); }; look(scene); return h;
+}
+/* too slow? draw fewer pixels; if that does not help, the pixels were not to blame, so go back */
+function pace(raw) {
+  VIEW.sum += raw * 1000; if (++VIEW.n < 24) return; const ms = VIEW.sum / VIEW.n, was = VIEW.was; VIEW.n = VIEW.sum = 0; if (VIEW.done) return;
+  if (was) { VIEW.was = null; if (ms > was.ms * 0.93) { VIEW.pr = was.pr; VIEW.done = true; sharp(VIEW.pr); return; } }
+  if (ms > 23 && VIEW.pr > VIEW.low) { VIEW.was = { ms, pr: VIEW.pr }; VIEW.good = 0; VIEW.fell = true; VIEW.pr = Math.max(VIEW.low, VIEW.pr * 0.82); sharp(VIEW.pr); } else if (ms < 17.5 && VIEW.pr < VIEW.max && !VIEW.fell && ++VIEW.good > 3) { VIEW.good = 0; VIEW.pr = Math.min(VIEW.max, VIEW.pr * 1.2); sharp(VIEW.pr); }
+}
+const LOOP = { rest: 0, look: 0, tick: 0, ran: false };
 let last = 0, T0 = 0, uiT = 0;
 function frame(now) {
-  requestAnimationFrame(frame); const raw = Math.min(0.25, (now - last) / 1000 || 0.016), dt = Math.min(raw, 0.05); last = now; T0 += dt; if (!waiting) stepCar(dt); if (stepHinges(raw)) { shade(3); if (!stepHinges.on) stepHinges.on = 1; } else if (stepHinges.on) { stepHinges.on = 0; cull(); } if (liveStep(dt, T0)) shade(3); else if (frame.up !== LIFT.h) { frame.up = LIFT.h; cull(); }
-  stepMoves(raw); SHED.spin.forEach(f => f(T0)); if (CAM.drift && !REDUCED) CAM.yaw += dt * 0.035 * Math.cos(T0 * 0.12); stepCam(raw); if (UI.on) { watch(dt); soundStep(UI.place); if (MOUSE && !CAM.go) { const k = MOUSE.join() + (CAM.yaw + CAM.dist).toFixed(4); if (k !== lastMouse) { lastMouse = k; hover(MOUSE[0], MOUSE[1]); } } }
-  uiT += raw; if (uiT > 0.12) { uiT = 0; lampStep(); } if ($('meter')) meterStep(); if (DOTS.length) { scene.updateMatrixWorld(); stepDots(); } const d = new Date(), mi = d.getMinutes(), hr = d.getHours() % 12 + mi / 60; SHED.clock[0].rotation.z = -hr / 12 * 6.283; SHED.clock[1].rotation.z = -mi / 60 * 6.283; if (S.run || S.wip || S.rpm > 20) { if ((frame.n = (frame.n || 0) + 1) % 6 === 0) shade(1); }
-  if (shadows > 0) { shadows--; renderer.shadowMap.needsUpdate = true; } if (!frame.stop) renderer.render(scene, camera); if (!VIEW.fixed) { VIEW.n++; VIEW.slow = VIEW.slow * 0.95 + raw * 50; if (VIEW.n > 70) { const ms = VIEW.slow; if (ms > 27 && VIEW.pr > 0.75) { VIEW.pr = Math.max(0.75, VIEW.pr - 0.25); VIEW.n = 0; size(); } else if (ms < 14 && VIEW.pr < VIEW.max && !VIEW.back) { VIEW.back = 1; VIEW.pr = Math.min(VIEW.max, VIEW.pr + 0.25); VIEW.n = 0; size(); } } }
+  requestAnimationFrame(frame); const raw = Math.min(0.25, (now - last) / 1000 || 0.016), dt = Math.min(raw, 0.05); last = now; T0 += dt; LOOP.tick++; let busy = !!CAM.go || MOVES.length > 0 || FINGERS.size > 0; if (!waiting) stepCar(dt);
+  if (stepHinges(raw)) { shade(3); busy = true; if (!stepHinges.on) stepHinges.on = 1; } else if (stepHinges.on) { stepHinges.on = 0; cull(); } if (liveStep(dt, T0)) { shade(3); busy = true; } else if (frame.up !== LIFT.h) { frame.up = LIFT.h; cull(); }
+  stepMoves(raw); if (CAM.drift && !REDUCED) CAM.yaw += dt * 0.035 * Math.cos(T0 * 0.12); stepCam(raw); if (UI.on) { watch(dt); soundStep(UI.place); if (MOUSE && !CAM.go) { const k = MOUSE.join() + (CAM.yaw + CAM.dist).toFixed(4); if (k !== lastMouse) { lastMouse = k; hover(MOUSE[0], MOUSE[1]); } } }
+  uiT += raw; if (uiT > 0.12) { uiT = 0; lampStep(); } if ($('meter')) meterStep(); const d = new Date(), mi = d.getMinutes(), hr = d.getHours() % 12 + mi / 60; SHED.clock[0].rotation.z = -hr / 12 * 6.283; SHED.clock[1].rotation.z = -mi / 60 * 6.283; if (!LITE && (S.run || S.wip || S.rpm > 20) && LOOP.tick % 6 === 0) shade(1);
+  /* dust, reels and the lava lamp: at half speed on a computer, and on a phone only when the picture is drawn anyway */
+  if (!LITE && LOOP.tick % 2 === 0) SHED.spin.forEach(f => f(T0));
+  /* on a phone, what moves by itself is drawn on every second frame; what follows your finger, on every one */
+  if (LITE && !busy && LOOP.tick % 2) return; scene.updateMatrixWorld(); if (DOTS.length) stepDots(); const g = glance(), news = keepWeld() || g !== LOOP.look || shadows > 0 || due > 0; LOOP.look = g;
+  if (!news) { LOOP.ran = false; if (++LOOP.rest === 14 && VIEW.now < VIEW.top && !document.hidden) { sharp(VIEW.top); renderer.render(scene, camera); due = 0; } return; }
+  if (busy && LOOP.ran && LOOP.rest === 0) pace(raw); LOOP.rest = 0; LOOP.ran = true; if (due > 0) due--; if (LITE) { SHED.spin.forEach(f => f(T0)); scene.updateMatrixWorld(); LOOP.look = glance(); } sharp(VIEW.pr); if (shadows > 0) { shadows--; renderer.shadowMap.needsUpdate = true; } if (!frame.stop) renderer.render(scene, camera);
 }
+document.addEventListener('visibilitychange', wake); canvas.addEventListener('webglcontextrestored', () => { shade(3); wake(); });
 addEventListener('resize', size); document.addEventListener('visibilitychange', () => { if (AC) document.hidden ? AC.suspend() : AC.resume(); });
 (async () => {
-  const say_ = (t, w) => { performance.mark(t); $('load').textContent = t; $('bar').style.width = w + '%'; return new Promise(r => setTimeout(r, 20)); }; await say_('Painting the signs', 92); CABIN.dress(); SHED.dress(); await say_('Polishing the chrome', 95); makeReflections(); await say_('Laying out the tools', 97); toolPictures(96); await say_('Kettle is on', 99); freshCar(); aim(v3(PLACES.shed.eye), v3(PLACES.shed.at), false, true); cull(); drawAll(); drawRadio(); drawStart(); size(); requestAnimationFrame(t => { last = t; frame(t); }); window.ready = 1;
+  const say_ = (t, w) => { performance.mark(t); $('load').textContent = t; $('bar').style.width = w + '%'; return new Promise(r => setTimeout(r, 20)); }; await say_('Painting the signs', 92); CABIN.dress(); SHED.dress(); await say_('Polishing the chrome', 95); makeReflections(); await say_('Laying out the tools', 97); toolPictures(96); await say_('Kettle is on', 99); freshCar(); weld(); scene.autoUpdate = false; aim(v3(PLACES.shed.eye), v3(PLACES.shed.at), false, true); cull(); drawAll(); drawRadio(); drawStart(); size(); requestAnimationFrame(t => { last = t; frame(t); }); window.ready = 1;
 })();
