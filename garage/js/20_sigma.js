@@ -568,9 +568,16 @@ function buildSigma(THREE) {
     m.position.copy(f.p); m.quaternion.copy(f.q);
     return m;
   }
+  /* A picture drawn by the page. When the graphics card is reset (the computer sleeps, a driver restarts), the browser hands
+     back empty canvases, and the lamps, plates, grille and seats would turn black. So the canvas is asked for in ordinary
+     memory (willReadFrequently), and the drawing is kept so that it can be done again: PICTURES are redrawn after a reset. */
+  var PICTURES = [];
   function canvasTex(w, h, draw) {
-    var c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
-    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8; return t;
+    var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+    t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
+    c.addEventListener('contextrestored', t.redraw);
+    t.redraw(); PICTURES.push(t); return t;
   }
   /* the grille: wide flat honeycomb bars with the orange body showing dimly behind them */
   function hexTexture(wM, hM) {
@@ -595,15 +602,15 @@ function buildSigma(THREE) {
   var SHEET = null;
   function photoSheet() {
     if (SHEET) return SHEET;
-    SHEET = canvasTex(1024, 768, function (g) { g.fillStyle = '#8d9499'; g.fillRect(0, 0, 1024, 768); });
     var im = new Image();
-    im.onload = function () {
-      var g = SHEET.image.getContext('2d'), P = CELL.plate, r = 26, x0 = P[0], y0 = P[1], x1 = x0 + P[2], y1 = y0 + P[3];
-      g.clearRect(0, 0, 1024, 768); g.save(); g.beginPath(); g.rect(0, 0, 1024, P[1]);
+    SHEET = canvasTex(1024, 768, function (g) {
+      if (!im.complete || !im.naturalWidth) { g.fillStyle = '#8d9499'; g.fillRect(0, 0, 1024, 768); return; }
+      var P = CELL.plate, r = 26, x0 = P[0], y0 = P[1], x1 = x0 + P[2], y1 = y0 + P[3];
+      g.save(); g.beginPath(); g.rect(0, 0, 1024, P[1]);
       g.moveTo(x0 + r, y0); g.arcTo(x1, y0, x1, y1, r); g.arcTo(x1, y1, x0, y1, r); g.arcTo(x0, y1, x0, y0, r); g.arcTo(x0, y0, x1, y0, r); g.closePath(); g.clip();
-      g.drawImage(im, 0, 0, 1024, 768); g.restore(); SHEET.needsUpdate = true;
-    };
-    im.src = PHOTO; return SHEET;
+      g.drawImage(im, 0, 0, 1024, 768); g.restore();
+    });
+    im.onload = SHEET.redraw; im.src = PHOTO; return SHEET;
   }
   function lensTexture() { return photoSheet(); }
   /* point a mesh's 0..1 texture coordinates at one piece of the sheet, trimmed by a hair so the neighbours don't bleed in */
@@ -981,5 +988,5 @@ function buildSigma(THREE) {
 
 
 
-  return { car: car, AX_F: AX_F, AX_R: AX_R, TRACK_F: TRACK_F, TRACK_R: TRACK_R, TYRE_R: TYRE_R, TYRE_W: TYRE_W, HUB: HUB, ARCH_F: ARCH_F, ARCH_R: ARCH_R, WELL: WELL, LAMP: LAMP, LAMP_Y: LAMP_Y, RING_R: RING_R, WS: WS, P: P, sidePoint: sidePoint, sideZ: sideZ, yS: yS, zS: zS, yB: yB, yM: yM, zG: zG, deck: deck, topY: topY, zRail: zRail, wsY: wsY, rgY: rgY, hub: hub, glslSd: glslSd, roundPoly: roundPoly, WIN_F: WIN_F, WIN_R: WIN_R, WHEEL: WHEEL, paintCap: paintCap, paintSide: paintSide, paintLow: paintLow, chromeCap: chromeCap, chromeSide: chromeSide, glassCap: glassCap, glassSide: glassSide, floorMat: floorMat, dark: dark, chrome: chrome, rubber: rubber, blackSatin: blackSatin, satinAl: satinAl, redLens: redLens, tyreMat: tyreMat, rimMat: rimMat, castAl: castAl, trimDark: trimDark, lensMat: lensMat, paintMat: paintMat, glassMat: glassMat, mirror: mirror, canvasTex: canvasTex, photoSheet: photoSheet, onSheet: onSheet, CELL: CELL, plateMat: plateMat, curve: curve, ROAD: ROAD, HANDLES: HANDLES, MIRROR: MIRROR, LOCK: LOCK, patch: patch, winPoly: winPoly, WS_POLY: WS_POLY, RG_POLY: RG_POLY, LV1: LV1, LV2: LV2, SEAMS: SEAMS, PIN: PIN, TRIM: TRIM, TRIMC: TRIMC, FRAME: FRAME, TUM: TUM, X_NOSE: X_NOSE, X_TAIL: X_TAIL };
+  return { car: car, AX_F: AX_F, AX_R: AX_R, TRACK_F: TRACK_F, TRACK_R: TRACK_R, TYRE_R: TYRE_R, TYRE_W: TYRE_W, HUB: HUB, ARCH_F: ARCH_F, ARCH_R: ARCH_R, WELL: WELL, LAMP: LAMP, LAMP_Y: LAMP_Y, RING_R: RING_R, WS: WS, P: P, sidePoint: sidePoint, sideZ: sideZ, yS: yS, zS: zS, yB: yB, yM: yM, zG: zG, deck: deck, topY: topY, zRail: zRail, wsY: wsY, rgY: rgY, hub: hub, glslSd: glslSd, roundPoly: roundPoly, WIN_F: WIN_F, WIN_R: WIN_R, WHEEL: WHEEL, paintCap: paintCap, paintSide: paintSide, paintLow: paintLow, chromeCap: chromeCap, chromeSide: chromeSide, glassCap: glassCap, glassSide: glassSide, floorMat: floorMat, dark: dark, chrome: chrome, rubber: rubber, blackSatin: blackSatin, satinAl: satinAl, redLens: redLens, tyreMat: tyreMat, rimMat: rimMat, castAl: castAl, trimDark: trimDark, lensMat: lensMat, paintMat: paintMat, glassMat: glassMat, mirror: mirror, canvasTex: canvasTex, photoSheet: photoSheet, onSheet: onSheet, CELL: CELL, plateMat: plateMat, curve: curve, ROAD: ROAD, HANDLES: HANDLES, MIRROR: MIRROR, LOCK: LOCK, patch: patch, winPoly: winPoly, WS_POLY: WS_POLY, RG_POLY: RG_POLY, LV1: LV1, LV2: LV2, SEAMS: SEAMS, PIN: PIN, TRIM: TRIM, TRIMC: TRIMC, FRAME: FRAME, TUM: TUM, X_NOSE: X_NOSE, X_TAIL: X_TAIL, PICTURES: PICTURES };
 }
