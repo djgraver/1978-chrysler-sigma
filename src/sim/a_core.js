@@ -69,11 +69,13 @@
         'vWP = (modelMatrix * wp4).xyz; vWN = normalize(mat3(modelMatrix) * wn);',
         o.vmain || ''
       ].join('\n'));
-      var fs = 'varying vec3 vWP; varying vec3 vWN;\n' + LIGHT_GLSL + '\n' + DETAIL_GLSL + '\n' + (o.fhead || '') + sh.fragmentShader;
+      var fs = 'varying vec3 vWP; varying vec3 vWN;\n' + LIGHT_GLSL + '\n' + DETAIL_GLSL + '\n' + TEX_GLSL + '\n' + (o.fhead || '') + sh.fragmentShader;
       if (o.color) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + o.color);
       if (o.rough) fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + o.rough);
       if (o.normal) fs = fs.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + o.normal);
-      fs = fs.replace('#include <tonemapping_fragment>', (o.pre || '') + '\n' + (o.post || '') + '\n#include <tonemapping_fragment>');
+      if (o.spec) fs = fs.replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n' + o.spec);
+      /* light added here is the surface's own: the share of indirect light (alpha) is taken down to match */
+      if (o.pre) fs = fs.replace('#include <tonemapping_fragment>', '{ float litWas = dot(gl_FragColor.rgb, vec3(0.3333));\n' + o.pre + '\n#ifdef OPAQUE\n gl_FragColor.a *= clamp(litWas / max(dot(gl_FragColor.rgb, vec3(0.3333)), 1e-4), 0.0, 1.0);\n#endif\n }\n#include <tonemapping_fragment>');
       sh.fragmentShader = fs;
     };
     if (o.defines) mat.defines = Object.assign(mat.defines || {}, o.defines);

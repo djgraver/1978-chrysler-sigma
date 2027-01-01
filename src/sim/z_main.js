@@ -405,7 +405,7 @@
   /* v17: the graphics card was reset. three.js sends the shapes again; the pictures and the reflections are made again here */
   canvas.addEventListener('webglcontextrestored', function () {
     PICTURES.concat(sigma.pictures).forEach(function (t) { t.redraw(); });
-    MapBook.redraw(); renewEnv();
+    MapBook.redraw(); renewEnv(); sendSurfaces(); timerInit(); topAt.n = -999; PROBE.warm = 0; VIEW.cut = true; CLOUD.cold = 1;
   });
 
   /* ==========================================================
@@ -536,7 +536,7 @@
     });
   }
   var extraP = fetch('extra.json').then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; });
-  Promise.all([loadData('terrain.txt'), loadData('land.txt'), loadImage('ground.jpg'), loadData('roads.txt'), loadData('buildings.txt'), extraP, loadData('surface.txt')])
+  Promise.all([loadData('terrain.txt'), loadData('land.txt'), loadImage('ground.jpg'), loadData('roads.txt'), loadData('buildings.txt'), extraP, loadData('surface.txt'), loadSurfaces(function (f) { loadMsg.textContent = 'Loading the Hobart map… ' + Math.round(f * 100) + '%'; })])
     .then(function (im) {
       loadMsg.textContent = 'Reading heights, streets, 152,000 buildings and 79 petrol stations…';
       return new Promise(function (ok, bad) {

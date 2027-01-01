@@ -392,89 +392,7 @@
      Where they go: OpenStreetMap's mapped trees, tree cover read from 10 m Sentinel-2 satellite imagery,
      garden trees in built-up blocks and street trees along footpaths.
      ========================================================== */
-  var cBark = C('#8d857a'), cBarkD = C('#4a3d32'), cEuc = C('#56603f'), cEuc2 = C('#6b7350'), cGarden = C('#4f7234'), cGarden2 = C('#6d8a3c'), cPine = C('#24402c'), cBush = C('#4b5634');
-  /* a clump of leaves: a crumpled ball of flat facets, dark underneath and inside, catching the light on top.
-     lod 2 for the big clumps close by, 1 for small ones, 0 far off */
-  function blob(r, sx, sy, sz, x, y, z, col, lod) {
-    var g = lod ? new THREE.IcosahedronGeometry(r, lod - 1) : new THREE.OctahedronGeometry(r, 0), p = g.getAttribute('position'), n = p.count, cl = new Float32Array(n * 3), i, q;
-    for (i = 0; i < n; i++) {
-      var ux = p.getX(i), uy = p.getY(i), uz = p.getZ(i), kx = Math.round(ux * 50), ky = Math.round(uy * 50), kz = Math.round(uz * 50);
-      var j = 0.76 + 0.44 * hash(kx + 91 * ky, kz + Math.round(x * 10), Math.round(y * 10));
-      if (uy < -0.3) j *= 0.86;                                /* flatter below */
-      p.setXYZ(i, ux * sx * j + x, uy * sy * j + y, uz * sz * j + z);
-    }
-    for (i = 0; i < n; i += 3) {
-      var my = ((p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3 - y) / sy, f = lerp(0.55, 1.22, sstep(-0.9, 0.95, my)) * (0.88 + 0.24 * hash(i, Math.round(x * 10), 77)), w = sstep(-0.2, 1, my) * 0.16;
-      for (q = 0; q < 3; q++) { cl[(i + q) * 3] = col.r * f * (1 + w); cl[(i + q) * 3 + 1] = col.g * f * (1 + w * 0.5); cl[(i + q) * 3 + 2] = col.b * f * (1 - w); }
-    }
-    g.deleteAttribute('uv'); g.computeVertexNormals();
-    g.setAttribute('color', new THREE.BufferAttribute(cl, 3));
-    return g;
-  }
-  function trunk(h, r, col, sides) {
-    var g = new THREE.CylinderGeometry(r * 0.6, r, h, sides || 5, 1, true); g.translate(0, h / 2 - 0.3, 0);
-    return paint(g, col);
-  }
-  /* a limb from one point to another */
-  function limb(x0, y0, z0, x1, y1, z1, r0, r1, col) {
-    var d = new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0), l = d.length(), g = new THREE.CylinderGeometry(r1, r0, l, 5, 1, true);
-    g.translate(0, l / 2, 0); g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()))); g.translate(x0, y0, z0);
-    return paint(g, col);
-  }
-  function cone(r, h, y, col, k) {
-    var g = new THREE.ConeGeometry(r, h, k ? 11 : 4, k ? 2 : 1, true).toNonIndexed(), p = g.getAttribute('position'), n = p.count, cl = new Float32Array(n * 3), i;
-    for (i = 0; i < n; i++) {
-      var a = Math.round(Math.atan2(p.getZ(i), p.getX(i)) * 40), t = 0.5 - p.getY(i) / h, j = k ? 0.84 + 0.32 * hash(a, Math.round(p.getY(i) * 10), Math.round(y * 10)) : 1;
-      p.setXYZ(i, p.getX(i) * j, p.getY(i) + y - (k ? t * 0.5 * hash(a, 3, Math.round(y * 7)) : 0), p.getZ(i) * j);
-      var f = lerp(0.62, 1.15, t); cl[i * 3] = col.r * f; cl[i * 3 + 1] = col.g * f; cl[i * 3 + 2] = col.b * f;
-    }
-    g.deleteAttribute('uv'); g.computeVertexNormals(); g.setAttribute('color', new THREE.BufferAttribute(cl, 3));
-    return g;
-  }
-  function makeTreeGeos(detailed) {
-    var d = detailed, T = [];
-    /* a gum: a pale forked trunk with clumps of leaves held out at the ends of its limbs */
-    T.push(mergeGeos(d ? [limb(0, -0.3, 0, 0.25, 4.4, 0.1, 0.24, 0.17, cBark), limb(0.25, 4.3, 0.1, 1.5, 7.2, 0.5, 0.14, 0.06, cBark), limb(0.2, 3.9, 0.1, -1.5, 7.4, -0.7, 0.14, 0.06, cBark), limb(0.25, 4.4, 0.1, 0.1, 8.8, 0.7, 0.13, 0.05, cBark),
-      blob(1, 1.9, 1.15, 1.7, 1.7, 7.7, 0.5, cEuc, 2), blob(1, 1.8, 1.1, 1.9, -1.7, 7.9, -0.8, cEuc2, 2), blob(1, 1.7, 1.2, 1.7, 0.1, 9.6, 0.8, cEuc, 2),
-      blob(1, 1.2, 0.8, 1.1, -0.6, 8.9, -1.6, cEuc2, 1), blob(1, 1.1, 0.7, 1.2, 1.4, 9.1, -0.7, cEuc2, 1), blob(1, 1.0, 0.7, 1.0, -1.1, 6.7, 0.9, cEuc, 1), blob(1, 0.9, 0.6, 0.9, 1.9, 6.6, -0.9, cEuc, 1)]
-      : [trunk(6, 0.2, cBark, 3), blob(1, 2.9, 1.9, 2.8, 0.3, 8.0, 0, cEuc, 1), blob(1, 2.0, 1.4, 2.0, -0.6, 9.7, 0.3, cEuc2, 0)]));
-    /* a garden tree: round and full */
-    T.push(mergeGeos(d ? [limb(0, -0.3, 0, 0, 3.0, 0, 0.21, 0.15, cBarkD), limb(0, 2.4, 0, 1.0, 4.6, 0.4, 0.1, 0.05, cBarkD), limb(0, 2.5, 0, -0.9, 4.6, -0.6, 0.1, 0.05, cBarkD),
-      blob(1, 2.3, 1.9, 2.3, 0, 4.9, 0, cGarden, 2), blob(1, 1.6, 1.35, 1.6, 1.3, 5.7, 0.6, cGarden2, 2), blob(1, 1.5, 1.3, 1.6, -1.2, 5.6, -0.7, cGarden, 2), blob(1, 1.2, 1.0, 1.2, -0.3, 6.5, 0.6, cGarden2, 1), blob(1, 1.1, 0.8, 1.1, 0.7, 4.1, -1.5, cGarden, 1), blob(1, 1.0, 0.8, 1.0, -1.2, 4.2, 1.3, cGarden, 1)]
-      : [trunk(3, 0.2, cBarkD, 3), blob(1, 2.9, 2.4, 2.9, 0, 5.0, 0, cGarden, 1), blob(1, 1.8, 1.5, 1.8, 0.8, 6.3, 0.4, cGarden2, 0)]));
-    /* a pine */
-    T.push(mergeGeos(d ? [trunk(2.4, 0.2, cBarkD, 5), cone(2.4, 3.4, 2.9, cPine, 1), cone(2.0, 3.0, 4.6, cPine, 1), cone(1.5, 2.8, 6.3, cPine, 1), cone(1.0, 2.6, 8.0, cPine, 1), cone(0.5, 1.8, 9.4, cPine, 1)]
-      : [trunk(2.2, 0.18, cBarkD, 3), cone(2.2, 5.5, 4.0, cPine, 0), cone(1.5, 5.0, 7.4, cPine, 0)]));
-    /* a bush */
-    T.push(mergeGeos(d ? [blob(1, 1.5, 1.2, 1.5, 0, 1.0, 0, cBush, 2), blob(1, 1.1, 1.0, 1.1, 0.9, 1.3, 0.5, cEuc, 1), blob(1, 1.0, 0.9, 1.1, -0.8, 1.2, -0.6, cBush, 1)]
-      : [blob(1, 1.9, 1.5, 1.9, 0, 1.3, 0, cBush, 0)]));
-    return T;
-  }
-  var TREE_HI = makeTreeGeos(true), TREE_LO = makeTreeGeos(false);
-  var WIND = { value: 0.3 };
-  var treeMat = litMaterial(std({ vertexColors: true, roughness: 0.82, metalness: 0, envMapIntensity: 0.7 }), {
-    key: 'tree', uniforms: { uWind: WIND },
-    vhead: 'uniform float uWind; uniform float uTime;\n',
-    vmain: '',
-    color: 'diffuseColor.rgb *= (1.0 - 0.15 * uWet) * (0.86 + 0.28 * dnoise(vWP.xz * 1.3 + vWP.y * 0.7));',
-    pre: '{ vec3 nn = normalize(vWN); float back = max(dot(-nn, normalize(cameraPosition - vWP)), 0.0); gl_FragColor.rgb += diffuseColor.rgb * vec3(0.5, 0.6, 0.25) * 0.12 * (1.0 - uNight); }'
-  });
-  (function () {
-    var prev = treeMat.onBeforeCompile;
-    treeMat.onBeforeCompile = function (sh) {
-      prev(sh);
-      sh.uniforms.uTime = LIT.uTime;
-      sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', [
-        '#include <begin_vertex>',
-        'float ph = 0.0;',
-        '#ifdef USE_INSTANCING',
-        ' ph = instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.11;',
-        '#endif',
-        'float sway = max(position.y - 2.0, 0.0) * 0.012 * uWind;',
-        'transformed.x += sin(uTime * 1.7 + ph) * sway; transformed.z += cos(uTime * 1.3 + ph) * sway * 0.7;'
-      ].join('\n'));
-    };
-  })();
+  /* the trees themselves are grown in c_trees.js */
   var TREEB = null;   /* mapped trees bucketed by 256 m tile */
   function bucketTrees() {
     TREEB = new Map();
@@ -556,29 +474,7 @@
         }
       }
     }
-    var geos = detail === 2 ? TREE_HI : TREE_LO;
-    for (var kind2 = 0; kind2 < 4; kind2++) {
-      var arr = L[kind2], cnt2 = arr.length / 5;
-      if (!cnt2) continue;
-      /* v11: the culling sphere spans every tree's height. It used to sit at the first tree's height, so on a far
-         hillside (a big tile can rise hundreds of metres) whole forests were culled while still on screen and
-         popped back in as the view turned */
-      var ty0 = 1e9, ty1 = -1e9;
-      for (q = 0; q < cnt2; q++) { ty0 = Math.min(ty0, arr[q * 5 + 1]); ty1 = Math.max(ty1, arr[q * 5 + 1]); }
-      var im = new THREE.InstancedMesh(shareGeo(geos[kind2], x0 + size / 2, (ty0 + ty1) / 2 + 10, z0 + size / 2, Math.hypot(size * 0.72, (ty1 - ty0) / 2 + 30) + 30), treeMat, cnt2);
-      for (q = 0; q < cnt2; q++) {
-        var s2 = arr[q * 5 + 3];
-        qtmp.setFromAxisAngle(yAxis, arr[q * 5 + 4]);
-        mtmp.compose(vtmp.set(arr[q * 5], arr[q * 5 + 1], arr[q * 5 + 2]), qtmp, stmp.set(s2, s2 * (0.9 + hash(q, kind2, 3) * 0.25), s2));
-        im.setMatrixAt(q, mtmp);
-        var v = 0.82 + hash(q, kind2, 4) * 0.3;
-        tcol.setRGB(v * (0.95 + hash(q, 1, kind2) * 0.12), v, v * (0.9 + hash(q, 2, kind2) * 0.12));
-        im.setColorAt(q, tcol);
-      }
-      stmp.set(1, 1, 1);
-      im.castShadow = detail >= 1; im.receiveShadow = true; bigCaster(im);
-      group.add(im);
-    }
+    for (var kind2 = 0; kind2 < 4; kind2++) if (L[kind2].length) plantTrees(group, L[kind2], kind2, detail, x0 + size / 2, z0 + size / 2, size);
   }
 
   /* ==========================================================
