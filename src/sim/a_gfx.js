@@ -11,9 +11,9 @@
      ========================================================== */
   var QUAL = {
     low:    { name: 'Low',    sh: 1024, ssr: 0,  ao: 1, vol: 8,  probe: 64,  cloud: 20, trees: 0.6, grass: 0.35, msaa: 0, min: 0.5, max: 0.8, top: 0, lamps: 10 },
-    medium: { name: 'Medium', sh: 1536, ssr: 12, ao: 2, vol: 12, probe: 96,  cloud: 28, trees: 0.8, grass: 0.6,  msaa: 0, min: 0.6, max: 1,   top: 1, lamps: 16 },
-    high:   { name: 'High',   sh: 2048, ssr: 20, ao: 2, vol: 16, probe: 128, cloud: 36, trees: 1,   grass: 1,    msaa: 0, min: 0.7, max: 1,   top: 1, lamps: 24 },
-    ultra:  { name: 'Ultra',  sh: 4096, ssr: 32, ao: 3, vol: 28, probe: 256, cloud: 48, trees: 1.3, grass: 1,    msaa: 4, min: 1,   max: 1,   top: 1, lamps: 24 }
+    medium: { name: 'Medium', sh: 1536, ssr: 12, ao: 2, vol: 12, probe: 128, cloud: 28, trees: 0.8, grass: 0.6,  msaa: 0, min: 0.6, max: 1,   top: 1, lamps: 16 },
+    high:   { name: 'High',   sh: 2048, ssr: 20, ao: 2, vol: 16, probe: 256, cloud: 36, trees: 1,   grass: 1,    msaa: 0, min: 0.7, max: 1,   top: 1, lamps: 24 },
+    ultra:  { name: 'Ultra',  sh: 4096, ssr: 32, ao: 3, vol: 28, probe: 512, cloud: 48, trees: 1.3, grass: 1,    msaa: 4, min: 1,   max: 1,   top: 1, lamps: 24 }
   };
   var GFX = { level: 'high', auto: true, target: 60, scale: 1, q: QUAL.high };
   (function () { var k = /[?&]gfx=(low|medium|high|ultra)/.exec(location.search), s = null; try { s = localStorage.getItem('sigma-gfx'); } catch (e) { } s = k ? k[1] : s; if (s && QUAL[s]) { GFX.level = s; GFX.q = QUAL[s]; } })();
@@ -183,6 +183,7 @@
       '#endif',
       'return gC;'].join('\n'));
     /* the alpha of a solid thing says how much of its light is indirect: that is the part corners take away (see the AO in e_view.js) */
+    swap('lights_physical_fragment', 'material.clearcoatF0 = vec3( 0.04 );', 'material.clearcoatF0 = vec3( 0.062 );');     /* thick enamel, polished every Sunday */
     swap('opaque_fragment', 'gl_FragColor = vec4( outgoingLight, diffuseColor.a );', [
       'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
       '#if defined(OPAQUE) && defined(STANDARD)',

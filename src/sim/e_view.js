@@ -239,6 +239,7 @@
     var f = probeN++ % 6; if (Math.hypot(x - probePos.x, z - probePos.z) > 60) PROBE.warm = 0;
     probePos.set(x, y, z); probeCam.position.copy(probePos); probeCam.updateMatrixWorld();
     var gn2 = GU.uGN.value[2], keep = GU.uGN.value[3]; GU.uGN.value[2] = 0; GU.uGN.value[3] = 0;
+    SCATTER.fill('probe', probeCam.children[f], x, z, 0);
     renderer.setRenderTarget(rtFace); renderer.autoClear = true; renderer.render(scene, probeCam.children[f]); renderer.autoClear = false;
     copyPass.uniforms.tC.value = rtFace.texture; rtProbe.texture.generateMipmaps = f === 5 || PROBE.warm < 6; pass(copyPass, rtProbe, f);
     GU.uGN.value[2] = gn2; PROBE.warm++; GU.uGN.value[3] = PROBE.warm >= 6 ? 1 : 0; GU.uProbeP.value.set([x, y, z, 30]);
@@ -254,7 +255,7 @@
     topAt.x = x; topAt.z = z; topAt.n = VIEW.n; var tx = TOPW / TOPN, px = Math.round(x / tx) * tx, pz = Math.round(z / tx) * tx;
     topCam.position.set(px, y + 450, pz); topCam.lookAt(px, y, pz); topCam.updateMatrixWorld();
     scene.overrideMaterial = topMat; renderer.setRenderTarget(rtTop); renderer.autoClear = true; var cc = renderer.getClearColor(new THREE.Color()).clone(), ca = renderer.getClearAlpha(); renderer.setClearColor(0x000000, 1);
-    GU.uTop.value[3] = 0; renderer.render(scene, topCam); renderer.setClearColor(cc, ca); renderer.autoClear = false; scene.overrideMaterial = null;
+    GU.uTop.value[3] = 0; SCATTER.fill('top', topCam, x, z, 0); renderer.render(scene, topCam); renderer.setClearColor(cc, ca); renderer.autoClear = false; scene.overrideMaterial = null;
     GU.uTop.value.set([px, pz, 1 / TOPW, 1]);
   }
 
@@ -301,7 +302,7 @@
     renderer.shadowMap.autoUpdate = false;
     scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false;      /* once for all the pictures that follow */
     drawTop(car.x, car.y, car.z); drawProbe(car.x, car.y + 0.95, car.z);
-    renderer.shadowMap.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = true; scatterSuns(); SCATTER.fill('main', camera, camera.position.x, camera.position.z, GFX.q.trees); glowMat.visible = LIT.uNight.value > 0.01;
     projKeep.copy(camera.projectionMatrix); camera.projectionMatrix.elements[8] -= 2 * jx / VIEW.rw; camera.projectionMatrix.elements[9] -= 2 * jy / VIEW.rh; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     renderer.setRenderTarget(T.main); renderer.autoClear = true; renderer.render(scene, camera); renderer.autoClear = false;
     camera.projectionMatrix.copy(projKeep); camera.projectionMatrixInverse.copy(projKeep).invert();

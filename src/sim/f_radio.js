@@ -295,6 +295,7 @@
       var sl = $('tune'); if (sl && Math.abs(+sl.value - freq) > 0.05) sl.value = freq.toFixed(1);
     }
     return {
+      dial: function () { return freq; },
       toggle: function () {
         if (!ctx && !init()) { $('station').textContent = 'No audio here'; return; }
         if (ctx.state === 'suspended') ctx.resume();

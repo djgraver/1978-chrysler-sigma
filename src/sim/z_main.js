@@ -19,7 +19,8 @@
     if (c.group) {
       world.remove(c.group);
       (c.group.userData.sigs || []).forEach(function (s) { s.heads = null; activeSigs.delete(s); });
-      c.group.traverse(function (o) { if (o.geometry && !o.geometry.userData.shared && o.geometry !== lensGeo) o.geometry.dispose(); });
+      BATCH.drop(c.group); SCATTER.groups.delete(c.group); SCATTER.touch();
+      c.group.traverse(function (o) { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); });
     }
     chunks.delete(c.key);
   }
@@ -48,10 +49,10 @@
     }
     var evict = [];
     chunks.forEach(function (c) {
-      if (c.group) c.group.visible = shown.has(c);
+      if (c.group && c.group.visible !== shown.has(c)) { c.group.visible = !c.group.visible; BATCH.show(c.group, c.group.visible); SCATTER.touch(); }
       if (c.L > 0 && frameNo - c.used > 10 && chunks.size > 300) evict.push(c);
     });
-    evict.forEach(disposeChunk);
+    evict.forEach(disposeChunk); BATCH.sort(x, z);
     activeSigs.clear();
     chunks.forEach(function (c) { if (c.group && c.group.visible && c.L === 2) (c.group.userData.sigs || []).forEach(function (s) { activeSigs.add(s); }); });
     queue = queue.filter(function (c) { return chunks.get(c.key) === c && frameNo - c.used < 3; });
@@ -70,7 +71,7 @@
       }
       if (chunks.get(job.c.key) !== job.c) { job = null; continue; }      /* driven out of range meanwhile */
       var step = job.run.next(); n++;
-      if (step.done) { job.c.group = step.value; job.c.group.visible = false; world.add(job.c.group); job = null; }
+      if (step.done) { job.c.group = step.value; job.c.group.visible = false; BATCH.absorb(job.c.group); SCATTER.groups.add(job.c.group); world.add(job.c.group); job = null; }
     }
     return n;
   }
@@ -82,12 +83,15 @@
       if (!c.group || c.L !== 2 || c.d > 260) return;
       var ls = c.group.userData.lamps || [];
       for (var i = 0; i < ls.length; i++) { var l = ls[i], dx = l[5] - camera.position.x, dz = l[7] - camera.position.z, d = dx * dx + dz * dz; if ((dx * camDir.x + dz * camDir.z) < -25) d += 4000; if (d < 200 * 200) lampScratch.push([d, l]); }
+      ls = c.group.userData.spill || [];      /* and the strip lights under the shop awnings; they reach less far, so they count as further off */
+      for (i = 0; i < ls.length; i++) { l = ls[i]; dx = l[0] - camera.position.x; dz = l[2] - camera.position.z; d = (dx * dx + dz * dz) * 1.6 + 60; if (dx * camDir.x + dz * camDir.z < -12) d += 2500; if (d < 9000) lampScratch.push([d, l]); }
     });
     lampScratch.sort(function (a, b) { return a[0] - b[0]; });
     var n = LIT.uNight.value > 0.02 ? Math.min(GFX.q.lamps, lampScratch.length) : 0, P = GU.uLampP.value, K = GU.uLampC.value, far = n < lampScratch.length && n ? Math.sqrt(lampScratch[n][0]) : 200;
     for (var i = 0; i < n; i++) {
       var l = lampScratch[i][1], f = 1 - sstep(far * 0.7, far, Math.sqrt(lampScratch[i][0]));
-      P.set([l[5], l[6] - 0.12, l[7], 210 * LIT.uNight.value * f], i * 4); K.set([1.0, 0.57, 0.22, 0], i * 4);
+      if (l.length === 4) { P.set([l[0], l[1], l[2], 13 * LIT.uNight.value * f], i * 4); K.set(l[3] < 0.6 ? [1.0, 0.70, 0.40, 0] : [0.72, 0.95, 0.74, 0], i * 4); continue; }
+      P.set([l[5], l[6] - 0.12, l[7], 190 * LIT.uNight.value * f], i * 4); K.set([1.0, 0.57, 0.22, 0], i * 4);
     }
     GU.uLampN.value[0] = n;
   }
@@ -180,7 +184,7 @@
   function setCam(m) {
     camMode = m; orbit.yaw = 0; orbit.pitch = 0; film2.on = false; glowMat.uniforms.uScale.value = 400;
     camera.near = m === 1 ? 0.12 : 0.3; camera.fov = m === 1 ? 68 : 55; camera.updateProjectionMatrix();
-    document.body.classList.toggle('roadside', m === 2);
+    document.body.classList.toggle('roadside', m === 2); Driver.shadows(m === 1);
     $('camBtn').textContent = ['Driver view', 'Roadside view', 'Chase view'][m];
   }
   window.addEventListener('keydown', function (ev) {
@@ -414,7 +418,7 @@
   var ROADC = new THREE.Color(0.185, 0.172, 0.150), vCol = new THREE.Color();
   /* the two sealed beams as one lamp between them, dipped, throwing a real shadow */
   function setHeadlights(on) {
-    headLight.intensity = on ? 5200 * (0.35 + 0.65 * LIT.uNight.value) : 0;
+    headLight.intensity = on ? 13000 * (0.35 + 0.65 * LIT.uNight.value) : 0;
     headLight.position.set(1.75, 0.66, 0).applyMatrix4(carG.matrixWorld); headLight.target.position.set(21.75, -0.35, 0).applyMatrix4(carG.matrixWorld); headLight.target.updateMatrixWorld(); headLight.updateMatrixWorld();
     headLight.shadow.needsUpdate = on; headDir.copy(headLight.target.position).sub(headLight.position).normalize();
     volU.uHead.value.set(headLight.position.x, headLight.position.y, headLight.position.z, on ? 900 * LIT.uNight.value : 0); volU.uHeadD.value.copy(headDir);
@@ -424,7 +428,7 @@
   function prepare(done) {
     if (!renderer.getContext().getExtension('KHR_parallel_shader_compile')) { done(); return; }      /* one at a time it would only freeze the page: they are made as they are needed instead */
     var over = false, tick, n = 0; function end() { if (over) return; over = true; clearInterval(tick); done(); }
-    renderer.setRenderTarget(T.main); var p = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null);
+    warmLists(); renderer.setRenderTarget(T.main); var p = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null);
     tick = setInterval(function () { var a = renderer.info.programs, k = 0; a.forEach(function (q) { if (q.isReady()) k++; }); loadMsg.textContent = 'Mixing the paint, glass and asphalt… ' + Math.round(100 * k / Math.max(1, a.length)) + '%'; if (++n > 500) end(); }, 200);
     p.then(end, end);
   }
@@ -475,6 +479,7 @@
     sigma.road.value.copy(SUNS[0].color).multiplyScalar(SUNS[0].intensity / Math.PI * Math.max(0, sdir.y));
     vCol.copy(hemi.color).multiplyScalar(hemi.intensity / Math.PI * 0.8); sigma.road.value.add(vCol).multiply(ROADC);
     if (lightsOn) { vCol.setRGB(0.045, 0.040, 0.032).multiplyScalar(LIT.uNight.value); sigma.road.value.add(vCol); }
+    Dash.update(dt);
     lampT += dt; if (lampT > 0.3) { lampT = 0; updateLampUniform(); }
     updateCarGlows(); carsToView();
     updatePrecip();

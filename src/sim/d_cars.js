@@ -10,31 +10,32 @@
   /* v18: the Sigma is some three hundred separate parts. Those that never move on their own are joined into one mesh for each
      material, so that the shadow maps and the picture draw a few dozen things instead. */
   sigma.wheels.forEach(function (w) { w.userData.moves = true; }); if (sigma.sw) sigma.sw.userData.moves = true;
-  (function weld() {
+  (function () { var old = []; carG.traverse(function (o) { if (o.userData.dash) old.push(o); }); old.forEach(function (o) { o.parent.remove(o); }); })();      /* d_dash.js has a better one */
+  function weldParts(carG) {
     var by = new Map(), gone = [], m4 = new THREE.Matrix4(), v = new THREE.Vector3(), nm = new THREE.Matrix3();
     carG.updateMatrixWorld(true); var inv = new THREE.Matrix4().copy(carG.matrixWorld).invert();
     (function walk(o) {
       if (o !== carG && o.userData.moves) return;
-      if (o.isMesh && !o.isInstancedMesh && !Array.isArray(o.material) && o.visible && o.onBeforeRender === THREE.Object3D.prototype.onBeforeRender) {
-        var g = o.geometry, k = o.material.uuid + '|' + o.castShadow + '|' + o.renderOrder + '|' + o.layers.mask + '|' + !!g.attributes.uv; if (!by.has(k)) by.set(k, []); by.get(k).push(o);
+      if (o.isMesh && !o.isInstancedMesh && !Array.isArray(o.material) && o.visible && o.onBeforeRender === THREE.Object3D.prototype.onBeforeRender && !(o === carG) && Object.keys(o.geometry.attributes).every(function (k) { return /^(position|normal|uv|color)$/.test(k); })) {
+        var g = o.geometry, k = o.material.uuid + '|' + o.castShadow + '|' + o.renderOrder + '|' + o.layers.mask + '|' + !!g.attributes.uv + !!g.attributes.color; if (!by.has(k)) by.set(k, []); by.get(k).push(o);
       }
       o.children.forEach(walk);
     })(carG);
     by.forEach(function (L) {
-      if (L.length < 2) return; var P = [], N = [], U = [], hasU = !!L[0].geometry.attributes.uv, needLocal = L.some(function (o) { m4.multiplyMatrices(inv, o.matrixWorld); return !o.matrixWorld.equals(carG.matrixWorld); });
+      if (L.length < 2) return; var P = [], N = [], U = [], Q = [], hasC = !!L[0].geometry.attributes.color, hasU = !!L[0].geometry.attributes.uv, needLocal = L.some(function (o) { m4.multiplyMatrices(inv, o.matrixWorld); return !o.matrixWorld.equals(carG.matrixWorld); });
       /* materials that draw by position on the body (cut lines, pinstripes) only join if they already lie in the car's own frame */
       if (needLocal && L[0].material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && !L[0].material.userData.free) return;
       L.forEach(function (o) {
         m4.multiplyMatrices(inv, o.matrixWorld); nm.getNormalMatrix(m4); var g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry, p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv, flip = m4.determinant() < 0, c = p.count;
-        for (var i = 0; i < c; i++) { var q = flip ? i - i % 3 + [0, 2, 1][i % 3] : i; v.fromBufferAttribute(p, q).applyMatrix4(m4); P.push(v.x, v.y, v.z); v.fromBufferAttribute(n, q).applyMatrix3(nm).normalize(); N.push(v.x, v.y, v.z); if (hasU) U.push(u.getX(q), u.getY(q)); }
+        for (var i = 0; i < c; i++) { var q = flip ? i - i % 3 + [0, 2, 1][i % 3] : i; v.fromBufferAttribute(p, q).applyMatrix4(m4); P.push(v.x, v.y, v.z); v.fromBufferAttribute(n, q).applyMatrix3(nm).normalize(); N.push(v.x, v.y, v.z); if (hasU) U.push(u.getX(q), u.getY(q)); if (hasC) Q.push(g.attributes.color.getX(q), g.attributes.color.getY(q), g.attributes.color.getZ(q)); }
         gone.push(o);
       });
-      var G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); G.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); if (hasU) G.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
-      var M = new THREE.Mesh(G, L[0].material); M.castShadow = L[0].castShadow; M.receiveShadow = L[0].receiveShadow; M.renderOrder = L[0].renderOrder; M.layers.mask = L[0].layers.mask; carG.add(M);
+      var G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); G.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); if (hasU) G.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); if (hasC) G.setAttribute('color', new THREE.Float32BufferAttribute(Q, 3));
+      var M = new THREE.Mesh(G, L[0].material); M.castShadow = L[0].castShadow; M.receiveShadow = L[0].receiveShadow; M.renderOrder = L[0].renderOrder; M.layers.mask = L[0].layers.mask; if (L[0].customDepthMaterial) M.customDepthMaterial = L[0].customDepthMaterial; carG.add(M);
     });
     gone.forEach(function (o) { if (o.children.length) { var h = new THREE.Group(); h.position.copy(o.position); h.quaternion.copy(o.quaternion); h.scale.copy(o.scale); while (o.children.length) h.add(o.children[0]); o.parent.add(h); } o.parent.remove(o); });
-    sigma.welded = gone.length;
-  })();
+  }
+  weldParts(carG); sigma.wheels.forEach(function (w) { weldParts(w); });
   carG.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); noProbe(carG);
   sigma.wheels.forEach(function (w) { w.rotation.order = 'YZX'; });
   var WB = sigma.axF - sigma.axR;
@@ -432,7 +433,7 @@
     inner.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.0155, 18, 96), mat));
     [0, 2.2, -2.2].forEach(function (a) { var sp = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.022, 0.012), metal); sp.position.set(Math.cos(a - Math.PI / 2) * 0.09, Math.sin(a - Math.PI / 2) * 0.09, 0); sp.rotation.z = a - Math.PI / 2; inner.add(sp); });
     var hub = new THREE.Mesh(new THREE.LatheGeometry([[0, 0.026], [0.03, 0.024], [0.048, 0.016], [0.056, 0.004], [0.057, -0.018]].reverse().map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 32), mat); hub.rotation.x = -Math.PI / 2; inner.add(hub);
-    carG.add(outer); steerWheel = inner;
+    carG.add(noProbe(outer)); steerWheel = inner;
   })();
 
   /* ==========================================================
@@ -526,7 +527,7 @@
       });
     }
     typeMeshes.forEach(function (tm) {
-      tm.paint.count = tm.used; tm.paint.instanceMatrix.needsUpdate = true;
+      tm.paint.visible = tm.glass.visible = tm.used > 0; tm.paintF.visible = tm.glassF.visible = tm.usedF > 0; tm.paint.count = tm.used; tm.paint.instanceMatrix.needsUpdate = true;
       tm.glass.count = tm.used; tm.glass.instanceMatrix.needsUpdate = true;
       if (tm.paint.instanceColor) tm.paint.instanceColor.needsUpdate = true;
       tm.paintF.count = tm.usedF; tm.paintF.instanceMatrix.needsUpdate = true;

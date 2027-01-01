@@ -233,7 +233,10 @@
       var fs = 'varying vec3 vLoc;\n' + (o.head || '') + sh.fragmentShader;
       if (o.cut) fs = fs.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + o.cut);
       /* the inside of a panel: trim or bare black, lit like everything else in the cabin (unlit, it glowed at night) */
-      if (o.color || o.back) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + (o.color || '') + (o.back ? '  if(!gl_FrontFacing){ diffuseColor.rgb=vec3(' + o.back + '); totalEmissiveRadiance=vec3(0.0); }\n' : ''));
+      if (o.color || o.back) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + (o.color || '') + (o.back ? '  float lnr=liner(vLoc); if(!gl_FrontFacing){ diffuseColor.rgb=vec3(' + o.back + ')*lnr; totalEmissiveRadiance=vec3(0.0); }\n' : ''));
+      /* v18: the head lining is perforated vinyl with a seam over each bow, and none of it is shiny like the paint outside */
+      if (o.back) fs = 'float liner(vec3 p){ float e=fwidth(p.x)+fwidth(p.z); vec2 g=fract(p.xz*85.0)-0.5; float hole=(1.0-smoothstep(0.15,0.25,length(g)))*(1.0-smoothstep(0.3,0.9,e*85.0)); float seam=1.0-smoothstep(0.0015,0.006+e,abs(fract(p.x/0.31+0.35)-0.5)*0.31); return 1.0-step(1.19,p.y)*min(0.55*hole+0.4*seam,0.6); }\n' + fs;
+      if (o.back) fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  if(!gl_FrontFacing) roughnessFactor=0.88;\n').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n  #ifdef USE_CLEARCOAT\n  if(!gl_FrontFacing) material.clearcoat=0.0;\n  #endif\n');
       if (o.rough) fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + o.rough);
       if (o.metal) fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + o.metal);
       if (o.coat) fs = fs.replace('#include <clearcoat_normal_fragment_maps>', '#include <clearcoat_normal_fragment_maps>\n' + o.coat);
@@ -1097,8 +1100,9 @@
     }
     function box(w, h, d, x, y, z, mat, rz) { var m = add(new THREE.BoxGeometry(w, h, d), mat, { noShadow: true }); m.position.set(x, y + CAB, z); if (rz) m.rotation.z = rz; return m; }
     box(2.5, 0.02, 0.94, -0.35, 0.36, 0, trimDark);
-    pad(0.32, 0.20, 1.36, 0.70, 0.83, 0, 0, trimDark, 0.05);        /* dash */
-    pad(0.17, 0.06, 0.40, 0.60, 0.942, 0.37, 0, trimDark, 0.025);   /* instrument hood */
+    /* (the simulator puts its own dash, with dials that work, in place of these two) */
+    pad(0.32, 0.20, 1.36, 0.70, 0.83, 0, 0, trimDark, 0.05).userData.dash = true;        /* dash */
+    pad(0.17, 0.06, 0.40, 0.60, 0.942, 0.37, 0, trimDark, 0.025).userData.dash = true;   /* instrument hood */
     box(0.55, 0.14, 0.16, 0.15, 0.48, 0, trimDark);                 /* console */
     [0.36, -0.36].forEach(function (z) {
       pad(0.52, 0.15, 0.50, -0.02, 0.555, z, 0.06, creamP, 0.055);

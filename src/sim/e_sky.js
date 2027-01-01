@@ -241,7 +241,7 @@
       var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aEnd', new THREE.BufferAttribute(e, 2)); g.setIndex(new THREE.BufferAttribute(ix, 1));
       var o = new THREE.Mesh(g, mat); o.frustumCulled = false; o.renderOrder = 6; precip.add(noProbe(o)); return o;
     }
-    precip.userData.rain = [quads(GFX.level === 'low' ? 7000 : 16000, 0, rainMat), quads(1800, 0, splashMat)]; var i;
+    precip.userData.rain = [quads(GFX.level === 'low' ? 12000 : 30000, 0, rainMat), quads(1800, 0, splashMat)]; var i;
     var m = 7000, q = new Float32Array(m * 3);
     for (i = 0; i < m * 3; i++) q[i] = Math.random() * PBOX;
     var g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.BufferAttribute(q, 3));

@@ -601,7 +601,7 @@
       coverL.scale.set(BW + 0.006, BH + 0.008, 0.0025); coverL.position.set(-(BW + 0.006), 0, -tl);
       coverR.scale.set(BW + 0.006, BH + 0.008, 0.0025); coverR.position.set(0, 0, -tr);
     }
-    [pagesL, pagesR, leafF, leafB, stackL, stackR, coverL, coverR].forEach(function (m) { m.castShadow = false; m.receiveShadow = true; });
+    [pagesL, pagesR, leafF, leafB, stackL, stackR, coverL, coverR].forEach(function (m) { m.castShadow = false; m.receiveShadow = true; }); noProbe(book);
     var pickables = [pagesL, pagesR, stackL, stackR, coverL, coverR];
 
     /* ---------- where the book is: down in the lap, or up to read ---------- */
@@ -698,7 +698,7 @@
     }
 
     /* ---------- the mouse ---------- */
-    var ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    var ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); ray.layers.enable(1);
     function pick(ev) {
       if (!shown()) return null;
       var rc = canvas.getBoundingClientRect();

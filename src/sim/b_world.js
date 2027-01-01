@@ -34,7 +34,8 @@
       '  if (paved > 0.0) { vec2 sp = vWP.xz / 2.4, sf = abs(fract(sp) - 0.5) * 2.4; float jo = smoothstep(1.17, 1.19, max(sf.x, sf.y)) * (1.0 - smoothstep(0.02, 0.09, px)), slab = hh(floor(sp)) * (1.0 - smoothstep(0.5, 1.4, px)); vec3 cs = scanC(1.0, u1 * 1.1, gx * 0.4, gy * 0.4);',
       '    pave *= (0.84 + 0.12 * slab + 0.26 * mid * mix(0.7, 1.0, macro)) * mix(vec3(1.0), cs, 0.9 * k1) * (1.0 - 0.45 * jo); diffuseColor.rgb = mix(diffuseColor.rgb, pave, paved); slL = mix(slL, scanN(1.0, u1 * 1.1, gx * 0.4, gy * 0.4).xy * 0.7 * k1, paved); rgL = mix(rgL, 0.82, paved); }',
       '  /* rock: dolerite, mapped from the side so that it does not smear down the slope */',
-      '  float rock = smoothstep(0.84, 0.64, ny + (mid - 0.5) * 0.16);',
+      '  vec3 fn = normalize(cross(dFdx(vWP), dFdy(vWP)) + vec3(0.0, 1e-9, 0.0)); float bank = smoothstep(0.62, 0.42, abs(fn.y)); if (bank > 0.5) nn = fn;      /* a bank too short for the heights between corners to show in the smooth slope */',
+      '  float rock = max(smoothstep(0.84, 0.64, ny + (mid - 0.5) * 0.16), bank);',
       '  if (rock > 0.0) { bool sx = abs(nn.x) > abs(nn.z); vec2 ru = (sx ? vWP.zy : vWP.xy) * 0.19, rx = dFdx(vWP.zy), ry = dFdy(vWP.zy); if (!sx) { rx = dFdx(vWP.xy); ry = dFdy(vWP.xy); } rx *= 0.19; ry *= 0.19; rT = sx ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);',
       '    vec3 rc = scanC(9.0, ru, rx, ry) * mix(vec3(1.0), scanC(9.0, ru * 0.23, rx * 0.23, ry * 0.23), 0.6); vec3 rs = scanN(9.0, ru, rx, ry); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.15, 0.135, 0.12) * rc, rock * 0.85); slR = rs.xy * rock * 1.3 * nearK; slL *= 1.0 - rock; rgL = mix(rgL, 0.75, rock); }',
       '  sn = smoothstep(uSnowline - 40.0, uSnowline + 60.0, vWP.y + (n - 0.5) * 140.0) * smoothstep(0.6, 0.88, ny) * smoothstep(0.5, 0.68, vnoise(vWP.xz * 0.05) * 0.75 + vnoise(vWP.xz * 0.21) * 0.25 + (vWP.y - uSnowline) * 0.0012);',
@@ -81,11 +82,12 @@
     '/* v15: every television in town shows the same programme, so they all flicker together */',
     'float tele(){ float a = floor(uTime * 1.3), b = floor(uTime * 9.0); return 0.3 + 0.55 * dh1(vec2(a, 3.0)) + 0.15 * dh1(vec2(b, 5.0)); }',
     '/* what stands in a shop window, seen a little way in. q is metres across the bay and up from the sill; id picks the shop. */',
-    'vec3 shopIn(vec2 q, float id, out float glow){',
+    'vec3 shopIn(vec2 q, float id, out float glow, out float gap){',
     '  float k = floor(fract(id * 7.31) * 7.99), w = fract(id * 23.7); vec3 wall = w < 0.2 ? vec3(0.5, 0.2, 0.06) : w < 0.4 ? vec3(0.42, 0.33, 0.1) : w < 0.6 ? vec3(0.12, 0.24, 0.2) : w < 0.8 ? vec3(0.4, 0.13, 0.14) : vec3(0.45, 0.4, 0.3);',
     '  vec3 c = wall * (0.75 + 0.25 * q.y / 2.4); glow = 1.0; float n = fract(id * 91.3);',
     '  if (q.x < 0.45 || q.x > 4.55) c *= 0.45;',
     '  if (q.y < 0.12) c = vec3(0.16, 0.1, 0.06);',
+    '  vec3 c0 = c; gap = 0.0;',
     '  if (k < 2.0) {            /* dummies in this year\'s clothes */',
     '    float cx = floor(q.x / 1.05); vec2 f = vec2(q.x - (cx + 0.5) * 1.05, q.y); float hs = fract(sin(cx * 17.1 + id * 50.0) * 917.0); vec3 dress = hs < 0.3 ? vec3(0.7, 0.28, 0.05) : hs < 0.55 ? vec3(0.62, 0.5, 0.16) : hs < 0.8 ? vec3(0.16, 0.3, 0.33) : vec3(0.6, 0.53, 0.42);',
     '    float hw = f.y < 0.95 ? 0.13 + 0.1 * (0.95 - f.y) : f.y < 1.5 ? 0.13 + 0.09 * (f.y - 0.95) : 0.0; if (abs(f.x) < hw && f.y > 0.12) c = dress * (0.7 + 0.5 * step(0.5, fract(f.y * (3.0 + 5.0 * hs)))); if (length(vec2(f.x, (f.y - 1.72) * 0.8)) < 0.095 || (abs(f.x) < 0.035 && f.y > 1.45 && f.y < 1.7)) c = vec3(0.62, 0.5, 0.4);',
@@ -102,7 +104,18 @@
     '    vec2 h = q - vec2(1.5 + 2.0 * n, 0.12); if ((abs(h.x) < 0.24 && abs(h.y - 0.45) < 0.05) || (abs(h.x + 0.22) < 0.03 && h.y > 0.0 && h.y < 0.98) || (abs(h.x - 0.21) < 0.025 && h.y > 0.0 && h.y < 0.45)) c = vec3(0.9, 0.85, 0.74);',
     '  } else {                  /* shelves of boxes */',
     '    float row = floor(q.y / 0.55), f = fract(q.y / 0.55), cc = floor(q.x / 0.24), h = fract(sin(cc * 12.98 + row * 78.2 + id * 9.0) * 4375.5); if (f < 0.07) c = vec3(0.3, 0.19, 0.1); else if (f < 0.3 + 0.5 * h && fract(q.x / 0.24) > 0.08) c = h < 0.25 ? vec3(0.7, 0.3, 0.08) : h < 0.5 ? vec3(0.65, 0.58, 0.4) : h < 0.75 ? vec3(0.13, 0.27, 0.27) : vec3(0.5, 0.13, 0.1); }',
-    '  return c; }'
+    '  if ((k < 2.0 || k > 3.5 && k < 6.0) && q.y > 0.12 && distance(c, c0) < 0.001) gap = 1.0;',
+    '  return c; }',
+    '/* the shop itself behind what is on show: lino, a lit ceiling, a counter and shelves along the back. p is where the eye goes in */',
+    '/* (metres along the front, up from the floor), d the way it looks (along, up, in). */',
+    'vec3 shopRoom(vec2 p, vec3 d, float id){',
+    '  const float H = 3.0, D = 6.5, WD = 9.0; float w = fract(id * 23.7), sx = floor(p.x / WD), x0 = p.x - sx * WD; vec3 wall = w < 0.2 ? vec3(0.62, 0.34, 0.14) : w < 0.4 ? vec3(0.62, 0.52, 0.22) : w < 0.6 ? vec3(0.28, 0.44, 0.36) : w < 0.8 ? vec3(0.58, 0.30, 0.26) : vec3(0.66, 0.60, 0.46);',
+    '  float tb = D / d.z, ty = d.y > 0.0 ? (H - p.y) / max(d.y, 1e-4) : p.y / max(-d.y, 1e-4), tx = d.x > 0.0 ? (WD - x0) / max(d.x, 1e-4) : x0 / max(-d.x, 1e-4), t = min(tb, min(ty, tx)); vec3 h = vec3(x0, p.y, 0.0) + d * t, c; float b = 0.0;',
+    '  if (t == tb) { c = wall; float row = floor((h.y - 0.25) / 0.42), f = fract((h.y - 0.25) / 0.42), cc = floor(h.x / 0.19), q = fract(sin(cc * 12.98 + row * 78.2 + id * 9.0) * 4375.5); if (h.y > 0.25 && h.y < 2.35) { c = vec3(0.12, 0.08, 0.05); if (f > 0.93) c = vec3(0.42, 0.28, 0.15); else if (f < 0.3 + 0.5 * q && fract(h.x / 0.19) > 0.1) c = q < 0.25 ? vec3(0.75, 0.34, 0.1) : q < 0.5 ? vec3(0.72, 0.64, 0.44) : q < 0.75 ? vec3(0.2, 0.38, 0.36) : vec3(0.56, 0.17, 0.12); } }',
+    '  else if (t == ty) { if (d.y > 0.0) { c = vec3(0.62, 0.58, 0.48); vec2 g = vec2(abs(fract(h.x / 2.25) - 0.5) * 2.25, abs(fract(h.z / 2.1) - 0.5) * 2.1); b = (1.0 - smoothstep(0.07, 0.11, g.x)) * (1.0 - smoothstep(0.70, 0.76, g.y)); } else { vec2 g = floor(h.xz / 0.45); c = mod(g.x + g.y, 2.0) < 0.5 ? vec3(0.44, 0.38, 0.28) : vec3(0.22, 0.13, 0.08); } }',
+    '  else c = wall * 0.8;',
+    '  float tc = 3.4 / d.z; if (tc < t) { vec3 q = vec3(x0, p.y, 0.0) + d * tc; if (q.y < 0.98 && q.x > 1.2 && q.x < 6.6) { c = q.y > 0.93 ? vec3(0.72, 0.66, 0.52) : vec3(0.36, 0.2, 0.09) * (0.8 + 0.2 * step(0.06, fract(q.x / 0.9))); h = q; b = 0.0; } }',
+    '  c *= 0.34 + 0.36 * h.y / H + 0.34 * exp(-h.z * 0.9); return c * 0.62 + vec3(1.0, 0.96, 0.82) * b * 1.5; }'
   ].join('\n');
   var houseMat = litMaterial(std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 }), {
     key: 'house', defines: { USE_SSR: 1, SKYLINE: 1 }, uniforms: { uSnowAll: LIT.uSnowAll, uZen: SKYC.uZen, uHor: SKYC.uHor },
@@ -216,8 +229,8 @@
       '    winCol *= mix(glowR, cloth * 1.5 * spot, cur) * 0.9; winCol = mix(winCol, vec3(1.0, 0.6, 0.3) * 0.55, fd);',
       '    if (shop > 0.5 && inW > 0.01 && fd < 0.9) {',
       '      vec3 vv = normalize(cameraPosition - vWP); float sg = sign(dot(dFdx(vWP), bT) * dFdx(uv.x) + dot(dFdy(vWP), bT) * dFdy(uv.x)), dn = max(abs(dot(vv, nn)), 0.22);',
-      '      vec2 go = -vec2(dot(vv, bT) * sg, vv.y) / dn * 0.75; float bay = floor(uv.x / 4.5), gl = 1.0; vec2 q = vec2(fract(uv.x / 4.5) * 4.5, fy - 0.35) + clamp(go, -1.6, 1.6);',
-      '      vec3 disp = shopIn(q, fract(sin(bay * 3.71 + seed * 0.913) * 437.58), gl); room = disp * 0.42; lit = 0.0; shopGlow = disp * gl * inW * step(0.15, h2) * (1.0 - fd); }',
+      '      vec2 go = -vec2(dot(vv, bT) * sg, vv.y) / dn * 0.75; float bay = floor(uv.x / 4.5), gl = 1.0, gap = 0.0, sid = fract(sin(bay * 3.71 + seed * 0.913) * 437.58); vec2 q = vec2(fract(uv.x / 4.5) * 4.5, fy - 0.35) + clamp(go, -1.6, 1.6);',
+      '      vec3 disp = shopIn(q, sid, gl, gap); disp *= 0.34 + 0.56 * smoothstep(0.0, 2.3, q.y) * (1.0 - 0.45 * smoothstep(0.9, 2.5, abs(q.x - 2.25))); if (gap > 0.5) disp = shopRoom(vec2(uv.x, fy), vec3(-dot(vv, bT) * sg, -vv.y, dn), fract(sin(floor(uv.x / 9.0) * 5.17 + seed * 0.713) * 311.7)); room = disp * 0.46; lit = 0.0; shopGlow = disp * gl * inW * step(0.15, h2) * (1.0 - fd); }',
       '    room *= 0.45 + 0.55 * smoothstep(0.0, 0.22, 1.0 - wy) ;                       /* the lintel shades the top of the pane */',
       '    float glass = inW * (1.0 - bars);',
       '    diffuseColor.rgb = mix(diffuseColor.rgb, room, glass);',
@@ -259,8 +272,8 @@
       '  float pw = max(length(gx), length(gy)), sk = 1.0 - smoothstep(0.003, 0.010, pw), stone = dnoise(vWP.xz * 61.0); diffuseColor.rgb *= mix(vec3(1.0), a * a, near1) * (0.84 + 0.16 * g.g) * (1.0 + (stone - 0.5) * 0.5 * sk);',
       '  slA = s.xy * mix(0.5, 1.1, near1) * f; rr = mix(0.9, clamp(s.z + 0.2, 0.6, 1.0), near1);',
       '  /* cracks, some of them run with tar */',
-      '  float ridge = abs(dnoise(vWP.xz * 0.9 + dnoise(vWP.xz * 3.0) * 0.4) - 0.5), where = smoothstep(0.60, 0.78, dnoise(vWP.xz * 0.21 + 5.0)) * f, crack = (1.0 - smoothstep(0.0, 0.010, ridge)) * where, tar = (1.0 - smoothstep(0.022, 0.030, ridge)) * where * step(0.55, dnoise(vWP.xz * 0.05 + 40.0));',
-      '  diffuseColor.rgb *= 1.0 - 0.45 * crack; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.018, 0.018, 0.019), tar * 0.8); rr = mix(rr, 0.42, tar); slA *= 1.0 - tar;',
+      '  float ridge = abs(dnoise(vWP.xz * 0.9 + dnoise(vWP.xz * 3.0) * 0.4) - 0.5), where = smoothstep(0.60, 0.78, dnoise(vWP.xz * 0.21 + 5.0)) * f, crack = (1.0 - smoothstep(0.0, 0.008, ridge)) * where, tar = (1.0 - smoothstep(0.009, 0.015, ridge)) * where * step(0.62, dnoise(vWP.xz * 0.05 + 40.0));',
+      '  diffuseColor.rgb *= 1.0 - 0.35 * crack; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.026, 0.025, 0.025), tar * 0.62); rr = mix(rr, 0.5, tar); slA *= 1.0 - tar;',
       '  float hollow = dfbm(vWP.xz * 0.11 + 1.7); puddle = smoothstep(0.50, 0.60, hollow + (1.0 - g.g) * 0.05) * smoothstep(0.35, 0.9, uWet);',
       '  diffuseColor.rgb *= 1.0 - 0.45 * uWet - 0.2 * puddle;',
       '  rr = mix(mix(rr, 0.30 + 0.12 * (1.0 - a.g), uWet), 0.035, puddle); slA *= (1.0 - 0.5 * uWet) * (1.0 - puddle); }'
@@ -422,7 +435,7 @@
     if (info.poles.length) buildPoles(group, info.poles);
     yield;
     if (L === 2) { buildStops(group, ix, iz); buildFuel(group, ix, iz, info); buildOdd(group, ix, iz, info); }
-    group.userData = info;
+    Object.assign(group.userData, info);
     return group;
   }
 
@@ -515,38 +528,39 @@
   }
 
   /* ---------- street lamp posts (instanced) and their night glow ---------- */
-  var lampGeo = (function () {
-    var parts = [], m = new THREE.Matrix4();
+  var lampGeo = [1, 0].map(function (fine) {      /* close by, and from further off */
+    var parts = [];
     /* galvanised steel: a flanged foot with a door, a tapered pole that bends over into its arm, and a long head with a glass bowl */
-    var foot = new THREE.CylinderGeometry(0.135, 0.15, 0.9, 12); foot.translate(0, 0.45, 0); parts.push(foot);
-    var pole = new THREE.CylinderGeometry(0.062, 0.105, 6.3, 12); pole.translate(0, 3.95, 0); parts.push(pole);
-    var arm = new THREE.TubeGeometry(new THREE.CubicBezierCurve3(new THREE.Vector3(0, 7.05, 0), new THREE.Vector3(0.02, 7.5, 0), new THREE.Vector3(0.35, 7.55, 0), new THREE.Vector3(1.3, 7.47, 0)), 10, 0.045, 8); parts.push(arm);
-    var head = new THREE.SphereGeometry(1, 14, 8, 0, 6.2832, 0, 1.75); head.scale(0.42, 0.13, 0.17); head.translate(1.55, 7.42, 0); parts.push(head);
-    var bowl = new THREE.SphereGeometry(1, 12, 5, 0, 6.2832, 1.6, 1.5); bowl.scale(0.27, 0.10, 0.125); bowl.translate(1.62, 7.405, 0); parts.push(bowl);
+    var foot = new THREE.CylinderGeometry(0.135, 0.15, 0.9, fine ? 12 : 4, 1, !fine); foot.translate(0, 0.45, 0); parts.push(foot);
+    var pole = new THREE.CylinderGeometry(0.062, 0.105, 6.3, fine ? 12 : 4, 1, !fine); pole.translate(0, 3.95, 0); parts.push(pole);
+    var arm = new THREE.TubeGeometry(new THREE.CubicBezierCurve3(new THREE.Vector3(0, 7.05, 0), new THREE.Vector3(0.02, 7.5, 0), new THREE.Vector3(0.35, 7.55, 0), new THREE.Vector3(1.3, 7.47, 0)), fine ? 10 : 3, 0.045, fine ? 8 : 3); parts.push(arm);
+    var head = new THREE.SphereGeometry(1, fine ? 14 : 6, fine ? 8 : 3, 0, 6.2832, 0, 1.75); head.scale(0.42, 0.13, 0.17); head.translate(1.55, 7.42, 0); parts.push(head);
+    var bowl = new THREE.SphereGeometry(1, fine ? 12 : 6, fine ? 5 : 2, 0, 6.2832, 1.6, 1.5); bowl.scale(0.27, 0.10, 0.125); bowl.translate(1.62, 7.405, 0); parts.push(bowl);
     return mergeGeos(parts);
-  })();
+  });
   var lampMat = litMaterial(std({ color: C('#7a7d7f'), roughness: 0.45, metalness: 0.7 }), { key: 'lamp', vhead: 'varying vec3 vLp;\n', vmain: 'vLp = position;', fhead: 'varying vec3 vLp; float bowlK = 0.0;\n',
     color: '{ bowlK = step(vLp.y, 7.395) * step(1.3, vLp.x); float st = dnoise(vec2(atan(vLp.z, vLp.x) * 3.0 + vWP.x, vLp.y * 0.7)) * 0.7 + dnoise(vec2(vLp.y * 9.0, atan(vLp.z, vLp.x) * 5.0)) * 0.3; diffuseColor.rgb *= 0.72 + 0.5 * st; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.14, 0.05), smoothstep(0.62, 0.8, st) * smoothstep(1.6, 0.1, vLp.y) * 0.7); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.74, 0.68), bowlK); }',
     rough: 'roughnessFactor = mix(roughnessFactor, 0.12, bowlK); metalnessFactor *= 1.0 - bowlK;', pre: 'gl_FragColor.rgb += vec3(1.0, 0.62, 0.27) * 9.0 * bowlK * uNight;' });
   /* power poles: a timber pole, cross-arm and insulators, with three sagging wires to the next pole */
-  var poleGeo = (function () {
+  var poleGeo = [1, 0].map(function (fine) {
     var cTimber = C('#5c4a3a'), cIns = C('#b9bcb4'), cArm = C('#4a3c30');
-    var parts = [paint(new THREE.CylinderGeometry(0.105, 0.155, 10, 12).translate(0, 5, 0), cTimber),
+    var parts = [paint(new THREE.CylinderGeometry(0.105, 0.155, 10, fine ? 12 : 5, 1, !fine).translate(0, 5, 0), cTimber),
                  paint(new THREE.BoxGeometry(0.1, 0.12, 2.4).translate(0, 9.4, 0), cArm)];
+    if (!fine) { [-1.05, 0, 1.05].forEach(function (z) { parts.push(paint(new THREE.CylinderGeometry(0.05, 0.06, 0.2, 4, 1, true).translate(0, 9.57, z), cIns)); }); parts.push(paint(new THREE.CylinderGeometry(0.2, 0.2, 0.72, 6).translate(0.33, 7.4, 0), C('#6f7270'))); return mergeGeos(parts); }
     [-1.05, 0, 1.05].forEach(function (z) { parts.push(paint(new THREE.LatheGeometry([[0, 0.2], [0.03, 0.19], [0.034, 0.15], [0.058, 0.13], [0.06, 0.1], [0.036, 0.085], [0.066, 0.06], [0.068, 0.03], [0.02, 0.02], [0.018, -0.06]].reverse().map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 10).translate(0, 9.47, z), cIns)); });
     parts.push(paint(new THREE.CylinderGeometry(0.2, 0.2, 0.72, 16).translate(0.33, 7.4, 0), C('#6f7270')), paint(new THREE.CylinderGeometry(0.215, 0.215, 0.05, 16).translate(0.33, 7.78, 0), C('#6f7270')), paint(new THREE.BoxGeometry(0.05, 0.9, 0.06).translate(0.14, 9.0, 0.5).rotateX(0), cArm), paint(new THREE.CylinderGeometry(0.022, 0.022, 2.2, 6).translate(0.15, 1.1, 0.05), C('#6f7270')));
     return mergeGeos(parts);
-  })();
+  });
   var poleMat = litMaterial(std({ vertexColors: true, roughness: 0.85, metalness: 0 }), { key: 'pole', vhead: 'varying vec3 vLp;\n', vmain: 'vLp = position;', fhead: 'varying vec3 vLp;\n',
     color: '{ float an = atan(vLp.z, vLp.x), wood = step(length(vLp.xz), 0.17), g = dnoise(vec2(an * 7.0 + vWP.x * 3.0, vLp.y * 0.9)) * 0.55 + dnoise(vec2(an * 22.0, vLp.y * 2.3)) * 0.45, crackW = smoothstep(0.30, 0.18, g); diffuseColor.rgb *= mix(1.0, (0.62 + 0.75 * g) * (1.0 - 0.6 * crackW), wood); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.18, 0.165) * (0.6 + 0.8 * g), 0.45 * wood); diffuseColor.rgb *= 1.0 - 0.3 * uWet; }' });
   var wireMat = new THREE.LineBasicMaterial({ color: C('#1c1c1b') });
   function buildPoles(group, poles) {
-    var p0 = poles[0], im = new THREE.InstancedMesh(shareGeo(poleGeo, p0[0], p0[1], p0[2], 400), poleMat, poles.length);
+    var MT = new Float32Array(poles.length * 16);
     poles.forEach(function (p, i) {
       qtmp.setFromAxisAngle(yAxis, Math.atan2(-p[6], p[5]) + Math.PI / 2);
-      mtmp.compose(vtmp.set(p[0], p[1] - 0.3, p[2]), qtmp, stmp); im.setMatrixAt(i, mtmp);
+      mtmp.compose(vtmp.set(p[0], p[1] - 0.3, p[2]), qtmp, stmp); mtmp.toArray(MT, i * 16);
     });
-    im.castShadow = true; group.add(im);
+    SCATTER.add(group, POLEK, MT);
     /* wires between neighbouring poles on the same street */
     var by = {}, wp = [];
     poles.forEach(function (p) { (by[p[3]] = by[p[3]] || []).push(p); });
@@ -668,15 +682,15 @@
     });
   }
   function buildLamps(group, lamps) {
-    var l0 = lamps[0], im = new THREE.InstancedMesh(shareGeo(lampGeo, l0[0], l0[1], l0[2], 400), lampMat, lamps.length), gp = [], gc = [], gs = [];
+    var MT = new Float32Array(lamps.length * 16), gp = [], gc = [], gs = [];
     lamps.forEach(function (l, i) {
       qtmp.setFromAxisAngle(yAxis, Math.atan2(-l[4], l[3]));
-      mtmp.compose(vtmp.set(l[0], l[1], l[2]), qtmp, stmp); im.setMatrixAt(i, mtmp);
+      mtmp.compose(vtmp.set(l[0], l[1], l[2]), qtmp, stmp); mtmp.toArray(MT, i * 16);
       var hx = l[0] + l[3] * 1.55, hz = l[2] + l[4] * 1.55;
       l.push(hx, l[1] + 7.3, hz);
       gp.push(hx, l[1] + 7.3, hz); gc.push(1.0, 0.72, 0.38); gs.push(2.6);
     });
-    group.add(im);
+    SCATTER.add(group, LAMPK, MT);
     var g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(gc, 3));

@@ -226,6 +226,15 @@
       hx.subVectors(Hc, el).normalize(); hz.copy(tangent).addScaledVector(hx, -tangent.dot(hx)).normalize(); hy.crossVectors(hz, hx);
       hm.makeBasis(hx, hy, hz); hand.quaternion.setFromRotationMatrix(hm);
     }
+    /* join what does not move on its own, keep it out of the reflections, and throw shadows only for the driver's own view: from outside
+       the car's body has them already */
+    (function () {
+      var movers = [torsoG, headG, upL, upR, loL, loR, elL, elR, cuffL, cuffR, handL, handR]; movers.forEach(function (o) { o.userData.moves = true; });
+      [mSkin, mSkinD, mJacketD, mShirt, mShoe, mGold, mLens, mDark, mLip, mBelt, mLapel].forEach(function (m) { m.userData.free = true; });
+      [root, torsoG, headG].forEach(weldParts); noProbe(root);
+    })();
+    function shadows(on) { root.traverse(function (o) { if (o.isMesh) o.castShadow = on; }); }
+    shadows(false);
     var tang = new THREE.Vector3(), bkP = new THREE.Vector3(), bkT = new THREE.Vector3();
     var state = { look: 0, glance: 0, glanceT: 3, slump: 0, breath: 0, alive: 1 };
     function update(dt, camMode) {
@@ -257,5 +266,5 @@
       });
     }
     function reset() { state.slump = 0; state.alive = 1; }
-    return { update: update, state: state, reset: reset, root: root };
+    return { shadows: shadows, update: update, state: state, reset: reset, root: root };
   })();

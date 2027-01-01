@@ -156,45 +156,52 @@
     renderer.setClearColor(cc, ca); renderer.autoClear = ac; renderer.setRenderTarget(null);
   }
   var IMPV = [
-    'attribute float aKind; uniform float uWide; varying vec2 vIU; varying vec3 vRight; varying vec3 vBack;',
-    'void cardAt(mat4 im, out vec3 wp){ vec3 c = im[3].xyz; float s = length(im[0].xyz), sy = length(im[1].xyz); vec3 back = isOrthographic1 ? vec3(viewMatrix[0][2], 0.0, viewMatrix[2][2]) : vec3(cameraPosition.x - c.x, 0.0, cameraPosition.z - c.z); back = normalize(back + vec3(1e-5, 0.0, 0.0)); vec3 right = vec3(back.z, 0.0, -back.x);',
-    '  vec2 ax = normalize(im[0].xz); float yaw = atan(back.x, back.z) + atan(ax.y, ax.x), q = floor(yaw / 0.785398 + 0.5), v = mod(q, 4.0); bool flip = mod(floor(q / 4.0), 2.0) > 0.5; vec2 sz = aKind < 0.5 ? vec2(7.6, 11.6) : aKind < 1.5 ? vec2(6.6, 8.2) : aKind < 2.5 ? vec2(5.6, 11.0) : vec2(4.4, 2.9);',
+    'attribute float aKind; attribute vec3 aC; attribute vec3 aS; uniform float uWide; varying vec2 vIU; varying vec3 vRight; varying vec3 vBack;',
+    'void cardAt(out vec3 wp){ vec3 c = aC; float s = aS.x, sy = aS.y; vec3 back = isOrthographic1 ? vec3(viewMatrix[0][2], 0.0, viewMatrix[2][2]) : vec3(cameraPosition.x - c.x, 0.0, cameraPosition.z - c.z); back = normalize(back + vec3(1e-5, 0.0, 0.0)); vec3 right = vec3(back.z, 0.0, -back.x);',
+    '  vec2 ax = vec2(cos(aS.z), -sin(aS.z)); float yaw = atan(back.x, back.z) + atan(ax.y, ax.x), q = floor(yaw / 0.785398 + 0.5), v = mod(q, 4.0); bool flip = mod(floor(q / 4.0), 2.0) > 0.5; vec2 sz = aKind < 0.5 ? vec2(7.6, 11.6) : aKind < 1.5 ? vec2(6.6, 8.2) : aKind < 2.5 ? vec2(5.6, 11.0) : vec2(4.4, 2.9);',
     '  wp = c + right * position.x * sz.x * s + vec3(0.0, (-0.3 + position.y * (sz.y + 0.3)) * sy, 0.0); vIU = vec2((v + 0.5 + (flip ? -1.0 : 1.0) * position.x * 0.98) / 4.0, (aKind + 0.01 + position.y * 0.98) / 4.0); vRight = flip ? -right : right; vBack = back; }'
   ].join('\n');
-  var impMat = litMaterial(std({ vertexColors: false, roughness: 0.8, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.9 }), { key: 'imp', defines: { FOLIAGE: 1, NO_LAMPS: 1 } });
+  var impMat = litMaterial(std({ vertexColors: true, roughness: 0.8, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.9 }), { key: 'imp', defines: { FOLIAGE: 1, NO_LAMPS: 1 } });
   var impShade = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
   (function () {
     var C_ = { value: rtImpC.texture }, N_ = { value: rtImpN.texture }, prev = impMat.onBeforeCompile;
     var PICK = 'uniform sampler2D tImpC; uniform sampler2D tImpN; varying vec2 vIU; varying vec3 vRight; varying vec3 vBack;\n';
     impMat.onBeforeCompile = function (sh) {
       prev(sh); sh.uniforms.tImpC = C_; sh.uniforms.tImpN = N_;
-      sh.vertexShader = IMPV.replace(/isOrthographic1/g, 'false') + '\n' + sh.vertexShader.replace('#include <project_vertex>', 'vec3 iwp; cardAt(instanceMatrix, iwp); vec4 mvPosition = viewMatrix * vec4(iwp, 1.0); gl_Position = projectionMatrix * mvPosition;\n/*').replace('vWP = (modelMatrix * wp4).xyz;', '*/ vWP = iwp;').replace('vWN = normalize(mat3(modelMatrix) * wn);', 'vWN = vec3(0.0, 1.0, 0.0);')
+      sh.vertexShader = IMPV.replace(/isOrthographic1/g, 'false') + '\n' + sh.vertexShader.replace('#include <project_vertex>', 'vec3 iwp; cardAt(iwp); vec4 mvPosition = viewMatrix * vec4(iwp, 1.0); gl_Position = projectionMatrix * mvPosition;\n/*').replace('vWP = (modelMatrix * wp4).xyz;', '*/ vWP = iwp;').replace('vWN = normalize(mat3(modelMatrix) * wn);', 'vWN = vec3(0.0, 1.0, 0.0);')
         .replace('#include <worldpos_vertex>', 'vec4 worldPosition = vec4(iwp, 1.0);');
       sh.fragmentShader = PICK + 'float gfxThru = 1.0;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n vec4 ic = texture2D(tImpC, vIU); if (ic.a < 0.3) discard; diffuseColor.rgb *= ic.rgb * ic.rgb / max(ic.a * ic.a, 0.2);')
         .replace('#include <normal_fragment_begin>', 'vec3 inn = texture2D(tImpN, vIU).xyz * 2.0 - 1.0; vec3 iwn = normalize(vRight * inn.x + vec3(0.0, 1.0, 0.0) * inn.y + vBack * max(inn.z, 0.0) + vec3(0.0, 0.15, 0.0)); float faceDirection = 1.0; vec3 normal = normalize((viewMatrix * vec4(iwn, 0.0)).xyz); vec3 nonPerturbedNormal = normal;');
     };
     impShade.onBeforeCompile = function (sh) {
-      sh.uniforms.tImpC = C_; sh.vertexShader = IMPV.replace(/isOrthographic1/g, 'true') + '\n' + sh.vertexShader.replace('#include <project_vertex>', 'vec3 iwp; cardAt(instanceMatrix, iwp); vec4 mvPosition = viewMatrix * vec4(iwp, 1.0); gl_Position = projectionMatrix * mvPosition;');
+      sh.uniforms.tImpC = C_; sh.vertexShader = IMPV.replace(/isOrthographic1/g, 'true') + '\n' + sh.vertexShader.replace('#include <project_vertex>', 'vec3 iwp; cardAt(iwp); vec4 mvPosition = viewMatrix * vec4(iwp, 1.0); gl_Position = projectionMatrix * mvPosition;');
       sh.fragmentShader = 'uniform sampler2D tImpC; varying vec2 vIU;\n' + sh.fragmentShader.replace('#include <map_fragment>', 'if (texture2D(tImpC, vIU).a < 0.35) discard;');
     };
     impShade.customProgramCacheKey = function () { return 'impshade'; };
   })();
-  var impGeo = [0, 1, 2, 3].map(function (k) { var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3)); g.setAttribute('aKind', new THREE.Float32BufferAttribute([k, k, k, k, k, k], 1)); return g; });
 
   /* plant one tile's trees: arr holds x, y, z, size, turn for each */
   function plantTrees(group, arr, kind, detail, cx, cz, size) {
-    var n = arr.length / 5, geos = detail === 2 ? TREE_HI[kind] : detail === 1 ? TREE_LO[kind] : [impGeo[kind]], q, y0 = 1e9, y1 = -1e9;
-    /* v11: the culling sphere spans every tree's height, or whole forests on a hillside would vanish while still in view */
-    for (q = 0; q < n; q++) { y0 = Math.min(y0, arr[q * 5 + 1]); y1 = Math.max(y1, arr[q * 5 + 1]); }
-    geos.forEach(function (g, gi) {
-      var list = []; for (q = 0; q < n; q++) if (geos.length === 1 || (hash(q, kind, 12) < 0.5) === (gi === 0)) list.push(q); if (!list.length) return;
-      var im = new THREE.InstancedMesh(shareGeo(g, cx, (y0 + y1) / 2 + 10, cz, Math.hypot(size * 0.72, (y1 - y0) / 2 + 30) + 30), detail ? treeMat : impMat, list.length);
+    var n = arr.length / 5, q; if (!n) return; if (!detail) { plantCards(group, arr, kind); return; }
+    [0, 1].forEach(function (gi) {
+      var list = []; for (q = 0; q < n; q++) if ((hash(q, kind, 12) < 0.5) === (gi === 0)) list.push(q); if (!list.length) return;
+      var MT = new Float32Array(list.length * 16), CL = new Float32Array(list.length * 3);
       list.forEach(function (q, i) {
-        var s = arr[q * 5 + 3]; qtmp.setFromAxisAngle(yAxis, arr[q * 5 + 4]); mtmp.compose(vtmp.set(arr[q * 5], arr[q * 5 + 1], arr[q * 5 + 2]), qtmp, stmp.set(s, s * (0.9 + hash(q, kind, 3) * 0.25), s)); im.setMatrixAt(i, mtmp);
-        var v = 0.82 + hash(q, kind, 4) * 0.34, warm = hash(q, 1, kind); tcol.setRGB(v * (0.92 + warm * 0.2), v, v * (0.86 + hash(q, 2, kind) * 0.16)); im.setColorAt(i, tcol);
+        var s = arr[q * 5 + 3]; qtmp.setFromAxisAngle(yAxis, arr[q * 5 + 4]); mtmp.compose(vtmp.set(arr[q * 5], arr[q * 5 + 1], arr[q * 5 + 2]), qtmp, stmp.set(s, s * (0.9 + hash(q, kind, 3) * 0.25), s)); mtmp.toArray(MT, i * 16);
+        var v = 0.82 + hash(q, kind, 4) * 0.34, warm = hash(q, 1, kind); tcol.setRGB(v * (0.92 + warm * 0.2), v, v * (0.86 + hash(q, 2, kind) * 0.16)); tcol.toArray(CL, i * 3);
       });
-      stmp.set(1, 1, 1); im.castShadow = true; im.receiveShadow = true; im.customDepthMaterial = detail ? treeShade : impShade; group.add(im);
-      if (detail) { var fm = new THREE.InstancedMesh(im.geometry, treeFirst, list.length); fm.instanceMatrix = im.instanceMatrix; fm.renderOrder = -2; group.add(fm); }
-      bigCaster(im);
+      stmp.set(1, 1, 1); SCATTER.add(group, TREEK[kind][gi], MT, CL);
     });
+  }
+  /* far away: a card for each tree, all in one mesh */
+  function plantCards(group, arr, kind) {
+    var n = arr.length / 5, P = new Float32Array(n * 12), C_ = new Float32Array(n * 12), S = new Float32Array(n * 12), N_ = new Float32Array(n * 12), T_ = new Float32Array(n * 12), K_ = new Float32Array(n * 4).fill(kind), I = new Uint32Array(n * 6), lo = new THREE.Vector3(1e9, 1e9, 1e9), hi = new THREE.Vector3(-1e9, -1e9, -1e9), q, k;
+    for (q = 0; q < n; q++) {
+      var s = arr[q * 5 + 3], sy = s * (0.9 + hash(q, kind, 3) * 0.25), v = 0.82 + hash(q, kind, 4) * 0.34, warm = hash(q, 1, kind); vtmp.set(arr[q * 5], arr[q * 5 + 1], arr[q * 5 + 2]); lo.min(vtmp); hi.max(vtmp);
+      for (k = 0; k < 4; k++) { var a = (q * 4 + k) * 3; P[a] = k === 1 || k === 2 ? 0.5 : -0.5; P[a + 1] = k > 1 ? 1 : 0; N_[a + 2] = 1; C_[a] = vtmp.x; C_[a + 1] = vtmp.y; C_[a + 2] = vtmp.z; S[a] = s; S[a + 1] = sy; S[a + 2] = arr[q * 5 + 4]; T_[a] = v * (0.92 + warm * 0.2); T_[a + 1] = v; T_[a + 2] = v * (0.86 + hash(q, 2, kind) * 0.16); }
+      I.set([0, 1, 2, 0, 2, 3].map(function (w) { return q * 4 + w; }), q * 6);
+    }
+    var g = new THREE.BufferGeometry(); [['position', P], ['normal', N_], ['aC', C_], ['aS', S], ['color', T_]].forEach(function (d) { g.setAttribute(d[0], new THREE.BufferAttribute(d[1], 3)); }); g.setAttribute('aKind', new THREE.BufferAttribute(K_, 1)); g.setIndex(new THREE.BufferAttribute(I, 1));
+    hi.y += 24; g.boundingSphere = new THREE.Sphere(lo.clone().add(hi).multiplyScalar(0.5), lo.distanceTo(hi) / 2 + 12);
+    var m = new THREE.Mesh(g, impMat); m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = impShade; m.userData.card = true; bigCaster(m); group.add(m);
   }

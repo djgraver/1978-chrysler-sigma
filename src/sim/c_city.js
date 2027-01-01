@@ -88,7 +88,7 @@
     var t = jz * 240 + jx, b0 = BLD.TS[t], b1 = BLD.TS[t + 1];
     var ox = -HALF + jx * 256, oz = -HALF + jz * 256, occ = detail === 2 ? new Uint8Array(128 * 128) : null;
     if (b1 <= b0) return occ;
-    var SG = { board: [], neon: [] }, P = [], N = [], Cc = [], W = [], M = [], topH = 99;      /* topH: how high the wall being drawn is, from its floor to the eave */
+    var SG = { board: [], neon: [], spill: [] }, P = [], N = [], Cc = [], W = [], M = [], topH = 99;      /* topH: how high the wall being drawn is, from its floor to the eave */
     function tri(a, b, c, col, wa, wb, wc, flat, mat) {
       var ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz);
@@ -295,6 +295,8 @@
             if (onCarriageway(ma[0] + fnx * adep / 2, ma[1] + fnz * adep / 2, -1, 0.2)) break;
             boxB(ma[0], ma[1], ftx, ftz, fl / 2, adep / 2, ay, ay + 0.12, cAwn, 0);
             boxB(ma[0] + fnx * (adep / 2 - 0.05), ma[1] + fnz * (adep / 2 - 0.05), ftx, ftz, fl / 2, 0.05, ay - 0.05, ay + 0.42, cAwnF, 0);
+            /* strip lights under the awning: some warm, some the green-white of old tubes */
+            for (var sl = 0, nsl = Math.max(1, Math.round(fl / 7)); sl < nsl; sl++) if (hash(b, sl, 75) < 0.8) { var so = (sl + 0.5) / nsl * fl - fl / 2; SG.spill.push([ma[0] + ftx * so, ay - 0.1, ma[1] + ftz * so, hash(b, sl, 76)]); }
             /* a sign on the edge of the awning, read from the street, and perhaps some neon on the wall above */
             var nsg = Math.max(1, Math.floor(fl / 9)), rx = fnz, rz = -fnx, faceX = ma[0] + fnx * (adep / 2 + 0.03), faceZ = ma[1] + fnz * (adep / 2 + 0.03);
             for (var sq = 0; sq < nsg; sq++) {
@@ -382,7 +384,7 @@
       g.setAttribute('aMat', new THREE.Float32BufferAttribute(M, 2));
       var mesh = new THREE.Mesh(g, houseMat);
       mesh.castShadow = detail > 0; mesh.receiveShadow = true; bigCaster(mesh);
-      group.add(mesh); buildShopSigns(group, SG);
+      group.add(mesh); buildShopSigns(group, SG); group.userData.spill = SG.spill;
     }
     return occ;
   }
@@ -526,9 +528,9 @@
     var h = grp ? c : c - 25, g = grp ? 20 : 14;
     return h < 0 ? 0 : h < g ? 2 : h < g + 3 ? 1 : 0;
   }
-  var LAMP_ON = [new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 0.25, 0.15) }), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.2, 0.2) }), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 4.5, 1.8) })];
-  var LAMP_OFF = [new THREE.MeshBasicMaterial({ color: C('#2a0b09') }), new THREE.MeshBasicMaterial({ color: C('#2a1d07') }), new THREE.MeshBasicMaterial({ color: C('#0a2116') })];
-  var lensGeo = new THREE.CircleGeometry(0.13, 14);
+  var lensMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  function lens(col) { var g = new THREE.CircleGeometry(0.13, 14); g.deleteAttribute('uv'); return paint(g, col); }
+  var LAMP_ON = [lens(new THREE.Color(5, 0.25, 0.15)), lens(new THREE.Color(5, 2.2, 0.2)), lens(new THREE.Color(0.3, 4.5, 1.8))], LAMP_OFF = [lens(C('#2a0b09')), lens(C('#2a1d07')), lens(C('#0a2116'))];
   var cSigPole = C('#2c302d'), cSigHead = C('#1b1d1c'), cSigBack = C('#d8c64a');
   /* the post stands on the kerb left of the stop line; where another road runs in there, a little further out or back, or across the road */
   function polePlace(sig, ap) {
@@ -555,12 +557,13 @@
           box(bp, bc, bn, bi, bx - ap.dx * 0.12, bz - ap.dz * 0.12, ap.dx, ap.dz, 0.12, 0.2, by + 2.7, by + 3.75, cSigHead, cSigHead);
           box(bp, bc, bn, bi, bx - ap.dx * 0.02, bz - ap.dz * 0.02, ap.dx, ap.dz, 0.02, 0.3, by + 2.6, by + 3.85, cSigBack, cSigBack);
           var head = { grp: ap.grp, lamps: [] };
-          for (var q = 0; q < 3; q++) {
-            var m = new THREE.Mesh(lensGeo, LAMP_OFF[q]);
-            m.position.set(bx - ap.dx * 0.25, by + 3.52 - q * 0.33, bz - ap.dz * 0.25);
-            m.rotation.y = Math.atan2(-ap.dx, -ap.dz);
-            group.add(m); head.lamps.push(m);
-          }
+          [0, 1, 2].forEach(function (q) {
+            var shown = {}; head.lamps.push(shown);      /* each light twice, lit and not; the lights' clock says which is shown */
+            [LAMP_ON[q], LAMP_OFF[q]].forEach(function (g, k) {
+              var m = new THREE.Mesh(g, lensMat); m.position.set(bx - ap.dx * 0.25, by + 3.52 - q * 0.33, bz - ap.dz * 0.25);
+              m.rotation.y = Math.atan2(-ap.dx, -ap.dz); m.userData.got = function (e) { shown[k ? 'off' : 'on'] = e; e.lit = !!k; }; group.add(m);
+            });
+          });
           sig.heads.push(head);
         }
         /* painted lines: two pedestrian crossing lines across the road and a stop line across the approaching lane */
@@ -599,7 +602,7 @@
         var s = sigState(sig, h.grp, t);
         for (var q = 0; q < 3; q++) {
           var on = (q === 0 && s === 0) || (q === 1 && s === 1) || (q === 2 && s === 2);
-          h.lamps[q].material = on ? LAMP_ON[q] : LAMP_OFF[q];
+          if (h.lamps[q].on) { h.lamps[q].on.lit = on; h.lamps[q].off.lit = !on; }
         }
       });
     });
