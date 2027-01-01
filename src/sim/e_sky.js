@@ -179,13 +179,16 @@
   }
 
   /* ---------- rain and snow that follow the camera ---------- */
-  var PBOX = 46, precip = new THREE.Group(); scene.add(precip);
+  var PBOX = 46, precip = new THREE.Group(), airScene = new THREE.Scene(); airScene.add(precip);
+  /* drawn on its own over the finished picture (renderFrame): smoothing over time would take anything this quick away. What stands in
+     front of a drop is looked up in the picture's depth. */
   /* v18: drops as long as they fall while the shutter is open, seen from a moving camera, lit by the sky, the street lamps and the
      headlights. They stop at whatever is overhead (the map of heights), and each one that lands throws up a small splash. */
   var rainU = { uCam: { value: new THREE.Vector3() }, uVel: { value: new THREE.Vector3() }, uTime: LIT.uTime, uAmt: { value: 0 }, uWind: WIND, uNight: LIT.uNight, uSky: { value: new THREE.Color() }, uCarI: { value: new THREE.Matrix4() }, uPxR: { value: new THREE.Vector2() },
-    uLampP: GU.uLampP, uLampC: GU.uLampC, uLampN: GU.uLampN, tTop: GU.tTop, uTop: GU.uTop, uHeadP: { value: new THREE.Vector4() }, uHeadD: { value: new THREE.Vector3(1, 0, 0) } };
+    uLampP: GU.uLampP, uLampC: GU.uLampC, uLampN: GU.uLampN, tTop: GU.tTop, uTop: GU.uTop, uHeadP: { value: new THREE.Vector4() }, uHeadD: { value: new THREE.Vector3(1, 0, 0) }, tZ: { value: null }, uOS: { value: new THREE.Vector2(1, 1) } };
+  var NEARER = 'uniform highp sampler2D tZ; uniform vec2 uOS; varying float vZ; bool behind(){ return vZ > textureLod(tZ, gl_FragCoord.xy / uOS, 0.0).r + 0.03; }\n';
   var RAIN_GLSL = [
-    'uniform vec3 uCam; uniform vec3 uVel; uniform float uTime; uniform float uAmt; uniform float uWind; uniform vec3 uSky; uniform mat4 uCarI; uniform vec2 uPxR; uniform vec4 uLampP[' + NL + ']; uniform vec4 uLampC[' + NL + ']; uniform vec4 uLampN; uniform highp sampler2D tTop; uniform vec4 uTop; uniform vec4 uHeadP; uniform vec3 uHeadD; varying vec3 vL; varying float vA;',
+    'uniform vec3 uCam; uniform vec3 uVel; uniform float uTime; uniform float uAmt; uniform float uWind; uniform vec3 uSky; uniform mat4 uCarI; uniform vec2 uPxR; uniform vec4 uLampP[' + NL + ']; uniform vec4 uLampC[' + NL + ']; uniform vec4 uLampN; uniform highp sampler2D tTop; uniform vec4 uTop; uniform vec4 uHeadP; uniform vec3 uHeadD; varying vec3 vL; varying float vA; varying float vZ;',
     'float topAt(vec2 p){ vec2 c = (p - uTop.xy) * uTop.z; return uTop.w > 0.5 && max(abs(c.x), abs(c.y)) < 0.49 ? textureLod(tTop, c + 0.5, 0.0).r : -1000.0; }',
     'vec3 lightAt(vec3 P){ vec3 v = normalize(P - cameraPosition), s = uSky; for (int i = 0; i < ' + NL + '; i++) { if (float(i) >= uLampN.x) break; vec3 l = uLampP[i].xyz - P; float d2 = dot(l, l) + 0.6; if (d2 > 900.0) continue; vec3 ld = l * inversesqrt(d2); s += uLampC[i].rgb * uLampP[i].w / d2 * (0.03 + 0.22 * pow(max(dot(v, ld), 0.0), 6.0)) * mix(smoothstep(0.0, 0.5, ld.y), 1.0, uLampC[i].w); }',
     '  vec3 h = P - uHeadP.xyz; float hd = dot(h, h) + 1.0; s += vec3(1.0, 0.88, 0.66) * uHeadP.w / hd * smoothstep(0.86, 0.97, dot(normalize(h), uHeadD)) * 0.05; return s; }'
@@ -197,10 +200,10 @@
       '  vec3 p = mod(position + fall * uTime * 1.0 - uCam + B * 0.5, B) + uCam - B * 0.5, rel = (fall - uVel) * 0.021;',
       '  vec3 v = p - cameraPosition; float d = length(v); vec3 side = normalize(cross(rel, v)); float w = max(0.0011, d * uPxR.x * 0.55);',
       '  vec3 c = (uCarI * vec4(p, 1.0)).xyz; float hide = step(topAt(p.xz), p.y) * step(fract(position.x * 7.13 + position.z * 3.7), uAmt) * (1.0 - step(abs(c.x), 2.2) * step(c.y, 1.4) * step(abs(c.z), 0.85));',
-      '  vA = aEnd.x; vL = lightAt(p) * hide * min(1.0, 0.0011 / w * 2.6) * smoothstep(0.25, 1.2, d) * (1.0 - smoothstep(B * 0.36, B * 0.5, d)); p += rel * (aEnd.y - 0.5) + side * w * aEnd.x; gl_Position = hide > 0.5 ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }'
+      '  vA = aEnd.x; vL = lightAt(p) * hide * min(1.0, 0.0011 / w * 2.6) * smoothstep(0.25, 1.2, d) * (1.0 - smoothstep(B * 0.36, B * 0.5, d)); p += rel * (aEnd.y - 0.5) + side * w * aEnd.x; gl_Position = hide > 0.5 ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); vZ = gl_Position.w; }'
     ].join('\n'),
-    fragmentShader: 'varying vec3 vL; varying float vA; void main(){ float a = 1.0 - vA * vA; gl_FragColor = vec4(vL * a, 0.16 * a * min(1.0, dot(vL, vec3(1.0)))); }',
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
+    fragmentShader: NEARER + 'varying vec3 vL; varying float vA; void main(){ if (behind()) discard; float a = 1.0 - vA * vA; gl_FragColor = vec4(vL * a, 0.16 * a * min(1.0, dot(vL, vec3(1.0)))); }',
+    transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
   });
   var splashMat = new THREE.ShaderMaterial({
     uniforms: rainU,
@@ -208,28 +211,28 @@
       'void main(){ float B = 22.0, h = fract(position.y * 91.7), rate = 2.6 + h, ph = uTime * rate + h * 17.0, k = floor(ph), t = fract(ph); vec2 o = position.xz * B / ' + PBOX + '.0 + fract(vec2(k * 0.6180, k * 0.7549) + h) * B;',
       '  vec2 q = mod(o - uCam.xz + B * 0.5, B) + uCam.xz - B * 0.5; float y = topAt(q); vec3 P = vec3(q.x, y + 0.012, q.y); vec3 c = (uCarI * vec4(P, 1.0)).xyz; if (abs(c.x) < 2.15 && abs(c.z) < 0.8) P.y = -2000.0;',
       '  float d = distance(P, cameraPosition), s = (0.030 + 0.045 * fract(h * 7.0)) * (0.45 + 0.75 * sqrt(t)); vec3 v = normalize(P - cameraPosition), side = normalize(cross(vec3(0.0, 1.0, 0.0), v));',
-      '  vQ = aEnd; vT = t; vS = h; vA = 1.0; vL = lightAt(P + vec3(0.0, 0.05, 0.0)) * (1.0 - t) * (1.0 - smoothstep(6.0, 10.5, d)) * step(h, uAmt); P += side * aEnd.x * s + vec3(0.0, 1.0, 0.0) * aEnd.y * s * 1.25; gl_Position = y > -900.0 ? projectionMatrix * viewMatrix * vec4(P, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }'
+      '  vQ = aEnd; vT = t; vS = h; vA = 1.0; vL = lightAt(P + vec3(0.0, 0.05, 0.0)) * (1.0 - t) * (1.0 - smoothstep(6.0, 10.5, d)) * step(h, uAmt); P += side * aEnd.x * s + vec3(0.0, 1.0, 0.0) * aEnd.y * s * 1.25; gl_Position = y > -900.0 ? projectionMatrix * viewMatrix * vec4(P, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); vZ = gl_Position.w; }'
     ].join('\n'),
     /* a crown of little drops on a thin ring of water */
-    fragmentShader: [
+    fragmentShader: NEARER + [
       'varying vec3 vL; varying float vA; varying vec2 vQ; varying float vT; varying float vS;',
-      'void main(){ float x = vQ.x, y = vQ.y, a = 0.0; for (int i = 0; i < 6; i++) { float fi = float(i), sx = (fi - 2.5) * 0.36 * (0.6 + 0.4 * vT), up = (0.35 + 0.6 * fract(vS * (13.0 + fi * 7.0))) * (4.0 * vT * (1.0 - vT)); vec2 d = vec2(x - sx, (y - up) * 0.8); a += smoothstep(0.012, 0.0, dot(d, d)); a += 0.35 * smoothstep(0.05, 0.0, abs(x - sx * y / max(up, 0.05))) * step(y, up) * (1.0 - vT); }',
+      'void main(){ if (behind()) discard; float x = vQ.x, y = vQ.y, a = 0.0; for (int i = 0; i < 6; i++) { float fi = float(i), sx = (fi - 2.5) * 0.36 * (0.6 + 0.4 * vT), up = (0.35 + 0.6 * fract(vS * (13.0 + fi * 7.0))) * (4.0 * vT * (1.0 - vT)); vec2 d = vec2(x - sx, (y - up) * 0.8); a += smoothstep(0.012, 0.0, dot(d, d)); a += 0.35 * smoothstep(0.05, 0.0, abs(x - sx * y / max(up, 0.05))) * step(y, up) * (1.0 - vT); }',
       '  a += 0.5 * smoothstep(0.10, 0.0, abs(length(vec2(x, (y - 0.05) * 5.0)) - 0.85)); a = min(a, 1.0); gl_FragColor = vec4(vL * a * 1.6, 0.2 * a * min(1.0, dot(vL, vec3(1.0)))); }'].join('\n'),
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
+    transparent: true, depthWrite: false, depthTest: false, side: THREE.DoubleSide, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
   });
   var snowMat = new THREE.ShaderMaterial({
-    uniforms: { uCam: { value: new THREE.Vector3() }, uTime: LIT.uTime, uAmt: { value: 0 }, uWind: WIND, uNight: LIT.uNight },
+    uniforms: { uCam: { value: new THREE.Vector3() }, uTime: LIT.uTime, uAmt: { value: 0 }, uWind: WIND, uSky: rainU.uSky, uNight: LIT.uNight, tZ: rainU.tZ, uOS: rainU.uOS },
     vertexShader: [
-      'uniform vec3 uCam; uniform float uTime; uniform float uAmt; uniform float uWind; varying float vA;',
+      'uniform vec3 uCam; uniform float uTime; uniform float uAmt; uniform float uWind; varying float vA; varying float vZ;',
       'void main(){',
       '  vec3 p = position; p.y -= uTime * 1.6; p.x += uTime * 1.2 * uWind + sin(uTime * 0.8 + position.y) * 1.2; p.z += cos(uTime * 0.6 + position.x) * 1.0;',
       '  p = mod(p - uCam + ' + PBOX / 2 + '.0, ' + PBOX + '.0) + uCam - ' + PBOX / 2 + '.0;',
       '  vA = uAmt * step(fract(position.x * 7.13 + position.z * 3.7), uAmt);',
-      '  vec4 mv = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = clamp(90.0 / -mv.z, 1.0, 9.0);',
+      '  vec4 mv = viewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = clamp(90.0 / -mv.z, 1.0, 9.0); vZ = -mv.z;',
       '}'
     ].join('\n'),
-    fragmentShader: 'varying float vA; uniform float uNight; void main(){ vec2 d = gl_PointCoord - 0.5; float a = smoothstep(0.25, 0.1, dot(d, d)); gl_FragColor = linearToOutputTexel(vec4(vec3(0.95) * (1.0 - 0.75 * uNight), a * vA * 0.9)); }',
-    transparent: true, depthWrite: false
+    fragmentShader: NEARER + 'varying float vA; uniform float uNight; uniform vec3 uSky; void main(){ if (behind()) discard; vec2 d = gl_PointCoord - 0.5; float a = smoothstep(0.25, 0.1, dot(d, d)); gl_FragColor = vec4(uSky * 2.6 + 0.02, a * vA * 0.9); }',
+    transparent: true, depthWrite: false, depthTest: false
   });
   (function () {
     function quads(n, lo, mat) {

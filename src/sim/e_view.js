@@ -85,7 +85,7 @@
     '  float z = zAt(vUv); vec3 R = rayTo(vUv); float rl = length(R), L = min(z * rl, 220.0); R /= rl; vec3 acc = vec3(0.0);',
     '  float j = ign(gl_FragCoord.xy + uN * 5.588238);',
     '  float mu = dot(R, -uKeyD), ph = 0.25 + 1.6 * pow(max(mu, 0.0), 6.0) + 1.5 * pow(max(mu, 0.0), 40.0);',
-    '  if (uDen > 0.0) { float s0 = 0.0; for (int i = 0; i < 32; i++) { if (float(i) >= uSteps) break; float f = (float(i) + j) / uSteps, t = L * f * sqrt(f), dt = L * 1.5 * sqrt(f) / uSteps; vec3 P = uEye + R * t; acc += uKey * ph * uDen * openTo(P) * exp(-max(P.y - uEye.y, 0.0) * 0.03) * dt; } }',
+    '  if (uDen > 0.0) { float s0 = 0.0; for (int i = 0; i < 32; i++) { if (float(i) >= uSteps) break; float f = (float(i) + j) / uSteps, t = L * f * sqrt(f), dt = L * 1.5 * sqrt(f) / uSteps; vec3 P = uEye + R * t; acc += uKey * ph * uDen * (z > 9.0e4 ? 0.35 : 0.8) * openTo(P) * exp(-max(P.y - uEye.y, 0.0) * 0.03) * dt; } }',
     '  if (uLampDen > 0.0) {',
     /* the light a lamp throws into the air along a line of sight has an exact answer */
     '    for (int i = 0; i < ' + NL + '; i++) { if (float(i) >= uLampN.x) break; vec3 q = uEye - uLampP[i].xyz; float b = dot(q, R), c = dot(q, q), s = 1.0 / sqrt(max(c - b * b, 0.02)), I = s * (atan((L + b) * s) - atan(b * s)); acc += uLampC[i].rgb * uLampP[i].w * I * uLampDen; }',
@@ -112,8 +112,10 @@
     '  if (z < 9.0e4) {',
     '    float ao = up(tAO, z).r; ao = mix(1.0, ao, uAO * (1.0 - smoothstep(180.0, 290.0, z))); c *= 1.0 - clamp(c4.a, 0.0, 1.0) * (1.0 - ao * (0.9 + 0.1 * ao));',
     '    vec3 ray = rayTo(vUv); float L = length(ray) * z; ray = normalize(ray); float sg = pow(max(dot(ray, uSunD), 0.0), 7.0);',
-    '    float fd = clamp((L - uFogR.x) / (uFogR.y - uFogR.x), 0.0, 1.0); fd = 1.0 - exp(-fd * fd * 2.2 - fd * 1.1); fd = mix(fd, 1.0, smoothstep(0.9, 1.0, clamp((L - uFogR.x) / (uFogR.y - uFogR.x), 0.0, 1.0)));',
-    '    c = mix(c, uFogC + uHzSun * sg * 0.25, fd);',
+    /* the air itself: blue goes first, and there is less of it the higher one stands, so from the mountain the whole town lies clear */
+    '    float fx = clamp((L - uFogR.x) / (uFogR.y - uFogR.x), 0.0, 1.0), y0 = max(uEye.y, 0.0) / 850.0, y1 = max(uEye.y + ray.y * L, 0.0) / 850.0, da = abs(y1 - y0) < 0.002 ? exp(-y0) : (exp(-y0) - exp(-y1)) / (y1 - y0); da = mix(1.0, da, smoothstep(3000.0, 12000.0, uFogR.y));',
+    '    vec3 fd = 1.0 - exp(-(fx * fx * 1.9 + fx * 0.85) * da * vec3(0.84, 1.0, 1.22)); fd = mix(fd, vec3(1.0), smoothstep(0.9, 1.0, fx));',
+    '    c = mix(c, uFogC * mix(vec3(0.80, 0.93, 1.08), vec3(1.0), fx) + uHzSun * sg * 0.25, fd);',
     /* mist: thickest at sea level, thinning with height, glowing towards the sun */
     '    if (uHaze > 0.0) { float a = ray.y * L / 130.0, k = exp(-max(uEye.y, 0.0) / 130.0) * (abs(a) < 0.002 ? 1.0 : (1.0 - exp(-max(a, -30.0))) / a), amt = 1.0 - exp(-uHaze * max(L - 25.0, 0.0) * k); c = mix(c, uHz + uHzSun * sg * 0.55, clamp(amt, 0.0, 0.97)); }',
     '  }',
@@ -297,6 +299,7 @@
     renderer.autoClear = false;
     /* maps first: shadows are drawn by the first picture of the scene that asks for them */
     renderer.shadowMap.autoUpdate = false;
+    scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false;      /* once for all the pictures that follow */
     drawTop(car.x, car.y, car.z); drawProbe(car.x, car.y + 0.95, car.z);
     renderer.shadowMap.needsUpdate = true;
     projKeep.copy(camera.projectionMatrix); camera.projectionMatrix.elements[8] -= 2 * jx / VIEW.rw; camera.projectionMatrix.elements[9] -= 2 * jy / VIEW.rh; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
@@ -324,6 +327,10 @@
     copyPass.uniforms.tC.value = hNow.texture; pass(copyPass, rtPrev);
     src = hNow;
     if (film.blur && !VIEW.cut) { mbU.tC.value = src.texture; mbU.uSh.value = clamp(0.011 / Math.max(dt || 0.016, 0.004), 0.2, 1); pass(mbPass, T.mb); src = T.mb; }
+    if (precip.visible) {
+      if (src !== T.mb) { copyPass.uniforms.tC.value = src.texture; pass(copyPass, T.mb); src = T.mb; }
+      rainU.tZ.value = zNow.texture; rainU.uOS.value.set(VIEW.w, VIEW.h); renderer.setRenderTarget(T.mb); renderer.render(airScene, camera);
+    }
     for (var i = 0; i < 6; i++) { var inn = i ? T['d' + (i - 1)] : src; downU.tC.value = inn.texture; downU.uPx.value.set(1 / inn.width, 1 / inn.height); downU.uFirst.value = i ? 0 : 1; downU.uTh.value = 1.5 / exposure; pass(downPass, T['d' + i]); }
     /* film halation: the wider the glow, the redder */
     for (i = 4; i >= 0; i--) { var lowr = i === 4 ? T.d5 : T['u' + (i + 1)]; upU.tC.value = lowr.texture; upU.tB.value = T['d' + i].texture; upU.uPx.value.set(1 / lowr.width, 1 / lowr.height); upU.uA.value.setRGB(0.86, 0.76, 0.7); upU.uB.value.setScalar(0.26); pass(upPass, T['u' + i]); }

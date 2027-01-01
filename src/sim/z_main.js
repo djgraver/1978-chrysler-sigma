@@ -422,6 +422,7 @@
   /* the programs that paint each kind of surface are big, and some graphics drivers take seconds over them: have them all made
      while the loading picture is up, several at a time, so that the first drive does not stutter */
   function prepare(done) {
+    if (!renderer.getContext().getExtension('KHR_parallel_shader_compile')) { done(); return; }      /* one at a time it would only freeze the page: they are made as they are needed instead */
     var over = false, tick, n = 0; function end() { if (over) return; over = true; clearInterval(tick); done(); }
     renderer.setRenderTarget(T.main); var p = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null);
     tick = setInterval(function () { var a = renderer.info.programs, k = 0; a.forEach(function (q) { if (q.isReady()) k++; }); loadMsg.textContent = 'Mixing the paint, glass and asphalt… ' + Math.round(100 * k / Math.max(1, a.length)) + '%'; if (++n > 500) end(); }, 200);

@@ -34,6 +34,23 @@
     head: C('#fbf7e6'), headRim: C('#b9bdc0'), tail: C('#a3120f'), tailD: C('#5e0907'), amber: C('#e08a14'), rev: C('#e9e7df'), grille: C('#0e0e0e'),
     plate: C('#f1efe4'), plateY: C('#e9cf52'), inner: C('#2a2724'), steel: C('#9aa0a4'), black: C('#0f0f0f'), tray: C('#2b2a28'), sign: C('#f2d34a')
   };
+  /* v18: panels curve smoothly and fold sharply: faces that meet at less than the given angle share their shading */
+  function creaseNormals(g, deg) {
+    var p = g.attributes.position.array, n = p.length / 3, F = new Float32Array(p.length), N = new Float32Array(p.length), by = new Map(), c = Math.cos(deg * Math.PI / 180), i, k;
+    for (i = 0; i < p.length; i += 9) {
+      var ax = p[i + 3] - p[i], ay = p[i + 4] - p[i + 1], az = p[i + 5] - p[i + 2], bx = p[i + 6] - p[i], by2 = p[i + 7] - p[i + 1], bz = p[i + 8] - p[i + 2];
+      for (k = 0; k < 9; k += 3) { F[i + k] = ay * bz - az * by2; F[i + k + 1] = az * bx - ax * bz; F[i + k + 2] = ax * by2 - ay * bx; }
+    }
+    for (i = 0; i < n; i++) { k = ((Math.round(p[i * 3] * 1000) + 16384) * 8192 + Math.round(p[i * 3 + 1] * 1000) + 2048) * 8192 + Math.round(p[i * 3 + 2] * 1000) + 4096; var L = by.get(k); if (L) L.push(i); else by.set(k, [i]); }
+    by.forEach(function (L) {
+      L.forEach(function (a) {
+        var x = F[a * 3], y = F[a * 3 + 1], z = F[a * 3 + 2], l = Math.hypot(x, y, z) || 1, sx = 0, sy = 0, sz = 0;
+        L.forEach(function (b) { var u = F[b * 3], v = F[b * 3 + 1], w = F[b * 3 + 2], m = Math.hypot(u, v, w); if (m > 0 && (x * u + y * v + z * w) / (l * m) >= c) { sx += u; sy += v; sz += w; } });
+        var m2 = Math.hypot(sx, sy, sz); if (m2 < 1e-12) { sx = x / l; sy = y / l; sz = z / l; m2 = Math.hypot(sx, sy, sz) || 1; } N[a * 3] = sx / m2; N[a * 3 + 1] = sy / m2; N[a * 3 + 2] = sz / m2;
+      });
+    });
+    g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+  }
   function buildTrafficModel(T, coarse) {
     var QS = coarse ? 4 : 2.3;
     var P = [], Cc = [], Pt = [], RM = [], GL = [], GP = [];
@@ -456,10 +473,10 @@
     g.setAttribute('aPaint', new THREE.Float32BufferAttribute(Pt, 1));
     g.setAttribute('aRM', new THREE.Float32BufferAttribute(RM, 2));
     g.setAttribute('glow', new THREE.Float32BufferAttribute(GL, 1));
-    g.computeVertexNormals();
+    creaseNormals(g, coarse ? 50 : 34);
     var gg = new THREE.BufferGeometry();
     gg.setAttribute('position', new THREE.Float32BufferAttribute(GP, 3));
-    gg.computeVertexNormals();
+    creaseNormals(gg, 30);
     return { body: g, glass: gg };
   }
   /* the cars of the day: generic shapes of the 1970s and the first years of the 80s, not any one maker's */

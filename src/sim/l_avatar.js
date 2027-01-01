@@ -1,7 +1,6 @@
   /* ==========================================================
-     THE DRIVER (v8)
-     Sits in the right-hand seat and never leaves the car. Built like the rest of the world: faceted, flat-shaded
-     polygons, but with real proportions this time. A sculpted head (brow, cheekbones, jaw and chin), a moustache
+     THE DRIVER (v8, smooth since v18)
+     Sits in the right-hand seat and never leaves the car. A sculpted head (brow, cheekbones, jaw and chin), a moustache
      and long sideburns, a feathered 70s shag parted in the middle, aviators with orange glass, a burnt-orange
      shirt with a huge collar over a brown corduroy jacket with wide lapels, a medallion, and flares.
      The hands grip the rim and follow it round; the head looks into the corners.
@@ -10,28 +9,44 @@
   var Driver = (function () {
     var root = new THREE.Group(), headG = new THREE.Group(), torsoG = new THREE.Group();
     carG.add(root); root.position.y = sigma.cab;
-    function M(hex, rough, metal, extra) {
-      return litMaterial(std(Object.assign({ color: new THREE.Color(hex), roughness: rough, metalness: metal || 0, flatShading: true }, extra || {})),
-        { key: 'drv8' + hex.replace('#', '') + (extra && extra.transparent ? 't' : '') + (extra && extra.side ? 'd' : '') });
+    /* weave: 0 none, 1 cloth that creases, 2 corduroy, 3 hair, 4 skin */
+    var WEAVE = [
+      '{ float an = atan(vLq.z, vLq.x), px = max(fwidth(vLq.y) + fwidth(an) * 0.04, 0.0001), h = 0.0;',
+      '  #if WEAVE == 1 || WEAVE == 2',
+      '  h = 0.0045 * dnoise(vec2(an * 1.7 + 3.0, vLq.y * 7.0 * uLong)) + 0.0028 * dnoise(vec2(an * 2.0 + vLq.y * 9.0 * uLong, vLq.y * 21.0 * uLong)); h *= 1.0 - smoothstep(0.004, 0.02, px);',
+      '  #endif',
+      '  #if WEAVE == 2',
+      '  float rib = sin(an * 150.0), rk = 1.0 - smoothstep(0.0006, 0.002, fwidth(an) * 0.05); h += 0.0006 * rib * rk; diffuseColor.rgb *= 1.0 + 0.25 * rib * rk;',
+      '  #endif',
+      '  #if WEAVE == 3',
+      '  h = 0.004 * dnoise(vec2(an * 24.0, vLq.y * 30.0)) + 0.002 * dnoise(vec2(an * 70.0, vLq.y * 40.0)); h *= 1.0 - smoothstep(0.002, 0.012, px);',
+      '  #endif',
+      '  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1); vec3 gr = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2); if (h != 0.0) normal = normalize(abs(det) * normal - gr); }'
+    ].join('\n');
+    function M(hex, rough, metal, extra, weave) {
+      return litMaterial(std(Object.assign({ color: new THREE.Color(hex), roughness: rough, metalness: metal || 0 }, extra || {})),
+        { key: 'drv18' + (weave || 0) + (extra && extra.transparent ? 't' : '') + (extra && extra.side ? 'd' : ''), defines: { WEAVE: weave || 0 }, vhead: 'varying vec3 vLq;\n', vmain: 'vLq = position;', fhead: 'varying vec3 vLq; const float uLong = 0.6;\n', normal: weave ? WEAVE : '' });
     }
-    var mSkin = M('#c98b62', 0.62), mSkinD = M('#a8704f', 0.7), mHair = M('#4a2a15', 0.78), mJacket = M('#4c2e1b', 0.94), mJacketD = M('#3b2314', 0.95),
-        mShirt = M('#c4561d', 0.7, 0, { side: THREE.DoubleSide }), mShirtS = M('#c75a20', 0.7), mPants = M('#86663f', 0.88), mShoe = M('#2b1a0f', 0.45),
+    var mSkin = M('#c98b62', 0.62), mSkinD = M('#a8704f', 0.7), mHair = M('#4a2a15', 0.62, 0, null, 3), mJacket = M('#4c2e1b', 0.94, 0, null, 2), mJacketD = M('#3b2314', 0.95),
+        mShirt = M('#c4561d', 0.7, 0, { side: THREE.DoubleSide }), mShirtS = M('#c75a20', 0.7, 0, null, 1), mPants = M('#86663f', 0.88, 0, null, 1), mShoe = M('#2b1a0f', 0.45),
         mGold = M('#c9a24a', 0.28, 1), mLens = M('#ff7a14', 0.04, 0.1, { transparent: true, opacity: 0.58, depthWrite: false }),
         mDark = M('#231812', 0.6), mLip = M('#a8664c', 0.6), mBelt = M('#2a1a10', 0.5), mLapel = M('#4c2e1b', 0.94, 0, { side: THREE.DoubleSide });
     mLens.emissive = new THREE.Color('#5a1e00'); mLens.emissiveIntensity = 0.35;
     function mesh(g, m, parent, shadow) { var o = new THREE.Mesh(g, m); o.castShadow = shadow !== false; o.receiveShadow = true; (parent || root).add(o); return o; }
     var up = new THREE.Vector3(0, 1, 0), tmpV = new THREE.Vector3();
     /* a unit-height tapered limb (few sides, faceted) stretched between two points every frame */
-    function limb(r0, r1, m, parent, sides) { var g = new THREE.CylinderGeometry(r1, r0, 1, sides || 7, 1); g.translate(0, 0.5, 0); return mesh(g, m, parent); }
+    function limb(r0, r1, m, parent, sides) { var g = new THREE.CylinderGeometry(r1, r0, 1, 24, 6); g.translate(0, 0.5, 0); return mesh(g, m, parent); }
     function span(o, a, b) { tmpV.subVectors(b, a); var L = tmpV.length(); o.position.copy(a); o.quaternion.setFromUnitVectors(up, tmpV.normalize()); o.scale.set(1, L, 1); }
-    function joint(r, m, parent) { return mesh(new THREE.IcosahedronGeometry(r, 0), m, parent); }
+    function joint(r, m, parent) { return mesh(new THREE.SphereGeometry(r, 20, 14), m, parent); }
     /* reshape a geometry's vertices with f(v) -> v (v is a Vector3, changed in place) */
     function sculpt(g, f) {
       if (g.index) g = g.toNonIndexed();
       var p = g.attributes.position, v = new THREE.Vector3();
       for (var i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); f(v); p.setXYZ(i, v.x, v.y, v.z); }
-      g.computeVertexNormals(); return g;
+      creaseNormals(g, 62); return g;
     }
+    /* a box with its upright edges rounded off */
+    function soft(v, hx, hz, k) { var a = clamp(v.x / hx, -1, 1), b = clamp(v.z / hz, -1, 1); v.x *= Math.sqrt(1 - k * b * b / 2); v.z *= Math.sqrt(1 - k * a * a / 2); }
     function gauss(x, s) { return Math.exp(-(x * x) / (2 * s * s)); }
     var Z = 0.37;
 
@@ -47,14 +62,15 @@
       span(limb(0.06, 0.05, mPants, null, 8), a, mid);
       span(limb(0.05, 0.105, mPants, null, 8), mid, b.clone().add(new THREE.Vector3(0, -0.03, 0)));
       /* shoe: a chunky platform with a rounded toe */
-      var sg = sculpt(new THREE.BoxGeometry(0.28, 0.1, 0.11, 3, 1, 2), function (v) {
+      var sg = sculpt(new THREE.BoxGeometry(0.28, 0.1, 0.11, 14, 5, 8), function (v) {
+        if (v.y > 0) { v.z *= 1 - 0.28 * v.y / 0.05; } soft(v, 0.14, 0.055, 0.5);
         if (v.x > 0.07) { var t = (v.x - 0.07) / 0.07; v.z *= 1 - 0.35 * t * t; v.y -= 0.015 * t * (v.y > 0 ? 1 : 0); }
         if (v.y < 0) v.y -= 0.012;
       });
       var sh = mesh(sg, mShoe); sh.position.copy(b).add(new THREE.Vector3(0.07, -0.02, 0)); sh.rotation.z = 0.4;
     });
     /* hips and seat */
-    var pel = sculpt(new THREE.BoxGeometry(0.3, 0.18, 0.37, 2, 2, 2), function (v) { var r = Math.abs(v.z) / 0.185; v.x *= 1 - 0.12 * r * r; if (v.y < 0) v.z *= 0.95; });
+    var pel = sculpt(new THREE.BoxGeometry(0.3, 0.18, 0.37, 10, 8, 12), function (v) { soft(v, 0.15, 0.185, 0.6); if (Math.abs(v.y) > 0.06) v.multiply(tmpV.set(0.94, 1, 0.94)); var r = Math.abs(v.z) / 0.185; v.x *= 1 - 0.12 * r * r; if (v.y < 0) v.z *= 0.95; });
     mesh(pel, mPants).position.set(-0.01, 0.635, Z);
     var belt = mesh(new THREE.BoxGeometry(0.22, 0.035, 0.36), mBelt); belt.position.set(0.035, 0.71, Z); belt.rotation.z = 0.19;
     var buckle = mesh(new THREE.BoxGeometry(0.01, 0.045, 0.06), mGold); buckle.position.set(0.15, 0.715, Z); buckle.rotation.z = 0.19;
@@ -62,7 +78,8 @@
     /* ---- torso, leaning back into the seat ---- */
     root.add(torsoG); torsoG.position.set(0.02, 0.6, Z); torsoG.rotation.z = 0.19; torsoG.scale.setScalar(0.9);
     /* the jacket body: chest broader than the waist, square shoulders, a little round in the back */
-    var body = sculpt(new THREE.BoxGeometry(0.22, 0.47, 0.4, 2, 5, 3), function (v) {
+    var body = sculpt(new THREE.BoxGeometry(0.22, 0.47, 0.4, 12, 22, 20), function (v) {
+      soft(v, 0.11, 0.2, 0.62); v.x *= 1.1;
       var y = (v.y + 0.235) / 0.47;                                    /* 0 at the waist, 1 at the shoulders */
       var w = 0.84 + 0.16 * Math.min(1, y / 0.8);                       /* waist to chest */
       var r0 = Math.abs(v.z) / 0.2;
@@ -97,14 +114,14 @@
       /* a patch pocket low on the jacket */
       var pk = mesh(new THREE.BoxGeometry(0.006, 0.07, 0.09), mJacketD, torsoG, false); pk.position.set(CHEST + 0.004, 0.08, sd * 0.11);
     });
-    var coll = mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.07, 7, 1, true, Math.PI * 0.75, Math.PI * 1.5), mLapel, torsoG); coll.position.set(-0.005, 0.47, 0); coll.rotation.y = Math.PI;
+    var coll = mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.07, 24, 2, true, Math.PI * 0.75, Math.PI * 1.5), mLapel, torsoG); coll.position.set(-0.005, 0.47, 0); coll.rotation.y = Math.PI;
     var btn = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.006, 6), mJacketD, torsoG, false); btn.position.set(CHEST + 0.014, 0.14, 0); btn.rotation.z = Math.PI / 2;
 
     /* ---- neck and head ---- */
-    var neck = mesh(new THREE.CylinderGeometry(0.046, 0.054, 0.1, 7), mSkin, torsoG); neck.position.set(0.0, 0.51, 0);
+    var neck = mesh(new THREE.CylinderGeometry(0.046, 0.054, 0.1, 24), mSkin, torsoG); neck.position.set(0.0, 0.51, 0);
     torsoG.add(headG); headG.position.set(0.0, 0.56, 0);
     /* the skull and face, sculpted from a low sphere: brow, sockets, cheekbones, a squarer jaw and a chin */
-    var head = sculpt(new THREE.SphereGeometry(1, 14, 12), function (v) {
+    var head = sculpt(new THREE.SphereGeometry(1, 44, 34), function (v) {
       var x = v.x, y = v.y, z = v.z, az = Math.abs(z);
       var jaw = y < -0.15 ? Math.min(1, (-0.15 - y) / 0.75) : 0;
       z *= 1 - 0.3 * jaw;                                  /* face narrows to the jaw */
@@ -130,18 +147,18 @@
     ng.computeVertexNormals();
     mesh(ng, mSkin, headG).position.set(HF - 0.006, 0.062, 0);
     [-1, 1].forEach(function (sd) {
-      var ear = mesh(new THREE.IcosahedronGeometry(0.024, 0), mSkinD, headG); ear.scale.set(0.55, 1.15, 0.4); ear.position.set(0.0, 0.07, sd * 0.086);
+      var ear = mesh(new THREE.SphereGeometry(0.024, 14, 10), mSkinD, headG); ear.scale.set(0.55, 1.15, 0.4); ear.position.set(0.0, 0.07, sd * 0.086);
       /* eyebrows, sideburns down to the jaw, and the eyes behind the glass */
       var br = mesh(new THREE.BoxGeometry(0.008, 0.008, 0.036), mHair, headG, false); br.position.set(HF + 0.002, 0.104, sd * 0.036); br.rotation.x = sd * 0.15;
       var sb = mesh(new THREE.BoxGeometry(0.03, 0.075, 0.012), mHair, headG); sb.position.set(0.035, 0.035, sd * 0.081); sb.rotation.z = -0.15;
       var eye = mesh(new THREE.BoxGeometry(0.004, 0.009, 0.018), mDark, headG, false); eye.position.set(HF - 0.012, 0.079, sd * 0.034);
     });
     /* a full moustache over the lip, the mouth, and a hint of the lower lip */
-    var mu = sculpt(new THREE.BoxGeometry(0.018, 0.016, 0.07, 1, 1, 4), function (v) { var t = Math.abs(v.z) / 0.035; v.y -= 0.012 * t * t; v.x -= 0.006 * t * t; });
+    var mu = sculpt(new THREE.BoxGeometry(0.018, 0.016, 0.07, 4, 4, 16), function (v) { soft(v, 0.009, 0.035, 0.8); var t = Math.abs(v.z) / 0.035; v.y -= 0.012 * t * t; v.x -= 0.006 * t * t; });
     mesh(mu, mHair, headG, false).position.set(HF - 0.002, 0.026, 0);
     var lip = mesh(new THREE.BoxGeometry(0.008, 0.007, 0.034), mLip, headG, false); lip.position.set(HF - 0.008, 0.006, 0);
     /* hair: a feathered shag, parted in the middle, over the ears and down to the collar, all in facets */
-    var cap = sculpt(new THREE.SphereGeometry(1, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.58), function (v) {
+    var cap = sculpt(new THREE.SphereGeometry(1, 40, 22, 0, Math.PI * 2, 0, Math.PI * 0.58), function (v) {
       v.x *= v.x > 0 ? 1.03 : 1.08; v.y = v.y * 1.05 + 0.02 * Math.abs(v.z) - 0.025 * gauss(v.z, 0.12) * (v.x > 0 ? 1 : 0.5);   /* centre part */
       if (v.x > 0.25 && v.y < 0.45) v.y += (v.x - 0.25) * 0.75 * (1 - Math.abs(v.z) * 0.6);       /* the forehead shows, the sides come down */
       if (v.x < -0.2 && v.y < 0.2) v.y -= 0.12;                                                  /* longer at the back */
@@ -150,25 +167,25 @@
     mesh(cap, mHair, headG).position.set(0.005, 0.088, 0);
     [-1, 1].forEach(function (sd) {
       /* the wings: thick feathered sides swept back over the ears */
-      var wing = sculpt(new THREE.IcosahedronGeometry(1, 1), function (v) {
+      var wing = sculpt(new THREE.IcosahedronGeometry(1, 6), function (v) {
         v.x *= 0.075; v.y *= 0.085; v.z *= 0.034;
         if (v.y < 0) { v.x *= 0.85; v.z *= 0.8; }
         if (v.x > 0.02) v.y += (v.x - 0.02) * 0.6;           /* feathered back from the face */
       });
       var w = mesh(wing, mHair, headG); w.position.set(-0.012, 0.075, sd * 0.084); w.rotation.x = sd * 0.12;
       /* a feathered sweep back from the temples */
-      var fr = sculpt(new THREE.IcosahedronGeometry(1, 0), function (v) { v.x *= 0.055; v.y *= 0.02; v.z *= 0.035; });
+      var fr = sculpt(new THREE.IcosahedronGeometry(1, 5), function (v) { v.x *= 0.055; v.y *= 0.02; v.z *= 0.035; });
       var f = mesh(fr, mHair, headG); f.position.set(0.06, 0.15, sd * 0.07); f.rotation.set(sd * 0.5, 0, 0.15);
     });
     /* the back: long layers down to the collar */
-    var backH = sculpt(new THREE.IcosahedronGeometry(1, 1), function (v) { v.x *= 0.07; v.y *= 0.115; v.z *= 0.1; if (v.y < -0.05) v.x -= 0.015; });
+    var backH = sculpt(new THREE.IcosahedronGeometry(1, 6), function (v) { v.x *= 0.07; v.y *= 0.115; v.z *= 0.1; if (v.y < -0.05) v.x -= 0.015; });
     mesh(backH, mHair, headG).position.set(-0.062, 0.035, 0);
     /* aviators: big teardrop lenses in orange glass on a thin gold wire */
     [-1, 1].forEach(function (sd) {
-      var lg = new THREE.CircleGeometry(0.031, 12); lg.scale(1.15, 1.0, 1); lg.translate(0, -0.006, 0);
+      var lg = new THREE.CircleGeometry(0.031, 36); lg.scale(1.15, 1.0, 1); lg.translate(0, -0.006, 0);
       var pos = lg.attributes.position; for (var i = 0; i < pos.count; i++) { var y = pos.getY(i); if (y < -0.006) pos.setX(i, pos.getX(i) * (1 - (y + 0.006) * -5)); }
       var lens = mesh(lg, mLens, headG, false); lens.position.set(HF + 0.004, 0.074, sd * 0.038); lens.rotation.y = Math.PI / 2; lens.renderOrder = 5;
-      var rim = mesh(new THREE.TorusGeometry(0.034, 0.0022, 3, 14), mGold, headG, false); rim.position.copy(lens.position); rim.rotation.y = Math.PI / 2; rim.scale.set(1.1, 1.02, 1);
+      var rim = mesh(new THREE.TorusGeometry(0.034, 0.0022, 8, 36), mGold, headG, false); rim.position.copy(lens.position); rim.rotation.y = Math.PI / 2; rim.scale.set(1.1, 1.02, 1);
       var temple = mesh(new THREE.BoxGeometry(0.11, 0.003, 0.003), mGold, headG, false); temple.position.set(0.055, 0.084, sd * 0.08);
     });
     var bridge = mesh(new THREE.BoxGeometry(0.003, 0.003, 0.02), mGold, headG, false); bridge.position.set(HF + 0.006, 0.09, 0);
@@ -180,9 +197,16 @@
     /* a hand that grips: the palm and fingers wrap round the rim, the thumb lies along it */
     function makeHand() {
       var g = new THREE.Group(); root.add(g);
-      var palm = mesh(sculpt(new THREE.BoxGeometry(0.075, 0.03, 0.075, 2, 1, 2), function (v) { if (v.x > 0) v.z *= 0.9; }), mSkin, g); palm.position.set(0.0, 0, 0);
-      var fingers = mesh(new THREE.BoxGeometry(0.03, 0.05, 0.072), mSkin, g); fingers.position.set(0.042, -0.022, 0); fingers.rotation.z = -0.5;
-      var thumb = mesh(new THREE.BoxGeometry(0.05, 0.02, 0.022), mSkin, g); thumb.position.set(0.02, 0.018, 0.035); thumb.rotation.y = -0.5;
+      /* the back of the hand, four fingers of three joints curled round the rim, and the thumb along it */
+      var parts = [], q = new THREE.Quaternion(), zA = new THREE.Vector3(0, 0, 1), a = new THREE.Vector3(), d = new THREE.Vector3(), m = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1);
+      parts.push(sculpt(new THREE.BoxGeometry(0.092, 0.03, 0.084, 12, 6, 12), function (v) { soft(v, 0.046, 0.042, 0.5); var e = Math.abs(v.z) / 0.042; v.y *= 1 - 0.45 * e * e; if (v.x < 0) { v.z *= 1 + v.x * 6; v.y *= 1 - v.x * 2; } v.y += 0.004 * (1 - e * e); v.x -= 0.006; }));
+      function bone(p, dir, len, r0) { var c = new THREE.CapsuleGeometry(r0, len, 5, 14); q.setFromUnitVectors(up, d.copy(dir).normalize()); m.compose(a.copy(p).addScaledVector(d, len / 2), q, one); c.applyMatrix4(m); parts.push(c.toNonIndexed()); p.addScaledVector(d, len); }
+      for (var f = 0; f < 4; f++) {
+        var zf = -0.031 + f * 0.0205, k = [0.86, 0.97, 1, 0.93][f], p = new THREE.Vector3(0.036, 0.003, zf), t = -0.45;
+        [[0.033, 0.0098], [0.024, 0.0090], [0.017, 0.0082]].forEach(function (b, n) { bone(p, new THREE.Vector3(Math.cos(t), Math.sin(t), 0), b[0] * k, b[1]); t -= n ? 0.85 : 1.05; });
+      }
+      var tp = new THREE.Vector3(-0.018, 0.0, 0.032); bone(tp, new THREE.Vector3(0.75, 0.02, 0.5), 0.034, 0.0125); bone(tp, new THREE.Vector3(0.9, -0.18, 0.12), 0.027, 0.0108);
+      mesh(mergeGeos(parts), mSkin, g);
       return g;
     }
     var handL = makeHand(), handR = makeHand();

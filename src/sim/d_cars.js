@@ -429,9 +429,9 @@
     var outer = new THREE.Group(); outer.position.set(0.47, 0.885 + sigma.cab, 0.37); outer.rotation.set(0, Math.PI / 2, 0); outer.rotateX(0.42);
     var inner = new THREE.Group(); outer.add(inner);
     var mat = new THREE.MeshStandardMaterial({ color: C('#1a1714'), roughness: 0.6 }), metal = new THREE.MeshStandardMaterial({ color: C('#9a9ea1'), roughness: 0.55, metalness: 0.8 });
-    inner.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.016, 10, 40), mat));
+    inner.add(new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.0155, 18, 96), mat));
     [0, 2.2, -2.2].forEach(function (a) { var sp = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.022, 0.012), metal); sp.position.set(Math.cos(a - Math.PI / 2) * 0.09, Math.sin(a - Math.PI / 2) * 0.09, 0); sp.rotation.z = a - Math.PI / 2; inner.add(sp); });
-    var hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 20), mat); hub.rotation.x = Math.PI / 2; inner.add(hub);
+    var hub = new THREE.Mesh(new THREE.LatheGeometry([[0, 0.026], [0.03, 0.024], [0.048, 0.016], [0.056, 0.004], [0.057, -0.018]].reverse().map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 32), mat); hub.rotation.x = -Math.PI / 2; inner.add(hub);
     carG.add(outer); steerWheel = inner;
   })();
 
@@ -444,7 +444,7 @@
   var PAL80 = ['#b9bcbe', '#7d1d22', '#1f2c44', '#eeeeea', '#3a3d40', '#8a6a4a', '#4a5a3a', '#c8bfa8', '#9aa6b2', '#5c1f2a', '#24412e', '#d8d4cc'].map(C);
   /* v12: the vehicle types and their bodies are built in d0_models.js (buildTrafficModel) */
   var carMat = litMaterial(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.1, envMapIntensity: 1, side: THREE.DoubleSide }), {
-    key: 'eracar', vhead: 'attribute float glow; attribute float aPaint; attribute vec2 aRM; varying float vGlow; varying float vCoat; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM; vCoat = aPaint;',
+    key: 'eracar', vhead: 'attribute float glow; attribute float aPaint; attribute vec2 aRM; varying float vGlow; varying float vCoat; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM; vCoat = step(0.9, aPaint);',
     fhead: 'varying float vGlow; varying float vCoat; varying vec2 vRM;\n', spec: 'material.clearcoat *= vCoat;',
     color: 'diffuseColor.rgb *= 1.0 - 0.1 * uWet; if (!gl_FrontFacing) diffuseColor.rgb *= 0.12;',
     rough: 'roughnessFactor = vRM.x; metalnessFactor = vRM.y;',
