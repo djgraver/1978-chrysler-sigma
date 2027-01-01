@@ -12,8 +12,9 @@
   function rt(w, h, o) { return new THREE.WebGLRenderTarget(Math.max(1, Math.round(w)), Math.max(1, Math.round(h)), Object.assign({ type: HF, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }, o || {})); }
   var NEAREST = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
   var T = {};
-  function makeTargets(w, h) {
-    for (var k in T) if (T[k] && T[k].dispose) T[k].dispose();
+  /* onlyScale: the window is the same and only the resolution the street is drawn at has changed; the finished pictures stay */
+  function makeTargets(w, h, onlyScale) {
+    for (var k in T) if (T[k] && T[k].dispose && !(onlyScale && /^([hdu]\d|mb|lum\d)$/.test(k))) T[k].dispose();
     VIEW.w = Math.max(2, Math.round(w * DPR)); VIEW.h = Math.max(2, Math.round(h * DPR));
     var s = VIEW.scale, rw = VIEW.rw = Math.max(2, Math.round(VIEW.w * s)), rh = VIEW.rh = Math.max(2, Math.round(VIEW.h * s)), W = VIEW.w, H = VIEW.h;
     T.main = rt(rw, rh, { depthBuffer: true, samples: GFX.q.msaa }); T.main.depthTexture = new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType);
@@ -21,6 +22,7 @@
     T.ao = rt(rw / 2, rh / 2, { type: THREE.UnsignedByteType }); T.aob = rt(rw / 2, rh / 2, { type: THREE.UnsignedByteType });
     T.vol = rt(rw / 2, rh / 2); T.volb = rt(rw / 2, rh / 2); T.ray = rt(rw / 4, rh / 4);
     T.comp = rt(rw, rh); T.dof = rt(rw, rh);
+    if (onlyScale) return;
     T.h0 = rt(W, H); T.h1 = rt(W, H); T.mb = rt(W, H);
     T.lum0 = rt(1, 1, NEAREST); T.lum1 = rt(1, 1, NEAREST);
     for (var i = 0; i < 6; i++) { T['d' + i] = rt(W / (2 << i), H / (2 << i)); if (i < 5) T['u' + i] = rt(W / (2 << i), H / (2 << i)); }
@@ -141,11 +143,11 @@
     '  return max(s / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y), vec3(0.0)); }',
     'void main(){',
     '  vec2 p = (vUv + uJ) * uRS, b = floor(p); ivec2 mx = ivec2(uRS) - 1; vec3 s = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0), lo = vec3(1e3), hi = vec3(-1e3); float w = 0.0, zc = 1e6, k = uOS.x / uRS.x, wm = 0.0;',
-    '  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { ivec2 q = clamp(ivec2(b) + ivec2(x, y), ivec2(0), mx); vec3 c = enc(texelFetch(tC, q, 0).rgb); vec2 d = (vec2(q) + 0.5 - p) * k; float g = exp(-1.9 * dot(d, d)); s += c * g; w += g; wm = max(wm, g); m1 += c; m2 += c * c; lo = min(lo, c); hi = max(hi, c); zc = min(zc, texelFetch(tZ, q, 0).r); }',
+    '  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { ivec2 q = clamp(ivec2(b) + ivec2(x, y), ivec2(0), mx); vec3 c = enc(min(max(vec3(0.0), texelFetch(tC, q, 0).rgb), vec3(400.0))); vec2 d = (vec2(q) + 0.5 - p) * k; float g = exp(-1.9 * dot(d, d)); s += c * g; w += g; wm = max(wm, g); m1 += c; m2 += c * c; lo = min(lo, c); hi = max(hi, c); zc = min(zc, texelFetch(tZ, q, 0).r); }',
     '  s /= w; vec2 pu = wasAt(vUv, zc);',
     '  if (uCut > 0.5 || pu.x < 0.0 || pu.y < 0.0 || pu.x > 1.0 || pu.y > 1.0) { gl_FragColor = vec4(dec(s), 1.0); return; }',
     '  m1 /= 9.0; vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, vec3(0.0))); float mv = length((pu - vUv) * uOS);',
-    '  vec3 h = enc(hist(pu)), e = sd * mix(1.5, 1.0, clamp(mv * 0.1, 0.0, 1.0)) + 0.0015; vec3 dl = h - m1, a = abs(dl / e); float mxa = max(a.x, max(a.y, a.z)); if (mxa > 1.0) h = m1 + dl / mxa;',
+    '  vec3 h = enc(min(max(vec3(0.0), hist(pu)), vec3(400.0))), e = sd * mix(1.5, 1.0, clamp(mv * 0.1, 0.0, 1.0)) + 0.0015; vec3 dl = h - m1, a = abs(dl / e); float mxa = max(a.x, max(a.y, a.z)); if (mxa > 1.0) h = m1 + dl / mxa;',
     '  float al = mix(0.055, 0.10, clamp(mv * 0.08, 0.0, 1.0)) * clamp(wm * 1.5, 0.35, 1.0);',
     '  gl_FragColor = vec4(dec(mix(h, s, al)), 1.0); }'
   ].join('\n'), taaU);
@@ -214,7 +216,8 @@
       '    vec2 fc = gl_FragCoord.xy;',
       '    float gn = h12(fc + fract(uTime * 7.31) * vec2(97.0, 57.0)) + h12(floor(fc * 0.5) + fract(uTime * 3.17) * vec2(41.0, 13.0)) - 1.0;',
       '    c += gn * uGrain * (0.022 + 0.034 * (1.0 - l));',
-      '    float sp = step(0.99993, h12(floor(fc / 3.0) + fr * 1.37));',
+      /* a fleck of dust in the gate now and then */
+      '    vec2 dc = floor(fc / 13.0); float sp = 0.0; if (h12(dc + fr * 1.37) > 0.99982) { vec2 dq = fract(fc / 13.0) - 0.5 + 0.4 * (vec2(h12(dc + 3.1), h12(dc + 7.7)) - 0.5); float ds = 0.07 + 0.13 * h12(dc + 5.3); sp = 0.7 * smoothstep(ds, ds * 0.4, length(dq * vec2(1.0, 0.5 + h12(dc + 9.1)))); }',
       '    c = mix(c, vec3(0.08), sp * uGrain);',
       '  }',
       '  c = mix(c, vec3(0.985, 0.975, 0.955), uWhite);',

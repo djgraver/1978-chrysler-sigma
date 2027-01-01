@@ -545,7 +545,7 @@
     var blank = new THREE.CanvasTexture(document.createElement('canvas'));
     function pageMat(back) {
       return litMaterial(std({ color: 0xffffff, map: blank, roughness: 0.94, metalness: 0, side: back ? THREE.BackSide : THREE.FrontSide }),
-        { key: 'mapbook' + (back ? 'b' : ''), uniforms: { uBookL: uBookL }, fhead: 'uniform vec3 uBookL;\n', post: 'gl_FragColor.rgb += diffuseColor.rgb * uBookL;' });
+        { key: 'mapbook' + (back ? 'b' : ''), uniforms: { uBookL: uBookL }, fhead: 'uniform vec3 uBookL;\n', pre: 'gl_FragColor.rgb += diffuseColor.rgb * uBookL;' });
     }
     function lift(d) { return 0.011 * (1 - Math.exp(-d / 0.016)) - 0.0025 * (d / BW) * (d / BW); }
     var NXP = 22;

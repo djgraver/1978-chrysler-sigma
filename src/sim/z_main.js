@@ -274,7 +274,7 @@
   })();
   $('fuelSel').addEventListener('change', function () { fuelFactor = +this.value; });
   $('pedSel').addEventListener('change', function () { pedCount = +this.value; });
-  $('shadowSel').addEventListener('change', function () { setShadows(+this.value); film.ao = +this.value > 0; });
+  graphicsPanel();
   $('soundBtn').addEventListener('click', function () { var on = Sound.toggle(); this.setAttribute('aria-pressed', String(on)); this.textContent = on ? 'Sound on' : 'Sound off'; canvas.focus({ preventScroll: true }); });
   $('trafficSel').addEventListener('change', function () { trafficCount = +this.value; });
 
@@ -419,6 +419,14 @@
     headLight.shadow.needsUpdate = on; headDir.copy(headLight.target.position).sub(headLight.position).normalize();
     volU.uHead.value.set(headLight.position.x, headLight.position.y, headLight.position.z, on ? 900 * LIT.uNight.value : 0); volU.uHeadD.value.copy(headDir);
   }
+  /* the programs that paint each kind of surface are big, and some graphics drivers take seconds over them: have them all made
+     while the loading picture is up, several at a time, so that the first drive does not stutter */
+  function prepare(done) {
+    var over = false, tick, n = 0; function end() { if (over) return; over = true; clearInterval(tick); done(); }
+    renderer.setRenderTarget(T.main); var p = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null);
+    tick = setInterval(function () { var a = renderer.info.programs, k = 0; a.forEach(function (q) { if (q.isReady()) k++; }); loadMsg.textContent = 'Mixing the paint, glass and asphalt… ' + Math.round(100 * k / Math.max(1, a.length)) + '%'; if (++n > 500) end(); }, 200);
+    p.then(end, end);
+  }
   var running = false, last = 0, lampT = 0, headDir = new THREE.Vector3(), shake = 0;
   function warm(done) {
     plan(car.x, car.z);
@@ -432,7 +440,7 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (!running) return;
-    var dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
+    var dt = Math.min(0.05, (now - last) / 1000 || 0.016); holdRate(now, now - last); last = now;
     simTime += dt; LIT.uTime.value = simTime % 1200;   /* v9: shaders get a time that wraps every 20 minutes, so it never grows big enough to lose precision on the GPU */
     if (needWarm) { needWarm = false; plan(car.x, car.z); buildSome(500); plan(car.x, car.z); }
     var e = updateSky(dt);
@@ -453,6 +461,8 @@
     /* a jolt on impact */
     shake = Math.max(shake * Math.exp(-dt * 10), car.impact > 1.5 ? Math.min(0.05, car.impact * 0.004) : 0);   /* v8: about a fifth of v7's jolt */
     if (shake > 0.002) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; camera.position.z += (Math.random() - 0.5) * shake; }
+    /* the roadside camera has a long lens wide open: the car is sharp and the street behind it is not */
+    VIEW.dof = camMode === 2 && !DBG.cam ? 0.08 : 0; VIEW.focus = camera.position.distanceTo(carG.position);
     camera.updateMatrixWorld(); camera.getWorldDirection(vtmp); placeSuns(KEY.dir, car, vtmp);
     /* headlights at dusk, at night and in rain or fog */
     var lightsOn = LIT.uNight.value > 0.05 || W.rain > 0.5 || W.ff < 1200;
@@ -556,12 +566,12 @@
       placeOnRoad(0, 0);
       resize();
       updateSky(0);
-      warm(function () {
+      warm(function () { prepare(function () {
         others.forEach(function (o) { spawnOther(o, true); });
         loadEl.hidden = true; running = true; last = performance.now();
         setTimeout(titleCard, 900);
         canvas.focus({ preventScroll: true });
-      });
+      }); });
     })
     .catch(function (err) { loadMsg.textContent = 'Could not load the map data. ' + (err && err.message ? err.message : ''); console.error(err); });
   requestAnimationFrame(frame);

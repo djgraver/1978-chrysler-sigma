@@ -261,9 +261,18 @@
     </div>
     <h2>Picture</h2>
     <div class="field">
-      <label for="shadowSel">Shadows</label>
-      <select id="shadowSel"><option value="2" selected>Sharp, far reaching</option><option value="1">Lighter (faster)</option><option value="0">Off (fastest)</option></select>
+      <label for="gfxSel">Graphics</label>
+      <select id="gfxSel"><option value="auto">Automatic</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select>
     </div>
+    <div class="field">
+      <label for="resSel">Sharpness</label>
+      <select id="resSel"><option value="auto">Whatever holds the frame rate</option><option value="1">Full</option><option value="0.77">Three quarters</option><option value="0.58">Half</option></select>
+    </div>
+    <div class="field">
+      <label for="fpsSel">Frame rate to hold</label>
+      <select id="fpsSel"><option value="60">60</option><option value="90">90</option><option value="120">120</option></select>
+    </div>
+    <p class="note" id="gfxNote"></p>
     <p class="note">Traffic is generic 1970s and early-80s body styles: big sedans and wagons, utes, panel vans, small hatches, minis, 4WDs, taxis, trucks and buses.</p>
   </div>
   <div class="panel sheet" id="radioPanel" hidden>
@@ -350,6 +359,11 @@
     'float detailFade(float near, float far){ return 1.0 - smoothstep(near, far, length(vWP - cameraPosition)); }'
   ].join('\n');
   /* adds world position/normal varyings and night lighting to a Lambert or Standard material, plus optional extra code */
+  /* a pane of glass keeps the whole of its reflection however clear it is (the same lines as in car.js, which also has to work alone) */
+  function pane(fs) {
+    return fs.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <opaque_fragment>', '#include <opaque_fragment>\n' +
+      '  gl_FragColor.rgb = (outgoingLight - totalSpecular) * diffuseColor.a + totalSpecular; gl_FragColor.a = clamp(diffuseColor.a + 0.5 * dot(material.specularColorBlended, vec3(0.3333)), 0.0, 1.0);');
+  }
   function litMaterial(mat, o) {
     o = o || {};
     mat.onBeforeCompile = function (sh) {
@@ -368,6 +382,7 @@
       if (o.color) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + o.color);
       if (o.rough) fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + o.rough);
       if (o.normal) fs = fs.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + o.normal);
+      if (o.glass) fs = pane(fs);
       if (o.spec) fs = fs.replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n' + o.spec);
       /* light added here is the surface's own: the share of indirect light (alpha) is taken down to match */
       if (o.pre) fs = fs.replace('#include <tonemapping_fragment>', '{ float litWas = dot(gl_FragColor.rgb, vec3(0.3333));\n' + o.pre + '\n#ifdef OPAQUE\n gl_FragColor.a *= clamp(litWas / max(dot(gl_FragColor.rgb, vec3(0.3333)), 1e-4), 0.0, 1.0);\n#endif\n }\n#include <tonemapping_fragment>');
@@ -844,16 +859,27 @@
       if (o.color || o.back) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + (o.color || '') + (o.back ? '  if(!gl_FrontFacing){ diffuseColor.rgb=vec3(' + o.back + '); totalEmissiveRadiance=vec3(0.0); }\n' : ''));
       if (o.rough) fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + o.rough);
       if (o.metal) fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + o.metal);
+      if (o.coat) fs = fs.replace('#include <clearcoat_normal_fragment_maps>', '#include <clearcoat_normal_fragment_maps>\n' + o.coat);
+      if (o.glass) fs = pane(fs);
       sh.fragmentShader = fs;
     };
     mat.customProgramCacheKey = function () { return o.key; };
     return mat;
   }
 
+  /* v18: what a pane reflects is as strong as on any other glass, however clear the pane is. (Blended as usual, a pane that
+     lets 70% through also showed only 30% of its reflection.) */
+  function pane(fs) {
+    return fs.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <opaque_fragment>', '#include <opaque_fragment>\n' +
+      '  gl_FragColor.rgb = (outgoingLight - totalSpecular) * diffuseColor.a + totalSpecular; gl_FragColor.a = clamp(diffuseColor.a + 0.5 * dot(material.specularColorBlended, vec3(0.3333)), 0.0, 1.0);');
+  }
+
   /* ---------- materials ---------- */
   var ORANGE = '#ee5f0c';
+  /* pressed steel is never quite flat, and sprayed enamel never quite smooth: both show in what it reflects */
+  var COAT = '  { vec3 q = vLoc * vec3(5.1, 6.3, 5.7); clearcoatNormal = normalize(clearcoatNormal + 0.0032 * sin(q.yzx * 1.7 + 2.0 * sin(q.zxy)) + 0.0022 * sin(vLoc.zxy * 610.0 + 3.0 * sin(vLoc.yzx * 430.0)) * clamp(1.0 - fwidth(vLoc.x + vLoc.y + vLoc.z) * 500.0, 0.0, 1.0)); }\n';
   function paintMat() {
-    return new THREE.MeshPhysicalMaterial({ color: C(ORANGE), metalness: 0.0, roughness: 0.6, clearcoat: 0.0, envMapIntensity: 0.22, side: THREE.DoubleSide });
+    return new THREE.MeshPhysicalMaterial({ color: C(ORANGE), metalness: 0.0, roughness: 0.52, clearcoat: 0.9, clearcoatRoughness: 0.07, envMapIntensity: 0.8, side: THREE.DoubleSide });
   }
   /* Bright metal mostly mirrors the road in front of it, and an environment map made of sky has no road in it: the bumpers
      came out black. So wherever a reflection points below the horizon it shows this colour instead. The simulator sets it
@@ -861,18 +887,19 @@
   var ROAD = { value: C('#a3a29e') };
   function mirror(mat) {
     var first = mat.onBeforeCompile, key = mat.customProgramCacheKey;
+    mat.userData.free = first === THREE.Material.prototype.onBeforeCompile;      /* does not depend on where on the body a part sits */
     mat.onBeforeCompile = function (sh, r) {
       if (first) first.call(mat, sh, r);
       sh.uniforms.uRoad = ROAD;
       sh.fragmentShader = 'uniform vec3 uRoad;\n' + sh.fragmentShader.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' +
-        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\n  { vec3 rw = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
+        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular) && !defined(PROBED)\n  { vec3 rw = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
     };
     mat.customProgramCacheKey = function () { return 'mirror' + (key ? key.call(mat) : ''); };
     return mat;
   }
-  function chromeMat() { return new THREE.MeshStandardMaterial({ color: C('#e6eaee'), metalness: 1, roughness: 0.16, envMapIntensity: 1.25, side: THREE.DoubleSide }); }
+  function chromeMat() { return new THREE.MeshStandardMaterial({ color: C('#e6eaee'), metalness: 1, roughness: 0.075, envMapIntensity: 1.1, side: THREE.DoubleSide }); }
   function glassMat() {
-    return new THREE.MeshPhysicalMaterial({ color: C('#1a2428'), metalness: 0, roughness: 0.06, transparent: true, opacity: 0.30, depthWrite: false, envMapIntensity: 1.1, side: THREE.DoubleSide });
+    return new THREE.MeshPhysicalMaterial({ color: C('#1a2428'), metalness: 0, roughness: 0.03, ior: 1.7, transparent: true, opacity: 0.26, depthWrite: false, premultipliedAlpha: true, envMapIntensity: 1, side: THREE.DoubleSide });
   }
   var chrome = mirror(chromeMat());
   var rubber = new THREE.MeshStandardMaterial({ color: C('#161718'), roughness: 0.85, metalness: 0 });
@@ -1014,13 +1041,13 @@
   var sideCut = '  gD = min(sdWR(vLoc.xy), sdWF(vLoc.xy)) + ' + TRIM + ';\n';
   var lowHead = glslSd('sdAF', ARCH_F) + glslSd('sdAR', ARCH_R) + glslLines('dSeam', SEAMS) + glslPL('yPin', PIN) + LINE;
 
-  var paintCap = patch(paintMat(), { key: 'pc', head: capHead, cut: capCut + '  if(gD<' + TRIMC + ') discard;\n',
+  var paintCap = patch(paintMat(), { key: 'pc', coat: COAT, head: capHead, cut: capCut + '  if(gD<' + TRIMC + ') discard;\n',
     color: '  if(gL<0.005){ float st=smoothstep(0.55,0.70,abs(fract(vLoc.x*62.0)*2.0-1.0)); float far=clamp(fwidth(vLoc.x*62.0)*1.6-0.4,0.0,1.0); diffuseColor.rgb = gL<0.0 ? mix(mix(vec3(0.010),vec3(0.42),st),vec3(0.13),far) : vec3(0.62); }\n',
     back: BACK });
   var chromeCap = mirror(patch(chromeMat(), { key: 'cc', head: capHead, cut: capCut + '  if(gD<0.0||gD>=' + TRIMC + ') discard;\n' }));
-  var glassCap = patch(glassMat(), { key: 'gc', head: capHead, cut: capCut + '  if(gD>=0.0) discard;\n',
+  var glassCap = patch(glassMat(), { key: 'gc', glass: true, head: capHead, cut: capCut + '  if(gD>=0.0) discard;\n',
     color: '  float ge=smoothstep(-0.016,-0.012,gD); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.006),ge); diffuseColor.a=mix(diffuseColor.a,1.0,ge);\n' });
-  var paintSide = patch(paintMat(), { key: 'ps', head: sideHead, cut: sideCut + '  if(gD<' + TRIM + ') discard;\n',
+  var paintSide = patch(paintMat(), { key: 'ps', coat: COAT, head: sideHead, cut: sideCut + '  if(gD<' + TRIM + ') discard;\n',
     color: '  { float az=abs(vLoc.z); vec3 gap=vec3(0.03,0.012,0.006);\n' +
            /* bonnet and boot shut lines, the panel gaps round the door frames */
            '    float zb=0.641; float l=0.0;\n' +
@@ -1035,12 +1062,12 @@
            '  }\n',
     back: BACK });
   var chromeSide = mirror(patch(chromeMat(), { key: 'cs', head: sideHead, cut: sideCut + '  if(gD<0.0||gD>=' + TRIM + ') discard;\n' }));
-  var glassSide = patch(glassMat(), { key: 'gs', head: sideHead, cut: sideCut + '  if(gD>=0.0) discard;\n',
+  var glassSide = patch(glassMat(), { key: 'gs', glass: true, head: sideHead, cut: sideCut + '  if(gD>=0.0) discard;\n',
     color: '  { float ge=smoothstep(-0.010,-0.007,gD);\n' +
            '    vec2 qa=vec2(-0.652,' + f4(HUB + 0.642) + '); vec2 qb=vec2(-0.635,' + f4(HUB + 0.970) + '); vec2 qe=qb-qa; vec2 qw=vLoc.xy-qa;\n' +
            '    float qd=length(qw-qe*clamp(dot(qw,qe)/dot(qe,qe),0.0,1.0)); ge=max(ge,1.0-smoothstep(0.009,0.011,qd));\n' +
            '    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.006),ge); diffuseColor.a=mix(diffuseColor.a,1.0,ge); }\n' });
-  var paintLow = patch(paintMat(), { key: 'pl', head: lowHead, cut: '  if(sdAF(vLoc.xy)<0.0||sdAR(vLoc.xy)<0.0) discard;\n',
+  var paintLow = patch(paintMat(), { key: 'pl', coat: COAT, head: lowHead, cut: '  if(sdAF(vLoc.xy)<0.0||sdAR(vLoc.xy)<0.0) discard;\n',
     color: '  { diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.03,0.012,0.006),ln(dSeam(vLoc.xy),0.0024)*0.92);\n' +
            /* gold pinstripe: a thin line over a thicker one, cut off at an angle at the front */
            '    float yp=vLoc.y-yPin(vLoc.x); float pe=step(-1.99,vLoc.x)*step(vLoc.x+yp*2.2,1.955);\n' +
@@ -1856,7 +1883,7 @@
     var SC = THREE.ShaderChunk;
     /* spaces and line ends in three.js's own code do not count */
     function swap(k, a, b) { var re = new RegExp(a.trim().split(/\s+/).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('\\s+')); if (!re.test(SC[k])) throw new Error('shader part not found: ' + k + ' / ' + a.slice(0, 50)); SC[k] = SC[k].replace(re, function () { return b; }); }
-    SC.envmap_common_pars_fragment += '\n#ifdef STANDARD\n' + GFX_PARS + '\n#endif\n';
+    SC.envmap_common_pars_fragment += '\n#ifdef STANDARD\n#define PROBED\n' + GFX_PARS + '\n#endif\n';
     SC.shadowmap_pars_fragment += '\n#ifdef STANDARD\n' + SUN_SHADOW + '\n#endif\n';
     /* the headlights' shadow: twelve taps instead of one */
     SC.shadowmap_pars_fragment = SC.shadowmap_pars_fragment.replace(/float depth = textureLod\( shadowMap, shadowCoord\.xy, 0\.0 \)\.r;[\s\S]*?shadow = step\( shadowCoord\.z, depth \);\s*#endif/, function () {
@@ -1918,6 +1945,9 @@
       'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
       '#if defined(OPAQUE) && defined(STANDARD)',
       '  { float ind = dot(reflectedLight.indirectDiffuse + reflectedLight.indirectSpecular * 0.7, vec3(0.3333)), all = dot(outgoingLight, vec3(0.3333)); gl_FragColor.a = clamp(ind / max(all, 1e-4), 0.0, 1.0); }',
+      '#endif',
+      '#ifdef STANDARD',
+      '  gl_FragColor.rgb = min(max(vec3(0.0), gl_FragColor.rgb), vec3(400.0));      /* a stray glint too bright for the picture would spread as a black spot */',
       '#endif'].join('\n'));
     /* three.js copies a built-in material's settings when it compiles it: at that moment the shared ones are handed over as they are */
     var clone = THREE.UniformsUtils.clone;
@@ -2761,7 +2791,7 @@
     var ix = ((x + HALF) / 256) | 0, iz = ((z + HALF) / 256) | 0, o = YARD.get(iz * 240 + ix);
     return o ? o[(((z + HALF) % 256) / 2 | 0) * 128 + (((x + HALF) % 256) / 2 | 0)] : 0;
   }
-  var GRASS = (function () {
+  function growGrass() {
     var N = Math.round(132 * Math.sqrt(GFX.q.grass) / 4) * 4, STEP = 0.66 / Math.pow(GFX.q.grass, 0.25), R = N * STEP / 2;
     var pos = [], nor = [], uvs = [];
     for (var b = 0; b < 3; b++) { var a = b * Math.PI / 3 + 0.2, c = Math.cos(a) * 0.5, s = Math.sin(a) * 0.5; [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]].forEach(function (q) { pos.push(c * q[0], q[1] - 0.03, s * q[0]); nor.push(s * 0.5, 1, -c * 0.5); uvs.push(q[0] * 0.5 + 0.5, q[1]); }); }
@@ -2770,7 +2800,7 @@
     var mat = litMaterial(std({ side: THREE.DoubleSide, roughness: 0.75, metalness: 0, envMapIntensity: 0.9 }), { key: 'grass', defines: { FOLIAGE: 1, NO_LAMPS: 1 },
       vhead: 'varying vec2 vGU; varying float vGh; attribute vec2 aU;\n', fhead: 'uniform sampler2D tLeaf; varying vec2 vGU; varying float vGh; float gfxThru = 0.8;\n',
       /* the photographed blades give the shape and the light and dark; the colour is the ground's own, so that tufts sit in their lawn */
-      color: '{ vec4 g = texture2D(tLeaf, vGU); vec2 dx = dFdx(vGU) * 2048.0; g.a *= 1.0 + clamp(0.5 * log2(dot(dx, dx) + 1e-6), 0.0, 5.0) * 0.3; if (g.a < 0.4) discard; float l = dot(g.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = mix(diffuseColor.rgb * l * 6.5, g.rgb * 1.5, 0.28) * (0.45 + 0.65 * vGh) * (1.0 - 0.25 * uWet); }' });
+      color: '{ vec4 g = texture2D(tLeaf, vGU); vec2 dx = dFdx(vGU) * 2048.0; g.a *= 1.0 + clamp(0.5 * log2(dot(dx, dx) + 1e-6), 0.0, 5.0) * 0.3; if (g.a < 0.4) discard; float l = dot(g.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = mix(diffuseColor.rgb * (0.35 + l * 4.6), g.rgb * 1.5, 0.22) * (0.72 + 0.55 * vGh) * (1.0 - 0.25 * uWet); }' });
     var prev = mat.onBeforeCompile;
     mat.onBeforeCompile = function (sh) {
       prev(sh); sh.uniforms.uWind = WIND; sh.uniforms.uTime = LIT.uTime; sh.uniforms.tLeaf = LEAFU;
@@ -2796,9 +2826,9 @@
       if (Math.abs(x) < HALF - 300 && Math.abs(z) < HALF - 300 && codeAt(x, z) === LAND && !yardAt(x, z) && !landAt(LW, x, z) && !inPad(x, z, 1)) {
         var y = terrainH(x, z), q = FL.q, u = urbanAt(x, z), cov = coverAt(x, z), rough = clamp(1 - u / 70, 0, 1), n = vnoiseJS(x * 0.06, z * 0.06), nb = !!YARD.get((((z + HALF) / 256) | 0) * 240 + (((x + HALF) / 256) | 0));
         /* town lawns are mown, with longer tufts along fences and kerbs; out of town it grows */
-        var dens = lerp(0.5, 0.95, rough) * (0.62 + 0.8 * n) * (1 - clamp((cov - 0.13) * 6, 0, 1)) * (q < 1.0 ? 0.3 - rough * 0.25 : 1);
+        var dens = lerp(0.85, 1.0, rough) * (0.62 + 0.8 * n) * (1 - clamp((cov - 0.24) * 8, 0, 1)) * (q < 1.0 ? 0.3 - rough * 0.25 : 1);
         if (nb && y > 0.6 && y < 900 && hash(i, j, 23) < dens) {
-          var edge = q < 2.2 && q > 0.1 ? 1.35 : 1, h = lerp(0.13 + 0.12 * n, 0.22 + 0.42 * n * n, rough) * (0.75 + 0.5 * hash(i, j, 24)) * edge, w = lerp(0.62, 1.0, rough) * (0.8 + 0.5 * hash(i, j, 25)) * (0.75 + h); h *= 1.25;
+          var edge = q < 2.2 && q > 0.1 ? 1.35 : 1, h = lerp(0.13 + 0.12 * n, 0.22 + 0.42 * n * n, rough) * (0.75 + 0.5 * hash(i, j, 24)) * edge, w = lerp(0.95, 1.05, rough) * (0.8 + 0.5 * hash(i, j, 25)) * (0.75 + h); h *= 1.25;
           landColour(x, z, y, 0.1); var dry = clamp(rough * 0.6 + n * 0.5 - 0.25, 0, 0.7);
           c1.setRGB(tc.r * lerp(0.92, 1.3, dry), tc.g * lerp(1.0, 1.12, dry), tc.b * lerp(0.72, 0.78, dry));
           qtmp.setFromEuler(e.set(0, hash(i, j, 26) * 6.283, 0)); mtmp.compose(vtmp.set(x, y - 0.01, z), qtmp, stmp.set(w, h, w)); stmp.set(1, 1, 1);
@@ -2827,7 +2857,8 @@
       },
       reset: function () { cx = null; }
     };
-  })();
+  }
+  var GRASS = growGrass();
   function vnoiseJS(x, z) {
     var i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
     return (hash(i, j, 31) * (1 - u) + hash(i + 1, j, 31) * u) * (1 - v) + (hash(i, j + 1, 31) * (1 - u) + hash(i + 1, j + 1, 31) * u) * v;
@@ -3097,8 +3128,8 @@
       '  diffuseColor.rgb = diffuseColor.rgb * vec3(1.55, 1.46, 1.36) + vec3(0.004, 0.003, 0.002);     /* v15: sun-bleached; it used to look black in the shade */',
       '  diffuseColor.rgb *= mix(1.0, 0.80, patchy * f) * (0.92 + 0.16 * low);',
       '  /* chip seal: the scanned asphalt close by, the stains and repairs of forty years further off */',
-      '  float near1 = detailFade(25.0, 90.0); vec3 a = scanC(0.0, vWP.xz * 0.55, gx * 0.55, gy * 0.55), g = scanC(13.0, vWP.xz * 0.071, gx * 0.071, gy * 0.071), s = scanN(0.0, vWP.xz * 0.55, gx * 0.55, gy * 0.55);',
-      '  float stone = dnoise(vWP.xz * 61.0) * detailFade(2.5, 11.0); diffuseColor.rgb *= mix(vec3(1.0), a * a, near1) * (0.84 + 0.16 * g.g) * (1.0 + (stone - 0.5) * 0.5 * detailFade(2.5, 11.0));',
+      '  float near1 = detailFade(25.0, 90.0); mat2 rt = mat2(0.342, -0.266, 0.266, 0.342); float tw = smoothstep(0.42, 0.58, dnoise(vWP.xz * 0.43 + 9.0)); vec3 a = mix(scanC(0.0, vWP.xz * 0.55, gx * 0.55, gy * 0.55), scanC(0.0, rt * vWP.xz, rt * gx, rt * gy), tw), g = scanC(13.0, vWP.xz * 0.071, gx * 0.071, gy * 0.071), s = scanN(0.0, vWP.xz * 0.55, gx * 0.55, gy * 0.55);',
+      '  float pw = max(length(gx), length(gy)), sk = 1.0 - smoothstep(0.003, 0.010, pw), stone = dnoise(vWP.xz * 61.0); diffuseColor.rgb *= mix(vec3(1.0), a * a, near1) * (0.84 + 0.16 * g.g) * (1.0 + (stone - 0.5) * 0.5 * sk);',
       '  slA = s.xy * mix(0.5, 1.1, near1) * f; rr = mix(0.9, clamp(s.z + 0.2, 0.6, 1.0), near1);',
       '  /* cracks, some of them run with tar */',
       '  float ridge = abs(dnoise(vWP.xz * 0.9 + dnoise(vWP.xz * 3.0) * 0.4) - 0.5), where = smoothstep(0.60, 0.78, dnoise(vWP.xz * 0.21 + 5.0)) * f, crack = (1.0 - smoothstep(0.0, 0.010, ridge)) * where, tar = (1.0 - smoothstep(0.022, 0.030, ridge)) * where * step(0.55, dnoise(vWP.xz * 0.05 + 40.0));',
@@ -3115,8 +3146,7 @@
     color: '{ float g = dnoise(vWP.xz * 5.0) * 0.6 + dnoise(vWP.xz * 21.0) * 0.4; vec2 gx = dFdx(vWP.xz) * 0.55, gy = dFdy(vWP.xz) * 0.55; vec3 a = scanC(0.0, vWP.xz * 0.55, gx, gy); diffuseColor.a *= mix(1.0, clamp((0.55 + 0.75 * g) * (0.35 + 0.65 * a.g), 0.0, 1.3), detailFade(15.0, 90.0)); diffuseColor.rgb *= 1.0 - 0.35 * uWet; }', rough: 'roughnessFactor = mix(0.8, 0.35, uWet);' });
   var markMat = litMaterial(std({ color: C('#ece9dd'), roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, alphaTest: 0.01 }), { key: 'mark',
     color: '{ vec2 gx = dFdx(vWP.xz) * 0.55, gy = dFdy(vWP.xz) * 0.55; vec3 a = scanC(0.0, vWP.xz * 0.55, gx, gy), g = scanC(13.0, vWP.xz * 0.3, gx * 0.55, gy * 0.55); float worn = smoothstep(0.62, 1.05, g.g * 0.75 + a.g * 0.3); diffuseColor.rgb *= mix(0.55, 0.92, worn) * mix(1.0, a.g, 0.6); diffuseColor.rgb *= 1.0 - 0.25 * uWet; }', rough: 'roughnessFactor = mix(0.62, 0.25, uWet);' });
-  var waterU = { uTime: LIT.uTime, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uZen: SKYC.uZen, uHor: SKYC.uHor,
-    uFogC: { value: new THREE.Color() }, uFogN: { value: 900 }, uFogF: { value: 17000 }, uCloud: { value: 0.1 }, uNight: LIT.uNight, uWind: { value: 0.3 } };
+  var waterU = { uTime: LIT.uTime, uWind: { value: 0.3 }, uRainW: { value: 0 } };
   /* v14: the sea is a disc of rings that grow with distance. As two triangles 80 km across, its depth near the camera was too
      coarse and the water could show in front of a low road beside it. */
   var seaGeo = (function () {
@@ -3125,35 +3155,35 @@
     for (k = 0; k < R.length; k++) for (j = 0; j < n; j++) P.push(Math.cos(j / n * 6.283185307) * R[k], Math.sin(j / n * 6.283185307) * R[k], 0);
     for (j = 0; j < n; j++) I.push(0, 1 + j, 1 + (j + 1) % n);
     for (k = 1; k < R.length; k++) for (j = 0; j < n; j++) { var a = 1 + (k - 1) * n + j, b = 1 + (k - 1) * n + (j + 1) % n; I.push(a, a + n, b, b, a + n, b + n); }
-    var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); return g;
+    var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(P.map(function (v, q) { return q % 3 === 2 ? 1 : 0; }), 3)); g.setIndex(I); return g;
   })();
-  var water = new THREE.Mesh(seaGeo, new THREE.ShaderMaterial({
-    uniforms: waterU,
-    vertexShader: 'varying vec3 vP; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: [
-      'uniform float uTime; uniform vec3 uSun; uniform vec3 uSunCol; uniform vec3 uZen; uniform vec3 uHor; uniform vec3 uFogC; uniform float uFogN; uniform float uFogF; uniform float uCloud; uniform float uNight; uniform float uWind;',
-      'varying vec3 vP;', NOISE_GLSL,
-      'vec2 wav(vec2 p, float t){ float e = 0.15; float a = vnoise(p + vec2(t * 0.6, t * 0.3)), b = vnoise(p * 2.3 - vec2(t * 0.4, t * 0.9));',
-      '  float ax = vnoise(p + vec2(e, 0.0) + vec2(t * 0.6, t * 0.3)), az = vnoise(p + vec2(0.0, e) + vec2(t * 0.6, t * 0.3));',
-      '  float bx = vnoise((p + vec2(e, 0.0)) * 2.3 - vec2(t * 0.4, t * 0.9)), bz = vnoise((p + vec2(0.0, e)) * 2.3 - vec2(t * 0.4, t * 0.9));',
-      '  return vec2(ax - a + (bx - b) * 0.5, az - a + (bz - b) * 0.5) / e; }',
-      'void main(){',
-      '  vec3 v = cameraPosition - vP; float dist = length(v); v /= dist;',
-      '  float amp = (0.06 + 0.12 * uWind) / (1.0 + dist * 0.004);',
-      '  vec2 g = wav(vP.xz * 0.35, uTime) * amp + wav(vP.xz * 0.05, uTime * 0.3) * amp * 0.6;',
-      '  vec3 n = normalize(vec3(-g.x, 1.0, -g.y));',
-      '  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);',
-      '  vec3 r = reflect(-v, n); r.y = abs(r.y);',
-      '  vec3 sky = mix(uHor, uZen, pow(clamp(r.y, 0.0, 1.0), 0.45));',
-      '  float sd = max(dot(r, uSun), 0.0);',
-      '  vec3 spec = uSunCol * (pow(sd, 700.0) * 30.0 + pow(sd, 60.0) * 0.6) * (1.0 - uCloud * 0.85) * step(0.0, uSun.y);',
-      '  vec3 deep = vec3(0.012, 0.035, 0.045) * (0.3 + 0.7 * (1.0 - uNight));',
-      '  vec3 col = mix(deep + uHor * 0.05, sky, fres) + spec;',
-      '  float fg = smoothstep(uFogN, uFogF, dist); col = mix(col, uFogC, fg);',
-      '  gl_FragColor = linearToOutputTexel(vec4(col, 1.0));',
-      '}'
-    ].join('\n')
-  }));
+  /* v18: the sea is lit like everything else. Sixteen trains of waves give each point its slope; those too fine to see from here
+     blur the reflection instead, which is what makes the long glitter under a low sun. The bottom shows near the shore, where the
+     map of heights from above (tTop) says how deep it is, and the swash breaks there. */
+  var waterMat = litMaterial(std({ color: 0xffffff, roughness: 0.1, metalness: 0 }), {
+    key: 'water', defines: { USE_SSR: 1, WATER: 1 }, uniforms: waterU,
+    fhead: [
+      'uniform float uTime; uniform float uWind; uniform float uRainW; float rgW = 0.1, foamW = 0.0; vec2 slW = vec2(0.0);',
+      'vec3 seaSlope(vec2 p, float px){ vec2 s = vec2(0.0); float lost = 0.0, amp = 0.030 + 0.075 * uWind, L = 23.0; p += 2.6 * vec2(dnoise(p * 0.031), dnoise(p * 0.031 + 7.7));',
+      '  for (int i = 0; i < 16; i++) { float fi = float(i), a = 0.7 + 1.9 * (fract(fi * 0.618034 + 0.31) - 0.5) * (1.0 + fi * 0.05), k = 6.2831853 / L, w = sqrt(9.81 * k); vec2 d = vec2(cos(a), sin(a)); float ph = dot(d, p) * k - w * uTime + fi * 2.4, vis = 1.0 - smoothstep(0.16, 0.5, px / L), e = amp * (i < 3 ? 0.45 : 1.0);',
+      '    s += d * (cos(ph) + 0.35 * cos(2.0 * ph + 0.6)) * e * vis; lost += e * e * 0.56 * (1.0 - vis * vis); L *= 0.735; p += d * cos(ph) * L * 0.10; }',
+      '  return vec3(s, lost); }',
+      ''].join('\n'),
+    color: [
+      '{ vec2 P = vWP.xz; float px = max(length(dFdx(P)), length(dFdy(P))) * 0.7, dist = length(vWP - cameraPosition), gust = smoothstep(0.25, 0.75, dfbm(P * 0.006 + uTime * 0.01));',
+      '  vec3 w = seaSlope(P, px); slW = w.xy * (0.55 + 0.75 * gust); if (uRainW > 0.05 && dist < 40.0) slW += rings(P * 0.8, uTime) * 0.16 * uRainW * (1.0 - smoothstep(15.0, 40.0, dist));',
+      '  float mss = (w.z + 0.0012) * (0.3 + 1.0 * gust) + 0.012 * uRainW; rgW = clamp(pow(2.0 * mss, 0.25), 0.07, 0.42);',
+      '  float deep = 6.0; vec2 tc = (P - uTop.xy) * uTop.z; float ed = max(abs(tc.x), abs(tc.y)); if (uTop.w > 0.5 && ed < 0.49) { float h = textureLod(tTop, tc + 0.5, 0.0).r, h2 = 0.25 * (textureLod(tTop, tc + 0.5 + vec2(0.006, 0.002), 0.0).r + textureLod(tTop, tc + 0.5 - vec2(0.006, 0.002), 0.0).r + textureLod(tTop, tc + 0.5 + vec2(-0.002, 0.006), 0.0).r + textureLod(tTop, tc + 0.5 + vec2(0.002, -0.006), 0.0).r); deep = mix(clamp(-min(h, h2 * 0.6 + h * 0.4), 0.0, 6.0), 6.0, smoothstep(0.4, 0.49, ed)); }',
+      '  vec3 body = mix(vec3(0.10, 0.095, 0.060), vec3(0.018, 0.052, 0.055), 1.0 - exp(-deep * 1.1));',
+      '  float n1 = dfbm(P * 0.9 + vec2(uTime * 0.12, 0.0)), n2 = dnoise(P * 5.0 + w.xy * 6.0), swash = 0.35 + 0.22 * sin(uTime * 0.55 + dnoise(P * 0.08) * 9.0);',
+      '  foamW = (1.0 - smoothstep(swash * 0.4, swash, deep)) * smoothstep(0.35, 0.62, n1 * 0.7 + n2 * 0.4); foamW = max(foamW, smoothstep(0.66 - 0.10 * uWind, 0.82, dfbm(P * 0.35 + slW * 3.0 - uTime * 0.08)) * smoothstep(0.55, 1.0, uWind) * 0.7 * smoothstep(0.35, 0.6, n2) * (1.0 - smoothstep(60.0, 300.0, dist)));',
+      '  diffuseColor.rgb = mix(body, vec3(0.72, 0.76, 0.76), foamW * 0.8); }'
+    ].join('\n'),
+    rough: 'roughnessFactor = mix(rgW, 0.7, foamW);',
+    normal: 'normal = lean(normal, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), -slW);',
+    spec: 'material.specularColor = vec3(0.021); material.specularColorBlended = vec3(0.021);'
+  });
+  var water = new THREE.Mesh(seaGeo, waterMat); noProbe(water); water.receiveShadow = true;
   water.rotation.x = -Math.PI / 2; water.position.y = 0; scene.add(water);
 
   /* ==========================================================
@@ -3360,22 +3390,28 @@
   /* ---------- street lamp posts (instanced) and their night glow ---------- */
   var lampGeo = (function () {
     var parts = [], m = new THREE.Matrix4();
-    var pole = new THREE.CylinderGeometry(0.07, 0.11, 7.6, 6); pole.translate(0, 3.8, 0); parts.push(pole);
-    var arm = new THREE.BoxGeometry(1.7, 0.08, 0.08); arm.translate(0.8, 7.5, 0); parts.push(arm);
-    var head = new THREE.BoxGeometry(0.7, 0.16, 0.32); head.translate(1.55, 7.42, 0); parts.push(head);
+    /* galvanised steel: a flanged foot with a door, a tapered pole that bends over into its arm, and a long head with a glass bowl */
+    var foot = new THREE.CylinderGeometry(0.135, 0.15, 0.9, 12); foot.translate(0, 0.45, 0); parts.push(foot);
+    var pole = new THREE.CylinderGeometry(0.062, 0.105, 6.3, 12); pole.translate(0, 3.95, 0); parts.push(pole);
+    var arm = new THREE.TubeGeometry(new THREE.CubicBezierCurve3(new THREE.Vector3(0, 7.05, 0), new THREE.Vector3(0.02, 7.5, 0), new THREE.Vector3(0.35, 7.55, 0), new THREE.Vector3(1.3, 7.47, 0)), 10, 0.045, 8); parts.push(arm);
+    var head = new THREE.SphereGeometry(1, 14, 8, 0, 6.2832, 0, 1.75); head.scale(0.42, 0.13, 0.17); head.translate(1.55, 7.42, 0); parts.push(head);
+    var bowl = new THREE.SphereGeometry(1, 12, 5, 0, 6.2832, 1.6, 1.5); bowl.scale(0.27, 0.10, 0.125); bowl.translate(1.62, 7.405, 0); parts.push(bowl);
     return mergeGeos(parts);
   })();
-  var lampMat = litMaterial(std({ color: C('#7a7d7f'), roughness: 0.45, metalness: 0.7 }), { key: 'lamp' });
+  var lampMat = litMaterial(std({ color: C('#7a7d7f'), roughness: 0.45, metalness: 0.7 }), { key: 'lamp', vhead: 'varying vec3 vLp;\n', vmain: 'vLp = position;', fhead: 'varying vec3 vLp; float bowlK = 0.0;\n',
+    color: '{ bowlK = step(vLp.y, 7.395) * step(1.3, vLp.x); float st = dnoise(vec2(atan(vLp.z, vLp.x) * 3.0 + vWP.x, vLp.y * 0.7)) * 0.7 + dnoise(vec2(vLp.y * 9.0, atan(vLp.z, vLp.x) * 5.0)) * 0.3; diffuseColor.rgb *= 0.72 + 0.5 * st; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.14, 0.05), smoothstep(0.62, 0.8, st) * smoothstep(1.6, 0.1, vLp.y) * 0.7); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.74, 0.68), bowlK); }',
+    rough: 'roughnessFactor = mix(roughnessFactor, 0.12, bowlK); metalnessFactor *= 1.0 - bowlK;', pre: 'gl_FragColor.rgb += vec3(1.0, 0.62, 0.27) * 9.0 * bowlK * uNight;' });
   /* power poles: a timber pole, cross-arm and insulators, with three sagging wires to the next pole */
   var poleGeo = (function () {
     var cTimber = C('#5c4a3a'), cIns = C('#b9bcb4'), cArm = C('#4a3c30');
-    var parts = [paint(new THREE.CylinderGeometry(0.11, 0.15, 10, 7).translate(0, 5, 0), cTimber),
+    var parts = [paint(new THREE.CylinderGeometry(0.105, 0.155, 10, 12).translate(0, 5, 0), cTimber),
                  paint(new THREE.BoxGeometry(0.1, 0.12, 2.4).translate(0, 9.4, 0), cArm)];
-    [-1.05, 0, 1.05].forEach(function (z) { parts.push(paint(new THREE.CylinderGeometry(0.05, 0.06, 0.18, 6).translate(0, 9.55, z), cIns)); });
-    parts.push(paint(new THREE.CylinderGeometry(0.18, 0.18, 0.6, 8).translate(0.25, 7.4, 0), C('#6f7270')));
+    [-1.05, 0, 1.05].forEach(function (z) { parts.push(paint(new THREE.LatheGeometry([[0, 0.2], [0.03, 0.19], [0.034, 0.15], [0.058, 0.13], [0.06, 0.1], [0.036, 0.085], [0.066, 0.06], [0.068, 0.03], [0.02, 0.02], [0.018, -0.06]].reverse().map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 10).translate(0, 9.47, z), cIns)); });
+    parts.push(paint(new THREE.CylinderGeometry(0.2, 0.2, 0.72, 16).translate(0.33, 7.4, 0), C('#6f7270')), paint(new THREE.CylinderGeometry(0.215, 0.215, 0.05, 16).translate(0.33, 7.78, 0), C('#6f7270')), paint(new THREE.BoxGeometry(0.05, 0.9, 0.06).translate(0.14, 9.0, 0.5).rotateX(0), cArm), paint(new THREE.CylinderGeometry(0.022, 0.022, 2.2, 6).translate(0.15, 1.1, 0.05), C('#6f7270')));
     return mergeGeos(parts);
   })();
-  var poleMat = litMaterial(std({ vertexColors: true, roughness: 0.85, metalness: 0 }), { key: 'pole' });
+  var poleMat = litMaterial(std({ vertexColors: true, roughness: 0.85, metalness: 0 }), { key: 'pole', vhead: 'varying vec3 vLp;\n', vmain: 'vLp = position;', fhead: 'varying vec3 vLp;\n',
+    color: '{ float an = atan(vLp.z, vLp.x), wood = step(length(vLp.xz), 0.17), g = dnoise(vec2(an * 7.0 + vWP.x * 3.0, vLp.y * 0.9)) * 0.55 + dnoise(vec2(an * 22.0, vLp.y * 2.3)) * 0.45, crackW = smoothstep(0.30, 0.18, g); diffuseColor.rgb *= mix(1.0, (0.62 + 0.75 * g) * (1.0 - 0.6 * crackW), wood); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.18, 0.165) * (0.6 + 0.8 * g), 0.45 * wood); diffuseColor.rgb *= 1.0 - 0.3 * uWet; }' });
   var wireMat = new THREE.LineBasicMaterial({ color: C('#1c1c1b') });
   function buildPoles(group, poles) {
     var p0 = poles[0], im = new THREE.InstancedMesh(shareGeo(poleGeo, p0[0], p0[1], p0[2], 400), poleMat, poles.length);
@@ -3470,7 +3506,7 @@
   })();
   var shopSignMat = litMaterial(std({ map: shopSignTex, roughness: 0.55, metalness: 0 }), { key: 'sign', fhead: 'uniform float uTime;\n',
     color: 'diffuseColor.rgb *= 0.86 + 0.2 * dfbm(vWP.xy * 1.7 + vWP.z);',
-    post: '{ float sid = dh1(floor(vWP.xz / 7.0)), buzz = sid > 0.8 ? step(0.25, dh1(vec2(floor(uTime * 11.0), floor(sid * 90.0)))) : 1.0; gl_FragColor.rgb += diffuseColor.rgb * uNight * step(0.3, sid) * buzz * 1.05; }' });
+    pre: '{ float sid = dh1(floor(vWP.xz / 7.0)), buzz = sid > 0.8 ? step(0.25, dh1(vec2(floor(uTime * 11.0), floor(sid * 90.0)))) : 1.0; gl_FragColor.rgb += diffuseColor.rgb * uNight * step(0.3, sid) * buzz * 1.05; }' });
   /* neon: an eye, a moon, a hand, a key, a fish, a spiral, a cup, a clock with no hands */
   var shopNeonTex = picture(1024, 512, function (g) {
     var COL = ['#ff5a2a', '#ffd36a', '#ff4f7a', '#5affc0', '#57b8ff', '#ff8a2a', '#ff5a5a', '#c08bff'];
@@ -4702,7 +4738,7 @@
       /* handles */
       var hs = T.doors === 4 ? [xB - 0.2, xC + 0.25] : [xB + 0.12];
       if (T.tail === 'ute' || T.tail === 'van') hs = [xB - 0.2];
-      if (!T.bus) hs.forEach(function (hx) { addGeo(new THREE.BoxGeometry(0.15, 0.022, 0.018), K.chrome, at(hx, T.belt - 0.08, sd * (hwAt(hx) * BUL[9] + 0.004))); });
+      if (!T.bus) hs.forEach(function (hx) { addGeo(new THREE.BoxGeometry(0.15, 0.022, 0.018), K.chrome, at(hx, T.belt - 0.08, sd * (hwAt(hx) * 0.978 + 0.004))); });
       /* drip rail along the roof edge (70s) */
       if (chromeEra && !T.bus && !coarse) {
         for (var q = 0; q < 14; q++) {
@@ -4819,6 +4855,34 @@
      ========================================================== */
   var sigma = buildSigma();
   var carG = sigma.group; carG.rotation.order = 'YZX'; scene.add(carG);
+  /* v18: the Sigma is some three hundred separate parts. Those that never move on their own are joined into one mesh for each
+     material, so that the shadow maps and the picture draw a few dozen things instead. */
+  sigma.wheels.forEach(function (w) { w.userData.moves = true; }); if (sigma.sw) sigma.sw.userData.moves = true;
+  (function weld() {
+    var by = new Map(), gone = [], m4 = new THREE.Matrix4(), v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    carG.updateMatrixWorld(true); var inv = new THREE.Matrix4().copy(carG.matrixWorld).invert();
+    (function walk(o) {
+      if (o !== carG && o.userData.moves) return;
+      if (o.isMesh && !o.isInstancedMesh && !Array.isArray(o.material) && o.visible && o.onBeforeRender === THREE.Object3D.prototype.onBeforeRender) {
+        var g = o.geometry, k = o.material.uuid + '|' + o.castShadow + '|' + o.renderOrder + '|' + o.layers.mask + '|' + !!g.attributes.uv; if (!by.has(k)) by.set(k, []); by.get(k).push(o);
+      }
+      o.children.forEach(walk);
+    })(carG);
+    by.forEach(function (L) {
+      if (L.length < 2) return; var P = [], N = [], U = [], hasU = !!L[0].geometry.attributes.uv, needLocal = L.some(function (o) { m4.multiplyMatrices(inv, o.matrixWorld); return !o.matrixWorld.equals(carG.matrixWorld); });
+      /* materials that draw by position on the body (cut lines, pinstripes) only join if they already lie in the car's own frame */
+      if (needLocal && L[0].material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && !L[0].material.userData.free) return;
+      L.forEach(function (o) {
+        m4.multiplyMatrices(inv, o.matrixWorld); nm.getNormalMatrix(m4); var g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry, p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv, flip = m4.determinant() < 0, c = p.count;
+        for (var i = 0; i < c; i++) { var q = flip ? i - i % 3 + [0, 2, 1][i % 3] : i; v.fromBufferAttribute(p, q).applyMatrix4(m4); P.push(v.x, v.y, v.z); v.fromBufferAttribute(n, q).applyMatrix3(nm).normalize(); N.push(v.x, v.y, v.z); if (hasU) U.push(u.getX(q), u.getY(q)); }
+        gone.push(o);
+      });
+      var G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); G.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); if (hasU) G.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      var M = new THREE.Mesh(G, L[0].material); M.castShadow = L[0].castShadow; M.receiveShadow = L[0].receiveShadow; M.renderOrder = L[0].renderOrder; M.layers.mask = L[0].layers.mask; carG.add(M);
+    });
+    gone.forEach(function (o) { if (o.children.length) { var h = new THREE.Group(); h.position.copy(o.position); h.quaternion.copy(o.quaternion); h.scale.copy(o.scale); while (o.children.length) h.add(o.children[0]); o.parent.add(h); } o.parent.remove(o); });
+    sigma.welded = gone.length;
+  })();
   carG.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); noProbe(carG);
   sigma.wheels.forEach(function (w) { w.rotation.order = 'YZX'; });
   var WB = sigma.axF - sigma.axR;
@@ -5227,9 +5291,9 @@
   var PAL70 = ['#c9a227', '#6b7f3a', '#c4561d', '#5a3a24', '#e8dcb8', '#7fa7c9', '#eeeae0', '#d4a81c', '#6e1f24', '#2f4d36', '#a32b23', '#c2ad86', '#2f6e6a', '#4d3a5c', '#9cb43c', '#3c4f7a', '#b98a5a', '#d9d2c0', '#7a2f1c', '#e07a2a'].map(C);
   var PAL80 = ['#b9bcbe', '#7d1d22', '#1f2c44', '#eeeeea', '#3a3d40', '#8a6a4a', '#4a5a3a', '#c8bfa8', '#9aa6b2', '#5c1f2a', '#24412e', '#d8d4cc'].map(C);
   /* v12: the vehicle types and their bodies are built in d0_models.js (buildTrafficModel) */
-  var carMat = litMaterial(std({ vertexColors: true, roughness: 0.4, metalness: 0.1, envMapIntensity: 1.1, side: THREE.DoubleSide }), {
-    key: 'eracar', vhead: 'attribute float glow; attribute float aPaint; attribute vec2 aRM; varying float vGlow; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM;',
-    fhead: 'varying float vGlow; varying vec2 vRM;\n',
+  var carMat = litMaterial(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.1, envMapIntensity: 1, side: THREE.DoubleSide }), {
+    key: 'eracar', vhead: 'attribute float glow; attribute float aPaint; attribute vec2 aRM; varying float vGlow; varying float vCoat; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM; vCoat = aPaint;',
+    fhead: 'varying float vGlow; varying float vCoat; varying vec2 vRM;\n', spec: 'material.clearcoat *= vCoat;',
     color: 'diffuseColor.rgb *= 1.0 - 0.1 * uWet; if (!gl_FrontFacing) diffuseColor.rgb *= 0.12;',
     rough: 'roughnessFactor = vRM.x; metalnessFactor = vRM.y;',
     pre: 'gl_FragColor.rgb += (vGlow > 0.5 && vGlow < 1.5 ? vec3(1.0, 0.9, 0.7) * 3.0 : vGlow > 1.5 && vGlow < 2.5 ? vec3(1.6, 0.05, 0.03) : vGlow > 2.5 ? vec3(1.2, 0.6, 0.05) * 0.8 : vec3(0.0)) * uNight;'
@@ -5246,7 +5310,7 @@
   })();
   var TRAFFIC = 140, others = [], typeMeshes = [], typeW = [];
   /* glass: tinted, a little see-through, and glossy enough to pick up the sky */
-  var carGlassMat = litMaterial(std({ color: C('#2a3a42'), roughness: 0.04, metalness: 0.3, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.6 }), { key: 'carglass' });
+  var carGlassMat = litMaterial(new THREE.MeshPhysicalMaterial({ color: C('#1c272c'), roughness: 0.03, metalness: 0, ior: 1.75, transparent: true, opacity: 0.45, depthWrite: false, premultipliedAlpha: true, side: THREE.DoubleSide, envMapIntensity: 1 }), { key: 'carglass', glass: true });
   TYPES.forEach(function (T, ti) {
     /* two levels of detail: the full body near the camera, a lighter one further off */
     var geoF = buildTrafficModel(T, true), geo = buildTrafficModel(T, false);
@@ -6001,7 +6065,7 @@
       '  float low = textureLod(tNo, vec3((p.xz + w.xz) * 0.000062, 0.31), 0.0).r, b = textureLod(tNo, (p + w) * vec3(0.00021, 0.00034, 0.00021), 0.0).r;',
       /* flat underneath, piled up on top; heavier weather fills the whole layer */
       '  float top = mix(0.35 + 1.3 * clamp((low - 0.4) * 2.4, 0.0, 1.0), 1.0, uDark), g = smoothstep(0.0, 0.09, h) * smoothstep(top, top * 0.35, h);',
-      '  float th = mix(0.735, 0.30, pow(uCloud, 0.8)) - (low - 0.5) * 0.75 * (1.0 - 0.6 * uDark), d = clamp((b * (0.55 + 0.45 * g) + 0.10 * g - th) * 5.0, 0.0, 1.0) * g; if (!fine || d <= 0.0) return d;',
+      '  float th = mix(0.735, 0.30, pow(uCloud, 0.8)) - (low - 0.5) * 1.25 * (1.0 - 0.6 * uDark), d = clamp((b * (0.55 + 0.45 * g) + 0.10 * g - th) * 5.0, 0.0, 1.0) * g; if (!fine || d <= 0.0) return d;',
       '  float e = textureLod(tNo, (p + w * 1.3) * 0.00155, 0.0).g; return clamp(d - (1.0 - d) * (1.0 - e) * 0.62, 0.0, 1.0); }',
       'void main(){',
       '  vec2 q = (vUv - 0.5) * 2.04; float r2 = dot(q, q); if (r2 > 1.06) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; } vec3 d = vec3(2.0 * q.x, 1.0 - r2, 2.0 * q.y) / (1.0 + r2); if (d.y < 0.012) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }',
@@ -6088,7 +6152,7 @@
       /* high ice, drawn out by the wind */
       '    float wisp = smoothstep(0.50, 0.9, fbm(uv * vec2(0.7, 2.6) + 19.0 + 0.5 * fbm(uv * 1.7))) * 0.34 * (1.0 - uCloud) * smoothstep(0.04, 0.3, y);',
       '    vec3 lit = (uSunCol * 1.05 + uHor * 0.25) * (1.0 - 0.85 * uNight); col = mix(col, mix(col, lit, 0.75), wisp);',
-      '    vec2 cu = d.xz / (1.0 + y) / 2.04 + 0.5; vec4 c = mix(textureLod(tCA, cu, 0.0), textureLod(tCB, cu, 0.0), uCMix); col = col * c.a + c.rgb;',
+      '    vec2 cu = d.xz / (1.0 + y) / 2.04 + 0.5; vec2 ce = vec2(0.9, 0.4) / vec2(textureSize(tCA, 0)); vec4 c = vec4(0.0); for (int i = 0; i < 4; i++) { ce = vec2(-ce.y, ce.x); c += 0.25 * mix(textureLod(tCA, cu + ce, 0.0), textureLod(tCB, cu + ce, 0.0), uCMix); } col = col * c.a + c.rgb;',
       '  }',
       '  gl_FragColor = linearToOutputTexel(vec4(col, 1.0));',
       '}'
@@ -6201,8 +6265,7 @@
     var bo = sunUp > 0 ? ki * Math.max(sdir.y, 0) * 0.16 : 0; GU.uBounce.value.set([kc.r * bo, kc.g * bo * 0.92, kc.b * bo * 0.8, 0]);
     /* how much the air scatters: a little always, more at the ends of the day, a lot in fog and rain */
     var thick = sstep(3500, 300, W.ff); AIR.sun = (0.0013 * low + 0.0003 + 0.005 * thick) * (1 - 0.5 * W.cloud) * (ki > 0.02 ? 1 : 0); AIR.lamp = (0.00011 + 0.0013 * thick + 0.0003 * W.rain) * LIT.uNight.value;
-    waterU.uSun.value.copy(sdir); waterU.uSunCol.value.copy(sunc).multiplyScalar(sunUp); waterU.uZen.value.copy(zen); waterU.uHor.value.copy(hor);
-    waterU.uFogN.value = 1e8; waterU.uFogF.value = 1e9; waterU.uCloud.value = W.cloud; waterU.uWind.value = W.wind;
+    waterU.uWind.value = W.wind; waterU.uRainW.value = W.rain;
     /* the sky now lights the scene through the environment map, so the hemisphere fill is lighter */
     hemi.intensity *= scene.environment ? 0.55 : 1; hemi.intensity += 0.2 * sstep(0.3, 0.05, Math.abs(e - 0.05)); hemi.intensity *= Math.PI;
     stepClouds(); updateEnv(dt);
@@ -6217,21 +6280,43 @@
   }
 
   /* ---------- rain and snow that follow the camera ---------- */
-  var PBOX = 70, precip = new THREE.Group(); scene.add(precip);
+  var PBOX = 46, precip = new THREE.Group(); scene.add(precip);
+  /* v18: drops as long as they fall while the shutter is open, seen from a moving camera, lit by the sky, the street lamps and the
+     headlights. They stop at whatever is overhead (the map of heights), and each one that lands throws up a small splash. */
+  var rainU = { uCam: { value: new THREE.Vector3() }, uVel: { value: new THREE.Vector3() }, uTime: LIT.uTime, uAmt: { value: 0 }, uWind: WIND, uNight: LIT.uNight, uSky: { value: new THREE.Color() }, uCarI: { value: new THREE.Matrix4() }, uPxR: { value: new THREE.Vector2() },
+    uLampP: GU.uLampP, uLampC: GU.uLampC, uLampN: GU.uLampN, tTop: GU.tTop, uTop: GU.uTop, uHeadP: { value: new THREE.Vector4() }, uHeadD: { value: new THREE.Vector3(1, 0, 0) } };
+  var RAIN_GLSL = [
+    'uniform vec3 uCam; uniform vec3 uVel; uniform float uTime; uniform float uAmt; uniform float uWind; uniform vec3 uSky; uniform mat4 uCarI; uniform vec2 uPxR; uniform vec4 uLampP[' + NL + ']; uniform vec4 uLampC[' + NL + ']; uniform vec4 uLampN; uniform highp sampler2D tTop; uniform vec4 uTop; uniform vec4 uHeadP; uniform vec3 uHeadD; varying vec3 vL; varying float vA;',
+    'float topAt(vec2 p){ vec2 c = (p - uTop.xy) * uTop.z; return uTop.w > 0.5 && max(abs(c.x), abs(c.y)) < 0.49 ? textureLod(tTop, c + 0.5, 0.0).r : -1000.0; }',
+    'vec3 lightAt(vec3 P){ vec3 v = normalize(P - cameraPosition), s = uSky; for (int i = 0; i < ' + NL + '; i++) { if (float(i) >= uLampN.x) break; vec3 l = uLampP[i].xyz - P; float d2 = dot(l, l) + 0.6; if (d2 > 900.0) continue; vec3 ld = l * inversesqrt(d2); s += uLampC[i].rgb * uLampP[i].w / d2 * (0.03 + 0.22 * pow(max(dot(v, ld), 0.0), 6.0)) * mix(smoothstep(0.0, 0.5, ld.y), 1.0, uLampC[i].w); }',
+    '  vec3 h = P - uHeadP.xyz; float hd = dot(h, h) + 1.0; s += vec3(1.0, 0.88, 0.66) * uHeadP.w / hd * smoothstep(0.86, 0.97, dot(normalize(h), uHeadD)) * 0.05; return s; }'
+  ].join('\n') + '\n';
   var rainMat = new THREE.ShaderMaterial({
-    uniforms: { uCam: { value: new THREE.Vector3() }, uTime: LIT.uTime, uAmt: { value: 0 }, uWind: WIND, uNight: LIT.uNight },
-    vertexShader: [
-      'attribute float aEnd; uniform vec3 uCam; uniform float uTime; uniform float uAmt; uniform float uWind; varying float vA;',
-      'void main(){',
-      '  vec3 p = position; p.y -= uTime * 24.0; p.x += uTime * 3.0 * uWind;',
-      '  p = mod(p - uCam + ' + PBOX / 2 + '.0, ' + PBOX + '.0) + uCam - ' + PBOX / 2 + '.0;',
-      '  p += vec3(-0.08 * uWind, 0.9, 0.0) * aEnd;',
-      '  vA = uAmt * step(fract(position.x * 7.13 + position.z * 3.7), uAmt);',
-      '  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);',
-      '}'
+    uniforms: rainU,
+    vertexShader: 'attribute vec2 aEnd;\n' + RAIN_GLSL + [
+      'void main(){ float B = ' + PBOX + '.0, sp = 0.8 + 0.4 * fract(position.x * 3.71); vec3 fall = vec3(2.6 * uWind, -9.5 * sp, 0.9 * uWind);',
+      '  vec3 p = mod(position + fall * uTime * 1.0 - uCam + B * 0.5, B) + uCam - B * 0.5, rel = (fall - uVel) * 0.021;',
+      '  vec3 v = p - cameraPosition; float d = length(v); vec3 side = normalize(cross(rel, v)); float w = max(0.0011, d * uPxR.x * 0.55);',
+      '  vec3 c = (uCarI * vec4(p, 1.0)).xyz; float hide = step(topAt(p.xz), p.y) * step(fract(position.x * 7.13 + position.z * 3.7), uAmt) * (1.0 - step(abs(c.x), 2.2) * step(c.y, 1.4) * step(abs(c.z), 0.85));',
+      '  vA = aEnd.x; vL = lightAt(p) * hide * min(1.0, 0.0011 / w * 2.6) * smoothstep(0.25, 1.2, d) * (1.0 - smoothstep(B * 0.36, B * 0.5, d)); p += rel * (aEnd.y - 0.5) + side * w * aEnd.x; gl_Position = hide > 0.5 ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }'
     ].join('\n'),
-    fragmentShader: 'varying float vA; uniform float uNight; void main(){ gl_FragColor = linearToOutputTexel(vec4(vec3(0.55, 0.6, 0.66) * (1.0 - 0.7 * uNight), vA * 0.35)); }',
-    transparent: true, depthWrite: false
+    fragmentShader: 'varying vec3 vL; varying float vA; void main(){ float a = 1.0 - vA * vA; gl_FragColor = vec4(vL * a, 0.16 * a * min(1.0, dot(vL, vec3(1.0)))); }',
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
+  });
+  var splashMat = new THREE.ShaderMaterial({
+    uniforms: rainU,
+    vertexShader: 'attribute vec2 aEnd; varying vec2 vQ; varying float vT; varying float vS;\n' + RAIN_GLSL + [
+      'void main(){ float B = 22.0, h = fract(position.y * 91.7), rate = 2.6 + h, ph = uTime * rate + h * 17.0, k = floor(ph), t = fract(ph); vec2 o = position.xz * B / ' + PBOX + '.0 + fract(vec2(k * 0.6180, k * 0.7549) + h) * B;',
+      '  vec2 q = mod(o - uCam.xz + B * 0.5, B) + uCam.xz - B * 0.5; float y = topAt(q); vec3 P = vec3(q.x, y + 0.012, q.y); vec3 c = (uCarI * vec4(P, 1.0)).xyz; if (abs(c.x) < 2.15 && abs(c.z) < 0.8) P.y = -2000.0;',
+      '  float d = distance(P, cameraPosition), s = (0.030 + 0.045 * fract(h * 7.0)) * (0.45 + 0.75 * sqrt(t)); vec3 v = normalize(P - cameraPosition), side = normalize(cross(vec3(0.0, 1.0, 0.0), v));',
+      '  vQ = aEnd; vT = t; vS = h; vA = 1.0; vL = lightAt(P + vec3(0.0, 0.05, 0.0)) * (1.0 - t) * (1.0 - smoothstep(6.0, 10.5, d)) * step(h, uAmt); P += side * aEnd.x * s + vec3(0.0, 1.0, 0.0) * aEnd.y * s * 1.25; gl_Position = y > -900.0 ? projectionMatrix * viewMatrix * vec4(P, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }'
+    ].join('\n'),
+    /* a crown of little drops on a thin ring of water */
+    fragmentShader: [
+      'varying vec3 vL; varying float vA; varying vec2 vQ; varying float vT; varying float vS;',
+      'void main(){ float x = vQ.x, y = vQ.y, a = 0.0; for (int i = 0; i < 6; i++) { float fi = float(i), sx = (fi - 2.5) * 0.36 * (0.6 + 0.4 * vT), up = (0.35 + 0.6 * fract(vS * (13.0 + fi * 7.0))) * (4.0 * vT * (1.0 - vT)); vec2 d = vec2(x - sx, (y - up) * 0.8); a += smoothstep(0.012, 0.0, dot(d, d)); a += 0.35 * smoothstep(0.05, 0.0, abs(x - sx * y / max(up, 0.05))) * step(y, up) * (1.0 - vT); }',
+      '  a += 0.5 * smoothstep(0.10, 0.0, abs(length(vec2(x, (y - 0.05) * 5.0)) - 0.85)); a = min(a, 1.0); gl_FragColor = vec4(vL * a * 1.6, 0.2 * a * min(1.0, dot(vL, vec3(1.0)))); }'].join('\n'),
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
   });
   var snowMat = new THREE.ShaderMaterial({
     uniforms: { uCam: { value: new THREE.Vector3() }, uTime: LIT.uTime, uAmt: { value: 0 }, uWind: WIND, uNight: LIT.uNight },
@@ -6248,22 +6333,25 @@
     transparent: true, depthWrite: false
   });
   (function () {
-    var n = 9000, p = new Float32Array(n * 6), e = new Float32Array(n * 2);
-    for (var i = 0; i < n; i++) {
-      var x = Math.random() * PBOX, y = Math.random() * PBOX, z = Math.random() * PBOX;
-      p.set([x, y, z, x, y, z], i * 6); e[i * 2] = 0; e[i * 2 + 1] = 1;
+    function quads(n, lo, mat) {
+      var p = new Float32Array(n * 12), e = new Float32Array(n * 8), ix = new Uint32Array(n * 6), i, k;
+      for (i = 0; i < n; i++) { var x = Math.random() * PBOX, y = Math.random() * PBOX, z = Math.random() * PBOX; for (k = 0; k < 4; k++) { p.set([x, y, z], i * 12 + k * 3); e.set([k & 1 ? 1 : -1, k & 2 ? 1 : lo], i * 8 + k * 2); } ix.set([0, 1, 3, 0, 3, 2].map(function (q) { return q + i * 4; }), i * 6); }
+      var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aEnd', new THREE.BufferAttribute(e, 2)); g.setIndex(new THREE.BufferAttribute(ix, 1));
+      var o = new THREE.Mesh(g, mat); o.frustumCulled = false; o.renderOrder = 6; precip.add(noProbe(o)); return o;
     }
-    var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aEnd', new THREE.BufferAttribute(e, 1));
-    var rain = new THREE.LineSegments(g, rainMat); rain.frustumCulled = false; precip.add(rain);
+    precip.userData.rain = [quads(GFX.level === 'low' ? 7000 : 16000, 0, rainMat), quads(1800, 0, splashMat)]; var i;
     var m = 7000, q = new Float32Array(m * 3);
     for (i = 0; i < m * 3; i++) q[i] = Math.random() * PBOX;
     var g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.BufferAttribute(q, 3));
-    var snow = new THREE.Points(g2, snowMat); snow.frustumCulled = false; precip.add(snow);
+    var snow = new THREE.Points(g2, snowMat); snow.frustumCulled = false; precip.add(noProbe(snow)); precip.userData.snow = snow;
   })();
+  var rainWas = new THREE.Vector3(), rainWasT = -1;
   function updatePrecip() {
-    rainMat.uniforms.uCam.value.copy(camera.position); snowMat.uniforms.uCam.value.copy(camera.position);
-    rainMat.uniforms.uAmt.value = W.rain; snowMat.uniforms.uAmt.value = W.snow;
-    precip.visible = W.rain > 0.02 || W.snow > 0.02;
+    var U = rainU, dt = simTime - rainWasT; U.uCam.value.copy(camera.position); snowMat.uniforms.uCam.value.copy(camera.position);
+    if (dt > 0.001) { vtmp.copy(camera.position).sub(rainWas).divideScalar(dt); if (vtmp.length() > 70) vtmp.set(0, 0, 0); U.uVel.value.lerp(vtmp, 0.4); rainWas.copy(camera.position); rainWasT = simTime; }
+    U.uAmt.value = W.rain; snowMat.uniforms.uAmt.value = W.snow; U.uSky.value.copy(hor).lerp(mid, 0.5).multiplyScalar(0.34); U.uCarI.value.copy(carG.matrixWorld).invert();
+    U.uPxR.value.set(Math.tan(camera.fov * Math.PI / 360) / VIEW.rh, 0); U.uHeadP.value.copy(volU.uHead.value); U.uHeadD.value.copy(volU.uHeadD.value);
+    precip.visible = W.rain > 0.02 || W.snow > 0.02; precip.userData.rain.forEach(function (o) { o.visible = W.rain > 0.02; }); precip.userData.snow.visible = W.snow > 0.02;
   }
 
 
@@ -6280,8 +6368,9 @@
   function rt(w, h, o) { return new THREE.WebGLRenderTarget(Math.max(1, Math.round(w)), Math.max(1, Math.round(h)), Object.assign({ type: HF, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }, o || {})); }
   var NEAREST = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
   var T = {};
-  function makeTargets(w, h) {
-    for (var k in T) if (T[k] && T[k].dispose) T[k].dispose();
+  /* onlyScale: the window is the same and only the resolution the street is drawn at has changed; the finished pictures stay */
+  function makeTargets(w, h, onlyScale) {
+    for (var k in T) if (T[k] && T[k].dispose && !(onlyScale && /^([hdu]\d|mb|lum\d)$/.test(k))) T[k].dispose();
     VIEW.w = Math.max(2, Math.round(w * DPR)); VIEW.h = Math.max(2, Math.round(h * DPR));
     var s = VIEW.scale, rw = VIEW.rw = Math.max(2, Math.round(VIEW.w * s)), rh = VIEW.rh = Math.max(2, Math.round(VIEW.h * s)), W = VIEW.w, H = VIEW.h;
     T.main = rt(rw, rh, { depthBuffer: true, samples: GFX.q.msaa }); T.main.depthTexture = new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType);
@@ -6289,6 +6378,7 @@
     T.ao = rt(rw / 2, rh / 2, { type: THREE.UnsignedByteType }); T.aob = rt(rw / 2, rh / 2, { type: THREE.UnsignedByteType });
     T.vol = rt(rw / 2, rh / 2); T.volb = rt(rw / 2, rh / 2); T.ray = rt(rw / 4, rh / 4);
     T.comp = rt(rw, rh); T.dof = rt(rw, rh);
+    if (onlyScale) return;
     T.h0 = rt(W, H); T.h1 = rt(W, H); T.mb = rt(W, H);
     T.lum0 = rt(1, 1, NEAREST); T.lum1 = rt(1, 1, NEAREST);
     for (var i = 0; i < 6; i++) { T['d' + i] = rt(W / (2 << i), H / (2 << i)); if (i < 5) T['u' + i] = rt(W / (2 << i), H / (2 << i)); }
@@ -6409,11 +6499,11 @@
     '  return max(s / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y), vec3(0.0)); }',
     'void main(){',
     '  vec2 p = (vUv + uJ) * uRS, b = floor(p); ivec2 mx = ivec2(uRS) - 1; vec3 s = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0), lo = vec3(1e3), hi = vec3(-1e3); float w = 0.0, zc = 1e6, k = uOS.x / uRS.x, wm = 0.0;',
-    '  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { ivec2 q = clamp(ivec2(b) + ivec2(x, y), ivec2(0), mx); vec3 c = enc(texelFetch(tC, q, 0).rgb); vec2 d = (vec2(q) + 0.5 - p) * k; float g = exp(-1.9 * dot(d, d)); s += c * g; w += g; wm = max(wm, g); m1 += c; m2 += c * c; lo = min(lo, c); hi = max(hi, c); zc = min(zc, texelFetch(tZ, q, 0).r); }',
+    '  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { ivec2 q = clamp(ivec2(b) + ivec2(x, y), ivec2(0), mx); vec3 c = enc(min(max(vec3(0.0), texelFetch(tC, q, 0).rgb), vec3(400.0))); vec2 d = (vec2(q) + 0.5 - p) * k; float g = exp(-1.9 * dot(d, d)); s += c * g; w += g; wm = max(wm, g); m1 += c; m2 += c * c; lo = min(lo, c); hi = max(hi, c); zc = min(zc, texelFetch(tZ, q, 0).r); }',
     '  s /= w; vec2 pu = wasAt(vUv, zc);',
     '  if (uCut > 0.5 || pu.x < 0.0 || pu.y < 0.0 || pu.x > 1.0 || pu.y > 1.0) { gl_FragColor = vec4(dec(s), 1.0); return; }',
     '  m1 /= 9.0; vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, vec3(0.0))); float mv = length((pu - vUv) * uOS);',
-    '  vec3 h = enc(hist(pu)), e = sd * mix(1.5, 1.0, clamp(mv * 0.1, 0.0, 1.0)) + 0.0015; vec3 dl = h - m1, a = abs(dl / e); float mxa = max(a.x, max(a.y, a.z)); if (mxa > 1.0) h = m1 + dl / mxa;',
+    '  vec3 h = enc(min(max(vec3(0.0), hist(pu)), vec3(400.0))), e = sd * mix(1.5, 1.0, clamp(mv * 0.1, 0.0, 1.0)) + 0.0015; vec3 dl = h - m1, a = abs(dl / e); float mxa = max(a.x, max(a.y, a.z)); if (mxa > 1.0) h = m1 + dl / mxa;',
     '  float al = mix(0.055, 0.10, clamp(mv * 0.08, 0.0, 1.0)) * clamp(wm * 1.5, 0.35, 1.0);',
     '  gl_FragColor = vec4(dec(mix(h, s, al)), 1.0); }'
   ].join('\n'), taaU);
@@ -6482,7 +6572,8 @@
       '    vec2 fc = gl_FragCoord.xy;',
       '    float gn = h12(fc + fract(uTime * 7.31) * vec2(97.0, 57.0)) + h12(floor(fc * 0.5) + fract(uTime * 3.17) * vec2(41.0, 13.0)) - 1.0;',
       '    c += gn * uGrain * (0.022 + 0.034 * (1.0 - l));',
-      '    float sp = step(0.99993, h12(floor(fc / 3.0) + fr * 1.37));',
+      /* a fleck of dust in the gate now and then */
+      '    vec2 dc = floor(fc / 13.0); float sp = 0.0; if (h12(dc + fr * 1.37) > 0.99982) { vec2 dq = fract(fc / 13.0) - 0.5 + 0.4 * (vec2(h12(dc + 3.1), h12(dc + 7.7)) - 0.5); float ds = 0.07 + 0.13 * h12(dc + 5.3); sp = 0.7 * smoothstep(ds, ds * 0.4, length(dq * vec2(1.0, 0.5 + h12(dc + 9.1)))); }',
       '    c = mix(c, vec3(0.08), sp * uGrain);',
       '  }',
       '  c = mix(c, vec3(0.985, 0.975, 0.955), uWhite);',
@@ -6598,6 +6689,51 @@
     pass(finalPass, null);
     VIEW.last.copy(curVP); VIEW.cut = false;
     if (timed) timerEnd(); if (TIMER.ext) timerRead();
+  }
+
+  /* ==========================================================
+     GRAPHICS SETTINGS (v18)
+     How much is drawn is a choice (Low to Ultra). How finely it is drawn follows the graphics card: the browser says how many
+     milliseconds the card spent on a picture, and the resolution of the street goes up or down a step to keep to the frame rate.
+     The picture on the screen is always full size: what is missing is filled in from the pictures before it.
+     ========================================================== */
+  var STEPS = [0.5, 0.58, 0.67, 0.77, 0.88, 1];
+  var HOLD = { t: 0, changed: 0, slow: 0, fast: 0, dt: 16.7, n: 0, retry: 8000, wait: 0, over: 0, picked: false };
+  GFX.res = 'auto';
+  (function () { try { GFX.res = localStorage.getItem('sigma-res') || 'auto'; GFX.target = +localStorage.getItem('sigma-fps') || 60; HOLD.picked = !!localStorage.getItem('sigma-gfx'); } catch (e) { } if (/[?&]gfx=/.test(location.search)) HOLD.picked = true; })();
+  function startScale() { return GFX.res === 'auto' ? Math.min(GFX.q.max, 0.88) : +GFX.res; }
+  VIEW.scale = startScale();
+  function setScale(s) { if (Math.abs(s - VIEW.scale) < 0.001) return; VIEW.scale = s; makeTargets(stage.clientWidth, stage.clientHeight, true); HOLD.changed = performance.now(); HOLD.slow = HOLD.fast = 0; TIMER.ms = 0; }
+  function setQuality(level) {
+    if (!QUAL[level]) return; var was = GFX.q; GFX.level = level; GFX.q = QUAL[level];
+    if (was.sh !== GFX.q.sh) sizeShadows();
+    if (was.probe !== GFX.q.probe) { rtProbe.setSize(GFX.q.probe, GFX.q.probe); rtFace.setSize(GFX.q.probe, GFX.q.probe); PROBE.warm = 0; }
+    if (was.grass !== GFX.q.grass) { scene.remove(GRASS.mesh); GRASS.mesh.geometry.dispose(); GRASS.mesh.material.dispose(); GRASS.mesh.dispose(); GRASS = growGrass(); GRASS.update(true); }
+    topAt.n = -999; VIEW.scale = startScale(); makeTargets(stage.clientWidth, stage.clientHeight); HOLD.changed = performance.now(); HOLD.slow = HOLD.fast = HOLD.over = 0; TIMER.ms = 0;
+  }
+  /* called once a picture with the time since the one before */
+  function holdRate(now, gap) {
+    if (gap > 0 && gap < 250) HOLD.dt += (gap - HOLD.dt) * 0.05;
+    if (now - HOLD.t < 500) return; HOLD.t = now; var set = !$('optPanel').hidden;
+    if (set) $('gfxNote').textContent = Math.round(1000 / HOLD.dt) + ' pictures a second' + (TIMER.ms ? ', graphics card ' + TIMER.ms.toFixed(1) + ' ms each' : '') + ', street drawn at ' + VIEW.rw + ' × ' + VIEW.rh + ' on ' + QUAL[GFX.level].name + '.';
+    if (GFX.res !== 'auto' || document.hidden || now - HOLD.changed < 1500) return;
+    var full = 1000 / GFX.target, k = 0, i; for (i = 0; i < STEPS.length; i++) if (Math.abs(STEPS[i] - VIEW.scale) < 0.01) k = i;
+    var ms = TIMER.ms || 0, slow = ms ? ms > full * 0.93 : HOLD.dt > full * 1.12, up = STEPS[k + 1], r = up ? up * up / (VIEW.scale * VIEW.scale) : 9;
+    /* part of the work (shadows, clouds) does not grow with the resolution: reckon with four fifths of it */
+    var fast = up && up <= GFX.q.max + 0.001 && (ms ? ms * (0.2 + 0.8 * r) < full * 0.8 : HOLD.dt < full * 1.04 && now - HOLD.changed > HOLD.retry);
+    HOLD.slow = slow ? HOLD.slow + 1 : 0; HOLD.fast = fast ? HOLD.fast + 1 : 0;
+    if (HOLD.slow >= 2) {
+      if (VIEW.scale > GFX.q.min + 0.001) { var want = ms ? VIEW.scale * Math.sqrt(full * 0.8 / ms) : 0, j = k - 1; while (j > 0 && ms && STEPS[j] > want && STEPS[j - 1] >= GFX.q.min - 0.001) j--; if (!ms && HOLD.wentUp) HOLD.retry = Math.min(120000, HOLD.retry * 2); HOLD.wentUp = false; setScale(STEPS[Math.max(0, j)]); HOLD.over = 0; }
+      /* as low as it goes and still too slow: if nobody chose the level, take the next one down */
+      else if (!HOLD.picked && ++HOLD.over > 8) { var order = ['low', 'medium', 'high', 'ultra'], o = order.indexOf(GFX.level); if (o > 0) setQuality(order[o - 1]); }
+    } else if (HOLD.fast >= 4) { HOLD.wentUp = true; setScale(up); }
+  }
+  function graphicsPanel() {
+    var g = $('gfxSel'), r = $('resSel'), f = $('fpsSel'); function keep(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { } }
+    g.value = HOLD.picked ? GFX.level : 'auto'; r.value = GFX.res; f.value = String(GFX.target);
+    g.addEventListener('change', function () { HOLD.picked = this.value !== 'auto'; keep('sigma-gfx', HOLD.picked ? this.value : null); setQuality(HOLD.picked ? this.value : 'high'); });
+    r.addEventListener('change', function () { GFX.res = this.value; keep('sigma-res', this.value === 'auto' ? null : this.value); setScale(startScale()); });
+    f.addEventListener('change', function () { GFX.target = +this.value; keep('sigma-fps', this.value); HOLD.changed = 0; });
   }
 
   /* ==========================================================
@@ -6937,7 +7073,7 @@
   var WEAR = { longHair: 1, afro: 2, hat: 4, tache: 8, bag: 16, caseB: 32, key: 64, shades: 128, suit: 256, dress: 512, brolly: 1024, beanie: 2048, fringe: 4096 };
   /* build: 0 trousers, 1 skirt or dress, 2 long coat. fine: 1 close to, 0 far away */
   function pedGeometry(build, fine) {
-    var P = [], NN = [], K = [], woman = build === 1, SD = fine ? 12 : 6;
+    var P = [], NN = [], K = [], woman = build === 1, SD = fine ? 20 : 8;
     /* kind: 0 top, 1 skin, 2 trousers or skirt, 3 shoes, 4 hair, 5 second colour, 6 metal, 7 leather, 8 dark, 9 head
        limb: 0 body, 1 left leg, 2 right leg, 3 left arm, 4 right arm, 5 head, 6 skirt, 7 the key */
     function put(g, kind, limb, wear, x, y, z) {
@@ -6947,6 +7083,8 @@
     }
     /* a limb or a body from cross-sections: [height, half depth, half width, forward, sideways]; sq squares the section off a little */
     function loft(rings, kind, limb, wear, sq, open) {
+      /* close to, the sections between are filled in along a curve, so that limbs have no flat bands */
+      if (fine && rings.length > 2) { var R2 = []; for (var ri = 0; ri < rings.length - 1; ri++) { var q0 = rings[Math.max(0, ri - 1)], q1 = rings[ri], q2 = rings[ri + 1], q3 = rings[Math.min(rings.length - 1, ri + 2)]; R2.push(q1); R2.push([0, 1, 2, 3, 4].map(function (k) { var a = q0[k] || 0, b = q1[k] || 0, c = q2[k] || 0, d = q3[k] || 0, m = (-a + 9 * b + 9 * c - d) / 16; return k === 0 ? (b + c) / 2 : Math.max(Math.min(b, c) - 0.002, Math.min(Math.max(b, c) + 0.002, m)); })); } R2.push(rings[rings.length - 1]); rings = R2; }
       if (!fine && rings.length > 4) rings = rings.filter(function (r, i) { return i % 2 === 0 || i === rings.length - 1; });
       var pos = [], idx = [], n = rings.length, i, k, e = sq || 1;
       rings.forEach(function (r) {
@@ -6960,7 +7098,7 @@
       put(g, kind, limb, wear);
     }
     function ball(r, sx, sy, sz, kind, limb, wear, x, y, z, f) {
-      var g = new THREE.SphereGeometry(r, fine ? 14 : 7, fine ? 11 : 5); g.scale(sx, sy, sz);
+      var g = new THREE.SphereGeometry(r, fine ? 28 : 9, fine ? 20 : 7); g.scale(sx, sy, sz);
       if (f) { var p = g.attributes.position, v = new THREE.Vector3(); for (var i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); f(v); p.setXYZ(i, v.x, v.y, v.z); } }
       put(g, kind, limb, wear, x, y, z);
     }
@@ -7163,7 +7301,15 @@
       '  diffuseColor.rgb = c * (1.0 - 0.12 * uWet); }'
     ].join('\n'),
     rough: 'roughnessFactor = mix(roughnessFactor, 0.18, shineP); metalnessFactor = floor(vK.x + 0.5) == 6.0 ? 0.9 : 0.0;',
-    post: 'gl_FragColor.rgb += diffuseColor.rgb * vec3(0.05, 0.045, 0.06) * uNight; gl_FragColor.rgb += eyeM * vec3(1.0, 0.72, 0.36) * 1.4 * uNight;'
+    /* cloth hangs in folds and creases at the joints; skin and hair have a finer grain */
+    normal: [
+      '{ float kd = floor(vK.x + 0.5), lb = floor(vK.y + 0.5), px = max(fwidth(vR.y), 0.0002), fk = 1.0 - smoothstep(0.004, 0.02, px), an = atan(vR.z - (lb == 1.0 || lb == 3.0 ? -0.09 : lb == 2.0 || lb == 4.0 ? 0.09 : 0.0), vR.x), h = 0.0;',
+      '  if (fk > 0.01 && (kd == 0.0 || kd == 2.0)) { float sd = vK.z * 0.37 + lb * 5.0, hang = lb == 6.0 ? 1.0 : 0.0, bend = exp(-pow((vR.y - (lb > 2.5 && lb < 4.5 ? 1.13 : lb > 0.5 && lb < 2.5 ? 0.5 : 1.03)) / 0.07, 2.0));',
+      '    h = 0.0035 * dnoise(vec2(an * 1.6 + sd + vR.y * 5.0, vR.y * 13.0 - an * 2.0)) + (0.004 + 0.007 * hang) * dnoise(vec2(an * (4.0 + 4.0 * hang) + sd, vR.y * 1.5)) * (0.5 + hang) + bend * 0.0045 * sin(vR.y * 190.0 + 3.0 * sin(an * 2.0 + sd)); h *= fk; }',
+      '  if (kd == 4.0) h = 0.0035 * dnoise(vec2(an * 30.0, vR.y * 22.0)) * fk;',
+      '  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1); vec3 gr = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2); if (h != 0.0) normal = normalize(abs(det) * normal - gr); }'
+    ].join('\n'),
+    pre: 'gl_FragColor.rgb += diffuseColor.rgb * vec3(0.05, 0.045, 0.06) * uNight; gl_FragColor.rgb += eyeM * vec3(1.0, 0.72, 0.36) * 1.4 * uNight;'
   });
   function pedShader(sh) {
     sh.vertexShader = sh.vertexShader
@@ -9082,7 +9228,7 @@
     var blank = new THREE.CanvasTexture(document.createElement('canvas'));
     function pageMat(back) {
       return litMaterial(std({ color: 0xffffff, map: blank, roughness: 0.94, metalness: 0, side: back ? THREE.BackSide : THREE.FrontSide }),
-        { key: 'mapbook' + (back ? 'b' : ''), uniforms: { uBookL: uBookL }, fhead: 'uniform vec3 uBookL;\n', post: 'gl_FragColor.rgb += diffuseColor.rgb * uBookL;' });
+        { key: 'mapbook' + (back ? 'b' : ''), uniforms: { uBookL: uBookL }, fhead: 'uniform vec3 uBookL;\n', pre: 'gl_FragColor.rgb += diffuseColor.rgb * uBookL;' });
     }
     function lift(d) { return 0.011 * (1 - Math.exp(-d / 0.016)) - 0.0025 * (d / BW) * (d / BW); }
     var NXP = 22;
@@ -9954,7 +10100,7 @@
   })();
   $('fuelSel').addEventListener('change', function () { fuelFactor = +this.value; });
   $('pedSel').addEventListener('change', function () { pedCount = +this.value; });
-  $('shadowSel').addEventListener('change', function () { setShadows(+this.value); film.ao = +this.value > 0; });
+  graphicsPanel();
   $('soundBtn').addEventListener('click', function () { var on = Sound.toggle(); this.setAttribute('aria-pressed', String(on)); this.textContent = on ? 'Sound on' : 'Sound off'; canvas.focus({ preventScroll: true }); });
   $('trafficSel').addEventListener('change', function () { trafficCount = +this.value; });
 
@@ -10099,6 +10245,14 @@
     headLight.shadow.needsUpdate = on; headDir.copy(headLight.target.position).sub(headLight.position).normalize();
     volU.uHead.value.set(headLight.position.x, headLight.position.y, headLight.position.z, on ? 900 * LIT.uNight.value : 0); volU.uHeadD.value.copy(headDir);
   }
+  /* the programs that paint each kind of surface are big, and some graphics drivers take seconds over them: have them all made
+     while the loading picture is up, several at a time, so that the first drive does not stutter */
+  function prepare(done) {
+    var over = false, tick, n = 0; function end() { if (over) return; over = true; clearInterval(tick); done(); }
+    renderer.setRenderTarget(T.main); var p = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null);
+    tick = setInterval(function () { var a = renderer.info.programs, k = 0; a.forEach(function (q) { if (q.isReady()) k++; }); loadMsg.textContent = 'Mixing the paint, glass and asphalt… ' + Math.round(100 * k / Math.max(1, a.length)) + '%'; if (++n > 500) end(); }, 200);
+    p.then(end, end);
+  }
   var running = false, last = 0, lampT = 0, headDir = new THREE.Vector3(), shake = 0;
   function warm(done) {
     plan(car.x, car.z);
@@ -10112,7 +10266,7 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (!running) return;
-    var dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
+    var dt = Math.min(0.05, (now - last) / 1000 || 0.016); holdRate(now, now - last); last = now;
     simTime += dt; LIT.uTime.value = simTime % 1200;   /* v9: shaders get a time that wraps every 20 minutes, so it never grows big enough to lose precision on the GPU */
     if (needWarm) { needWarm = false; plan(car.x, car.z); buildSome(500); plan(car.x, car.z); }
     var e = updateSky(dt);
@@ -10133,6 +10287,8 @@
     /* a jolt on impact */
     shake = Math.max(shake * Math.exp(-dt * 10), car.impact > 1.5 ? Math.min(0.05, car.impact * 0.004) : 0);   /* v8: about a fifth of v7's jolt */
     if (shake > 0.002) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; camera.position.z += (Math.random() - 0.5) * shake; }
+    /* the roadside camera has a long lens wide open: the car is sharp and the street behind it is not */
+    VIEW.dof = camMode === 2 && !DBG.cam ? 0.08 : 0; VIEW.focus = camera.position.distanceTo(carG.position);
     camera.updateMatrixWorld(); camera.getWorldDirection(vtmp); placeSuns(KEY.dir, car, vtmp);
     /* headlights at dusk, at night and in rain or fog */
     var lightsOn = LIT.uNight.value > 0.05 || W.rain > 0.5 || W.ff < 1200;
@@ -10236,12 +10392,12 @@
       placeOnRoad(0, 0);
       resize();
       updateSky(0);
-      warm(function () {
+      warm(function () { prepare(function () {
         others.forEach(function (o) { spawnOther(o, true); });
         loadEl.hidden = true; running = true; last = performance.now();
         setTimeout(titleCard, 900);
         canvas.focus({ preventScroll: true });
-      });
+      }); });
     })
     .catch(function (err) { loadMsg.textContent = 'Could not load the map data. ' + (err && err.message ? err.message : ''); console.error(err); });
   requestAnimationFrame(frame);

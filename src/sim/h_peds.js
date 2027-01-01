@@ -12,7 +12,7 @@
   var WEAR = { longHair: 1, afro: 2, hat: 4, tache: 8, bag: 16, caseB: 32, key: 64, shades: 128, suit: 256, dress: 512, brolly: 1024, beanie: 2048, fringe: 4096 };
   /* build: 0 trousers, 1 skirt or dress, 2 long coat. fine: 1 close to, 0 far away */
   function pedGeometry(build, fine) {
-    var P = [], NN = [], K = [], woman = build === 1, SD = fine ? 12 : 6;
+    var P = [], NN = [], K = [], woman = build === 1, SD = fine ? 20 : 8;
     /* kind: 0 top, 1 skin, 2 trousers or skirt, 3 shoes, 4 hair, 5 second colour, 6 metal, 7 leather, 8 dark, 9 head
        limb: 0 body, 1 left leg, 2 right leg, 3 left arm, 4 right arm, 5 head, 6 skirt, 7 the key */
     function put(g, kind, limb, wear, x, y, z) {
@@ -22,6 +22,8 @@
     }
     /* a limb or a body from cross-sections: [height, half depth, half width, forward, sideways]; sq squares the section off a little */
     function loft(rings, kind, limb, wear, sq, open) {
+      /* close to, the sections between are filled in along a curve, so that limbs have no flat bands */
+      if (fine && rings.length > 2) { var R2 = []; for (var ri = 0; ri < rings.length - 1; ri++) { var q0 = rings[Math.max(0, ri - 1)], q1 = rings[ri], q2 = rings[ri + 1], q3 = rings[Math.min(rings.length - 1, ri + 2)]; R2.push(q1); R2.push([0, 1, 2, 3, 4].map(function (k) { var a = q0[k] || 0, b = q1[k] || 0, c = q2[k] || 0, d = q3[k] || 0, m = (-a + 9 * b + 9 * c - d) / 16; return k === 0 ? (b + c) / 2 : Math.max(Math.min(b, c) - 0.002, Math.min(Math.max(b, c) + 0.002, m)); })); } R2.push(rings[rings.length - 1]); rings = R2; }
       if (!fine && rings.length > 4) rings = rings.filter(function (r, i) { return i % 2 === 0 || i === rings.length - 1; });
       var pos = [], idx = [], n = rings.length, i, k, e = sq || 1;
       rings.forEach(function (r) {
@@ -35,7 +37,7 @@
       put(g, kind, limb, wear);
     }
     function ball(r, sx, sy, sz, kind, limb, wear, x, y, z, f) {
-      var g = new THREE.SphereGeometry(r, fine ? 14 : 7, fine ? 11 : 5); g.scale(sx, sy, sz);
+      var g = new THREE.SphereGeometry(r, fine ? 28 : 9, fine ? 20 : 7); g.scale(sx, sy, sz);
       if (f) { var p = g.attributes.position, v = new THREE.Vector3(); for (var i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); f(v); p.setXYZ(i, v.x, v.y, v.z); } }
       put(g, kind, limb, wear, x, y, z);
     }
@@ -238,7 +240,15 @@
       '  diffuseColor.rgb = c * (1.0 - 0.12 * uWet); }'
     ].join('\n'),
     rough: 'roughnessFactor = mix(roughnessFactor, 0.18, shineP); metalnessFactor = floor(vK.x + 0.5) == 6.0 ? 0.9 : 0.0;',
-    post: 'gl_FragColor.rgb += diffuseColor.rgb * vec3(0.05, 0.045, 0.06) * uNight; gl_FragColor.rgb += eyeM * vec3(1.0, 0.72, 0.36) * 1.4 * uNight;'
+    /* cloth hangs in folds and creases at the joints; skin and hair have a finer grain */
+    normal: [
+      '{ float kd = floor(vK.x + 0.5), lb = floor(vK.y + 0.5), px = max(fwidth(vR.y), 0.0002), fk = 1.0 - smoothstep(0.004, 0.02, px), an = atan(vR.z - (lb == 1.0 || lb == 3.0 ? -0.09 : lb == 2.0 || lb == 4.0 ? 0.09 : 0.0), vR.x), h = 0.0;',
+      '  if (fk > 0.01 && (kd == 0.0 || kd == 2.0)) { float sd = vK.z * 0.37 + lb * 5.0, hang = lb == 6.0 ? 1.0 : 0.0, bend = exp(-pow((vR.y - (lb > 2.5 && lb < 4.5 ? 1.13 : lb > 0.5 && lb < 2.5 ? 0.5 : 1.03)) / 0.07, 2.0));',
+      '    h = 0.0035 * dnoise(vec2(an * 1.6 + sd + vR.y * 5.0, vR.y * 13.0 - an * 2.0)) + (0.004 + 0.007 * hang) * dnoise(vec2(an * (4.0 + 4.0 * hang) + sd, vR.y * 1.5)) * (0.5 + hang) + bend * 0.0045 * sin(vR.y * 190.0 + 3.0 * sin(an * 2.0 + sd)); h *= fk; }',
+      '  if (kd == 4.0) h = 0.0035 * dnoise(vec2(an * 30.0, vR.y * 22.0)) * fk;',
+      '  vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1); vec3 gr = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2); if (h != 0.0) normal = normalize(abs(det) * normal - gr); }'
+    ].join('\n'),
+    pre: 'gl_FragColor.rgb += diffuseColor.rgb * vec3(0.05, 0.045, 0.06) * uNight; gl_FragColor.rgb += eyeM * vec3(1.0, 0.72, 0.36) * 1.4 * uNight;'
   });
   function pedShader(sh) {
     sh.vertexShader = sh.vertexShader

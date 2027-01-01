@@ -7,7 +7,7 @@
     var ix = ((x + HALF) / 256) | 0, iz = ((z + HALF) / 256) | 0, o = YARD.get(iz * 240 + ix);
     return o ? o[(((z + HALF) % 256) / 2 | 0) * 128 + (((x + HALF) % 256) / 2 | 0)] : 0;
   }
-  var GRASS = (function () {
+  function growGrass() {
     var N = Math.round(132 * Math.sqrt(GFX.q.grass) / 4) * 4, STEP = 0.66 / Math.pow(GFX.q.grass, 0.25), R = N * STEP / 2;
     var pos = [], nor = [], uvs = [];
     for (var b = 0; b < 3; b++) { var a = b * Math.PI / 3 + 0.2, c = Math.cos(a) * 0.5, s = Math.sin(a) * 0.5; [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]].forEach(function (q) { pos.push(c * q[0], q[1] - 0.03, s * q[0]); nor.push(s * 0.5, 1, -c * 0.5); uvs.push(q[0] * 0.5 + 0.5, q[1]); }); }
@@ -16,7 +16,7 @@
     var mat = litMaterial(std({ side: THREE.DoubleSide, roughness: 0.75, metalness: 0, envMapIntensity: 0.9 }), { key: 'grass', defines: { FOLIAGE: 1, NO_LAMPS: 1 },
       vhead: 'varying vec2 vGU; varying float vGh; attribute vec2 aU;\n', fhead: 'uniform sampler2D tLeaf; varying vec2 vGU; varying float vGh; float gfxThru = 0.8;\n',
       /* the photographed blades give the shape and the light and dark; the colour is the ground's own, so that tufts sit in their lawn */
-      color: '{ vec4 g = texture2D(tLeaf, vGU); vec2 dx = dFdx(vGU) * 2048.0; g.a *= 1.0 + clamp(0.5 * log2(dot(dx, dx) + 1e-6), 0.0, 5.0) * 0.3; if (g.a < 0.4) discard; float l = dot(g.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = mix(diffuseColor.rgb * l * 6.5, g.rgb * 1.5, 0.28) * (0.45 + 0.65 * vGh) * (1.0 - 0.25 * uWet); }' });
+      color: '{ vec4 g = texture2D(tLeaf, vGU); vec2 dx = dFdx(vGU) * 2048.0; g.a *= 1.0 + clamp(0.5 * log2(dot(dx, dx) + 1e-6), 0.0, 5.0) * 0.3; if (g.a < 0.4) discard; float l = dot(g.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = mix(diffuseColor.rgb * (0.35 + l * 4.6), g.rgb * 1.5, 0.22) * (0.72 + 0.55 * vGh) * (1.0 - 0.25 * uWet); }' });
     var prev = mat.onBeforeCompile;
     mat.onBeforeCompile = function (sh) {
       prev(sh); sh.uniforms.uWind = WIND; sh.uniforms.uTime = LIT.uTime; sh.uniforms.tLeaf = LEAFU;
@@ -42,9 +42,9 @@
       if (Math.abs(x) < HALF - 300 && Math.abs(z) < HALF - 300 && codeAt(x, z) === LAND && !yardAt(x, z) && !landAt(LW, x, z) && !inPad(x, z, 1)) {
         var y = terrainH(x, z), q = FL.q, u = urbanAt(x, z), cov = coverAt(x, z), rough = clamp(1 - u / 70, 0, 1), n = vnoiseJS(x * 0.06, z * 0.06), nb = !!YARD.get((((z + HALF) / 256) | 0) * 240 + (((x + HALF) / 256) | 0));
         /* town lawns are mown, with longer tufts along fences and kerbs; out of town it grows */
-        var dens = lerp(0.5, 0.95, rough) * (0.62 + 0.8 * n) * (1 - clamp((cov - 0.13) * 6, 0, 1)) * (q < 1.0 ? 0.3 - rough * 0.25 : 1);
+        var dens = lerp(0.85, 1.0, rough) * (0.62 + 0.8 * n) * (1 - clamp((cov - 0.24) * 8, 0, 1)) * (q < 1.0 ? 0.3 - rough * 0.25 : 1);
         if (nb && y > 0.6 && y < 900 && hash(i, j, 23) < dens) {
-          var edge = q < 2.2 && q > 0.1 ? 1.35 : 1, h = lerp(0.13 + 0.12 * n, 0.22 + 0.42 * n * n, rough) * (0.75 + 0.5 * hash(i, j, 24)) * edge, w = lerp(0.62, 1.0, rough) * (0.8 + 0.5 * hash(i, j, 25)) * (0.75 + h); h *= 1.25;
+          var edge = q < 2.2 && q > 0.1 ? 1.35 : 1, h = lerp(0.13 + 0.12 * n, 0.22 + 0.42 * n * n, rough) * (0.75 + 0.5 * hash(i, j, 24)) * edge, w = lerp(0.95, 1.05, rough) * (0.8 + 0.5 * hash(i, j, 25)) * (0.75 + h); h *= 1.25;
           landColour(x, z, y, 0.1); var dry = clamp(rough * 0.6 + n * 0.5 - 0.25, 0, 0.7);
           c1.setRGB(tc.r * lerp(0.92, 1.3, dry), tc.g * lerp(1.0, 1.12, dry), tc.b * lerp(0.72, 0.78, dry));
           qtmp.setFromEuler(e.set(0, hash(i, j, 26) * 6.283, 0)); mtmp.compose(vtmp.set(x, y - 0.01, z), qtmp, stmp.set(w, h, w)); stmp.set(1, 1, 1);
@@ -73,7 +73,8 @@
       },
       reset: function () { cx = null; }
     };
-  })();
+  }
+  var GRASS = growGrass();
   function vnoiseJS(x, z) {
     var i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
     return (hash(i, j, 31) * (1 - u) + hash(i + 1, j, 31) * u) * (1 - v) + (hash(i, j + 1, 31) * (1 - u) + hash(i + 1, j + 1, 31) * u) * v;

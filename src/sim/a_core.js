@@ -55,6 +55,11 @@
     'float detailFade(float near, float far){ return 1.0 - smoothstep(near, far, length(vWP - cameraPosition)); }'
   ].join('\n');
   /* adds world position/normal varyings and night lighting to a Lambert or Standard material, plus optional extra code */
+  /* a pane of glass keeps the whole of its reflection however clear it is (the same lines as in car.js, which also has to work alone) */
+  function pane(fs) {
+    return fs.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <opaque_fragment>', '#include <opaque_fragment>\n' +
+      '  gl_FragColor.rgb = (outgoingLight - totalSpecular) * diffuseColor.a + totalSpecular; gl_FragColor.a = clamp(diffuseColor.a + 0.5 * dot(material.specularColorBlended, vec3(0.3333)), 0.0, 1.0);');
+  }
   function litMaterial(mat, o) {
     o = o || {};
     mat.onBeforeCompile = function (sh) {
@@ -73,6 +78,7 @@
       if (o.color) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + o.color);
       if (o.rough) fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + o.rough);
       if (o.normal) fs = fs.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + o.normal);
+      if (o.glass) fs = pane(fs);
       if (o.spec) fs = fs.replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n' + o.spec);
       /* light added here is the surface's own: the share of indirect light (alpha) is taken down to match */
       if (o.pre) fs = fs.replace('#include <tonemapping_fragment>', '{ float litWas = dot(gl_FragColor.rgb, vec3(0.3333));\n' + o.pre + '\n#ifdef OPAQUE\n gl_FragColor.a *= clamp(litWas / max(dot(gl_FragColor.rgb, vec3(0.3333)), 1e-4), 0.0, 1.0);\n#endif\n }\n#include <tonemapping_fragment>');

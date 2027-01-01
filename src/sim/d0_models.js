@@ -374,7 +374,7 @@
       /* handles */
       var hs = T.doors === 4 ? [xB - 0.2, xC + 0.25] : [xB + 0.12];
       if (T.tail === 'ute' || T.tail === 'van') hs = [xB - 0.2];
-      if (!T.bus) hs.forEach(function (hx) { addGeo(new THREE.BoxGeometry(0.15, 0.022, 0.018), K.chrome, at(hx, T.belt - 0.08, sd * (hwAt(hx) * BUL[9] + 0.004))); });
+      if (!T.bus) hs.forEach(function (hx) { addGeo(new THREE.BoxGeometry(0.15, 0.022, 0.018), K.chrome, at(hx, T.belt - 0.08, sd * (hwAt(hx) * 0.978 + 0.004))); });
       /* drip rail along the roof edge (70s) */
       if (chromeEra && !T.bus && !coarse) {
         for (var q = 0; q < 14; q++) {

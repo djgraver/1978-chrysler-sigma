@@ -51,7 +51,7 @@
       /* high ice, drawn out by the wind */
       '    float wisp = smoothstep(0.50, 0.9, fbm(uv * vec2(0.7, 2.6) + 19.0 + 0.5 * fbm(uv * 1.7))) * 0.34 * (1.0 - uCloud) * smoothstep(0.04, 0.3, y);',
       '    vec3 lit = (uSunCol * 1.05 + uHor * 0.25) * (1.0 - 0.85 * uNight); col = mix(col, mix(col, lit, 0.75), wisp);',
-      '    vec2 cu = d.xz / (1.0 + y) / 2.04 + 0.5; vec4 c = mix(textureLod(tCA, cu, 0.0), textureLod(tCB, cu, 0.0), uCMix); col = col * c.a + c.rgb;',
+      '    vec2 cu = d.xz / (1.0 + y) / 2.04 + 0.5; vec2 ce = vec2(0.9, 0.4) / vec2(textureSize(tCA, 0)); vec4 c = vec4(0.0); for (int i = 0; i < 4; i++) { ce = vec2(-ce.y, ce.x); c += 0.25 * mix(textureLod(tCA, cu + ce, 0.0), textureLod(tCB, cu + ce, 0.0), uCMix); } col = col * c.a + c.rgb;',
       '  }',
       '  gl_FragColor = linearToOutputTexel(vec4(col, 1.0));',
       '}'
@@ -164,8 +164,7 @@
     var bo = sunUp > 0 ? ki * Math.max(sdir.y, 0) * 0.16 : 0; GU.uBounce.value.set([kc.r * bo, kc.g * bo * 0.92, kc.b * bo * 0.8, 0]);
     /* how much the air scatters: a little always, more at the ends of the day, a lot in fog and rain */
     var thick = sstep(3500, 300, W.ff); AIR.sun = (0.0013 * low + 0.0003 + 0.005 * thick) * (1 - 0.5 * W.cloud) * (ki > 0.02 ? 1 : 0); AIR.lamp = (0.00011 + 0.0013 * thick + 0.0003 * W.rain) * LIT.uNight.value;
-    waterU.uSun.value.copy(sdir); waterU.uSunCol.value.copy(sunc).multiplyScalar(sunUp); waterU.uZen.value.copy(zen); waterU.uHor.value.copy(hor);
-    waterU.uFogN.value = 1e8; waterU.uFogF.value = 1e9; waterU.uCloud.value = W.cloud; waterU.uWind.value = W.wind;
+    waterU.uWind.value = W.wind; waterU.uRainW.value = W.rain;
     /* the sky now lights the scene through the environment map, so the hemisphere fill is lighter */
     hemi.intensity *= scene.environment ? 0.55 : 1; hemi.intensity += 0.2 * sstep(0.3, 0.05, Math.abs(e - 0.05)); hemi.intensity *= Math.PI;
     stepClouds(); updateEnv(dt);
@@ -180,21 +179,43 @@
   }
 
   /* ---------- rain and snow that follow the camera ---------- */
-  var PBOX = 70, precip = new THREE.Group(); scene.add(precip);
+  var PBOX = 46, precip = new THREE.Group(); scene.add(precip);
+  /* v18: drops as long as they fall while the shutter is open, seen from a moving camera, lit by the sky, the street lamps and the
+     headlights. They stop at whatever is overhead (the map of heights), and each one that lands throws up a small splash. */
+  var rainU = { uCam: { value: new THREE.Vector3() }, uVel: { value: new THREE.Vector3() }, uTime: LIT.uTime, uAmt: { value: 0 }, uWind: WIND, uNight: LIT.uNight, uSky: { value: new THREE.Color() }, uCarI: { value: new THREE.Matrix4() }, uPxR: { value: new THREE.Vector2() },
+    uLampP: GU.uLampP, uLampC: GU.uLampC, uLampN: GU.uLampN, tTop: GU.tTop, uTop: GU.uTop, uHeadP: { value: new THREE.Vector4() }, uHeadD: { value: new THREE.Vector3(1, 0, 0) } };
+  var RAIN_GLSL = [
+    'uniform vec3 uCam; uniform vec3 uVel; uniform float uTime; uniform float uAmt; uniform float uWind; uniform vec3 uSky; uniform mat4 uCarI; uniform vec2 uPxR; uniform vec4 uLampP[' + NL + ']; uniform vec4 uLampC[' + NL + ']; uniform vec4 uLampN; uniform highp sampler2D tTop; uniform vec4 uTop; uniform vec4 uHeadP; uniform vec3 uHeadD; varying vec3 vL; varying float vA;',
+    'float topAt(vec2 p){ vec2 c = (p - uTop.xy) * uTop.z; return uTop.w > 0.5 && max(abs(c.x), abs(c.y)) < 0.49 ? textureLod(tTop, c + 0.5, 0.0).r : -1000.0; }',
+    'vec3 lightAt(vec3 P){ vec3 v = normalize(P - cameraPosition), s = uSky; for (int i = 0; i < ' + NL + '; i++) { if (float(i) >= uLampN.x) break; vec3 l = uLampP[i].xyz - P; float d2 = dot(l, l) + 0.6; if (d2 > 900.0) continue; vec3 ld = l * inversesqrt(d2); s += uLampC[i].rgb * uLampP[i].w / d2 * (0.03 + 0.22 * pow(max(dot(v, ld), 0.0), 6.0)) * mix(smoothstep(0.0, 0.5, ld.y), 1.0, uLampC[i].w); }',
+    '  vec3 h = P - uHeadP.xyz; float hd = dot(h, h) + 1.0; s += vec3(1.0, 0.88, 0.66) * uHeadP.w / hd * smoothstep(0.86, 0.97, dot(normalize(h), uHeadD)) * 0.05; return s; }'
+  ].join('\n') + '\n';
   var rainMat = new THREE.ShaderMaterial({
-    uniforms: { uCam: { value: new THREE.Vector3() }, uTime: LIT.uTime, uAmt: { value: 0 }, uWind: WIND, uNight: LIT.uNight },
-    vertexShader: [
-      'attribute float aEnd; uniform vec3 uCam; uniform float uTime; uniform float uAmt; uniform float uWind; varying float vA;',
-      'void main(){',
-      '  vec3 p = position; p.y -= uTime * 24.0; p.x += uTime * 3.0 * uWind;',
-      '  p = mod(p - uCam + ' + PBOX / 2 + '.0, ' + PBOX + '.0) + uCam - ' + PBOX / 2 + '.0;',
-      '  p += vec3(-0.08 * uWind, 0.9, 0.0) * aEnd;',
-      '  vA = uAmt * step(fract(position.x * 7.13 + position.z * 3.7), uAmt);',
-      '  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);',
-      '}'
+    uniforms: rainU,
+    vertexShader: 'attribute vec2 aEnd;\n' + RAIN_GLSL + [
+      'void main(){ float B = ' + PBOX + '.0, sp = 0.8 + 0.4 * fract(position.x * 3.71); vec3 fall = vec3(2.6 * uWind, -9.5 * sp, 0.9 * uWind);',
+      '  vec3 p = mod(position + fall * uTime * 1.0 - uCam + B * 0.5, B) + uCam - B * 0.5, rel = (fall - uVel) * 0.021;',
+      '  vec3 v = p - cameraPosition; float d = length(v); vec3 side = normalize(cross(rel, v)); float w = max(0.0011, d * uPxR.x * 0.55);',
+      '  vec3 c = (uCarI * vec4(p, 1.0)).xyz; float hide = step(topAt(p.xz), p.y) * step(fract(position.x * 7.13 + position.z * 3.7), uAmt) * (1.0 - step(abs(c.x), 2.2) * step(c.y, 1.4) * step(abs(c.z), 0.85));',
+      '  vA = aEnd.x; vL = lightAt(p) * hide * min(1.0, 0.0011 / w * 2.6) * smoothstep(0.25, 1.2, d) * (1.0 - smoothstep(B * 0.36, B * 0.5, d)); p += rel * (aEnd.y - 0.5) + side * w * aEnd.x; gl_Position = hide > 0.5 ? projectionMatrix * viewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }'
     ].join('\n'),
-    fragmentShader: 'varying float vA; uniform float uNight; void main(){ gl_FragColor = linearToOutputTexel(vec4(vec3(0.55, 0.6, 0.66) * (1.0 - 0.7 * uNight), vA * 0.35)); }',
-    transparent: true, depthWrite: false
+    fragmentShader: 'varying vec3 vL; varying float vA; void main(){ float a = 1.0 - vA * vA; gl_FragColor = vec4(vL * a, 0.16 * a * min(1.0, dot(vL, vec3(1.0)))); }',
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
+  });
+  var splashMat = new THREE.ShaderMaterial({
+    uniforms: rainU,
+    vertexShader: 'attribute vec2 aEnd; varying vec2 vQ; varying float vT; varying float vS;\n' + RAIN_GLSL + [
+      'void main(){ float B = 22.0, h = fract(position.y * 91.7), rate = 2.6 + h, ph = uTime * rate + h * 17.0, k = floor(ph), t = fract(ph); vec2 o = position.xz * B / ' + PBOX + '.0 + fract(vec2(k * 0.6180, k * 0.7549) + h) * B;',
+      '  vec2 q = mod(o - uCam.xz + B * 0.5, B) + uCam.xz - B * 0.5; float y = topAt(q); vec3 P = vec3(q.x, y + 0.012, q.y); vec3 c = (uCarI * vec4(P, 1.0)).xyz; if (abs(c.x) < 2.15 && abs(c.z) < 0.8) P.y = -2000.0;',
+      '  float d = distance(P, cameraPosition), s = (0.030 + 0.045 * fract(h * 7.0)) * (0.45 + 0.75 * sqrt(t)); vec3 v = normalize(P - cameraPosition), side = normalize(cross(vec3(0.0, 1.0, 0.0), v));',
+      '  vQ = aEnd; vT = t; vS = h; vA = 1.0; vL = lightAt(P + vec3(0.0, 0.05, 0.0)) * (1.0 - t) * (1.0 - smoothstep(6.0, 10.5, d)) * step(h, uAmt); P += side * aEnd.x * s + vec3(0.0, 1.0, 0.0) * aEnd.y * s * 1.25; gl_Position = y > -900.0 ? projectionMatrix * viewMatrix * vec4(P, 1.0) : vec4(2.0, 2.0, 2.0, 1.0); }'
+    ].join('\n'),
+    /* a crown of little drops on a thin ring of water */
+    fragmentShader: [
+      'varying vec3 vL; varying float vA; varying vec2 vQ; varying float vT; varying float vS;',
+      'void main(){ float x = vQ.x, y = vQ.y, a = 0.0; for (int i = 0; i < 6; i++) { float fi = float(i), sx = (fi - 2.5) * 0.36 * (0.6 + 0.4 * vT), up = (0.35 + 0.6 * fract(vS * (13.0 + fi * 7.0))) * (4.0 * vT * (1.0 - vT)); vec2 d = vec2(x - sx, (y - up) * 0.8); a += smoothstep(0.012, 0.0, dot(d, d)); a += 0.35 * smoothstep(0.05, 0.0, abs(x - sx * y / max(up, 0.05))) * step(y, up) * (1.0 - vT); }',
+      '  a += 0.5 * smoothstep(0.10, 0.0, abs(length(vec2(x, (y - 0.05) * 5.0)) - 0.85)); a = min(a, 1.0); gl_FragColor = vec4(vL * a * 1.6, 0.2 * a * min(1.0, dot(vL, vec3(1.0)))); }'].join('\n'),
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
   });
   var snowMat = new THREE.ShaderMaterial({
     uniforms: { uCam: { value: new THREE.Vector3() }, uTime: LIT.uTime, uAmt: { value: 0 }, uWind: WIND, uNight: LIT.uNight },
@@ -211,21 +232,24 @@
     transparent: true, depthWrite: false
   });
   (function () {
-    var n = 9000, p = new Float32Array(n * 6), e = new Float32Array(n * 2);
-    for (var i = 0; i < n; i++) {
-      var x = Math.random() * PBOX, y = Math.random() * PBOX, z = Math.random() * PBOX;
-      p.set([x, y, z, x, y, z], i * 6); e[i * 2] = 0; e[i * 2 + 1] = 1;
+    function quads(n, lo, mat) {
+      var p = new Float32Array(n * 12), e = new Float32Array(n * 8), ix = new Uint32Array(n * 6), i, k;
+      for (i = 0; i < n; i++) { var x = Math.random() * PBOX, y = Math.random() * PBOX, z = Math.random() * PBOX; for (k = 0; k < 4; k++) { p.set([x, y, z], i * 12 + k * 3); e.set([k & 1 ? 1 : -1, k & 2 ? 1 : lo], i * 8 + k * 2); } ix.set([0, 1, 3, 0, 3, 2].map(function (q) { return q + i * 4; }), i * 6); }
+      var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aEnd', new THREE.BufferAttribute(e, 2)); g.setIndex(new THREE.BufferAttribute(ix, 1));
+      var o = new THREE.Mesh(g, mat); o.frustumCulled = false; o.renderOrder = 6; precip.add(noProbe(o)); return o;
     }
-    var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('aEnd', new THREE.BufferAttribute(e, 1));
-    var rain = new THREE.LineSegments(g, rainMat); rain.frustumCulled = false; precip.add(rain);
+    precip.userData.rain = [quads(GFX.level === 'low' ? 7000 : 16000, 0, rainMat), quads(1800, 0, splashMat)]; var i;
     var m = 7000, q = new Float32Array(m * 3);
     for (i = 0; i < m * 3; i++) q[i] = Math.random() * PBOX;
     var g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.BufferAttribute(q, 3));
-    var snow = new THREE.Points(g2, snowMat); snow.frustumCulled = false; precip.add(snow);
+    var snow = new THREE.Points(g2, snowMat); snow.frustumCulled = false; precip.add(noProbe(snow)); precip.userData.snow = snow;
   })();
+  var rainWas = new THREE.Vector3(), rainWasT = -1;
   function updatePrecip() {
-    rainMat.uniforms.uCam.value.copy(camera.position); snowMat.uniforms.uCam.value.copy(camera.position);
-    rainMat.uniforms.uAmt.value = W.rain; snowMat.uniforms.uAmt.value = W.snow;
-    precip.visible = W.rain > 0.02 || W.snow > 0.02;
+    var U = rainU, dt = simTime - rainWasT; U.uCam.value.copy(camera.position); snowMat.uniforms.uCam.value.copy(camera.position);
+    if (dt > 0.001) { vtmp.copy(camera.position).sub(rainWas).divideScalar(dt); if (vtmp.length() > 70) vtmp.set(0, 0, 0); U.uVel.value.lerp(vtmp, 0.4); rainWas.copy(camera.position); rainWasT = simTime; }
+    U.uAmt.value = W.rain; snowMat.uniforms.uAmt.value = W.snow; U.uSky.value.copy(hor).lerp(mid, 0.5).multiplyScalar(0.34); U.uCarI.value.copy(carG.matrixWorld).invert();
+    U.uPxR.value.set(Math.tan(camera.fov * Math.PI / 360) / VIEW.rh, 0); U.uHeadP.value.copy(volU.uHead.value); U.uHeadD.value.copy(volU.uHeadD.value);
+    precip.visible = W.rain > 0.02 || W.snow > 0.02; precip.userData.rain.forEach(function (o) { o.visible = W.rain > 0.02; }); precip.userData.snow.visible = W.snow > 0.02;
   }
 

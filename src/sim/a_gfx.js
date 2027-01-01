@@ -125,7 +125,7 @@
     var SC = THREE.ShaderChunk;
     /* spaces and line ends in three.js's own code do not count */
     function swap(k, a, b) { var re = new RegExp(a.trim().split(/\s+/).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('\\s+')); if (!re.test(SC[k])) throw new Error('shader part not found: ' + k + ' / ' + a.slice(0, 50)); SC[k] = SC[k].replace(re, function () { return b; }); }
-    SC.envmap_common_pars_fragment += '\n#ifdef STANDARD\n' + GFX_PARS + '\n#endif\n';
+    SC.envmap_common_pars_fragment += '\n#ifdef STANDARD\n#define PROBED\n' + GFX_PARS + '\n#endif\n';
     SC.shadowmap_pars_fragment += '\n#ifdef STANDARD\n' + SUN_SHADOW + '\n#endif\n';
     /* the headlights' shadow: twelve taps instead of one */
     SC.shadowmap_pars_fragment = SC.shadowmap_pars_fragment.replace(/float depth = textureLod\( shadowMap, shadowCoord\.xy, 0\.0 \)\.r;[\s\S]*?shadow = step\( shadowCoord\.z, depth \);\s*#endif/, function () {
@@ -187,6 +187,9 @@
       'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
       '#if defined(OPAQUE) && defined(STANDARD)',
       '  { float ind = dot(reflectedLight.indirectDiffuse + reflectedLight.indirectSpecular * 0.7, vec3(0.3333)), all = dot(outgoingLight, vec3(0.3333)); gl_FragColor.a = clamp(ind / max(all, 1e-4), 0.0, 1.0); }',
+      '#endif',
+      '#ifdef STANDARD',
+      '  gl_FragColor.rgb = min(max(vec3(0.0), gl_FragColor.rgb), vec3(400.0));      /* a stray glint too bright for the picture would spread as a black spot */',
       '#endif'].join('\n'));
     /* three.js copies a built-in material's settings when it compiles it: at that moment the shared ones are handed over as they are */
     var clone = THREE.UniformsUtils.clone;

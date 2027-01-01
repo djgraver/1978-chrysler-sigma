@@ -7,6 +7,34 @@
      ========================================================== */
   var sigma = buildSigma();
   var carG = sigma.group; carG.rotation.order = 'YZX'; scene.add(carG);
+  /* v18: the Sigma is some three hundred separate parts. Those that never move on their own are joined into one mesh for each
+     material, so that the shadow maps and the picture draw a few dozen things instead. */
+  sigma.wheels.forEach(function (w) { w.userData.moves = true; }); if (sigma.sw) sigma.sw.userData.moves = true;
+  (function weld() {
+    var by = new Map(), gone = [], m4 = new THREE.Matrix4(), v = new THREE.Vector3(), nm = new THREE.Matrix3();
+    carG.updateMatrixWorld(true); var inv = new THREE.Matrix4().copy(carG.matrixWorld).invert();
+    (function walk(o) {
+      if (o !== carG && o.userData.moves) return;
+      if (o.isMesh && !o.isInstancedMesh && !Array.isArray(o.material) && o.visible && o.onBeforeRender === THREE.Object3D.prototype.onBeforeRender) {
+        var g = o.geometry, k = o.material.uuid + '|' + o.castShadow + '|' + o.renderOrder + '|' + o.layers.mask + '|' + !!g.attributes.uv; if (!by.has(k)) by.set(k, []); by.get(k).push(o);
+      }
+      o.children.forEach(walk);
+    })(carG);
+    by.forEach(function (L) {
+      if (L.length < 2) return; var P = [], N = [], U = [], hasU = !!L[0].geometry.attributes.uv, needLocal = L.some(function (o) { m4.multiplyMatrices(inv, o.matrixWorld); return !o.matrixWorld.equals(carG.matrixWorld); });
+      /* materials that draw by position on the body (cut lines, pinstripes) only join if they already lie in the car's own frame */
+      if (needLocal && L[0].material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && !L[0].material.userData.free) return;
+      L.forEach(function (o) {
+        m4.multiplyMatrices(inv, o.matrixWorld); nm.getNormalMatrix(m4); var g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry, p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv, flip = m4.determinant() < 0, c = p.count;
+        for (var i = 0; i < c; i++) { var q = flip ? i - i % 3 + [0, 2, 1][i % 3] : i; v.fromBufferAttribute(p, q).applyMatrix4(m4); P.push(v.x, v.y, v.z); v.fromBufferAttribute(n, q).applyMatrix3(nm).normalize(); N.push(v.x, v.y, v.z); if (hasU) U.push(u.getX(q), u.getY(q)); }
+        gone.push(o);
+      });
+      var G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); G.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); if (hasU) G.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      var M = new THREE.Mesh(G, L[0].material); M.castShadow = L[0].castShadow; M.receiveShadow = L[0].receiveShadow; M.renderOrder = L[0].renderOrder; M.layers.mask = L[0].layers.mask; carG.add(M);
+    });
+    gone.forEach(function (o) { if (o.children.length) { var h = new THREE.Group(); h.position.copy(o.position); h.quaternion.copy(o.quaternion); h.scale.copy(o.scale); while (o.children.length) h.add(o.children[0]); o.parent.add(h); } o.parent.remove(o); });
+    sigma.welded = gone.length;
+  })();
   carG.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); noProbe(carG);
   sigma.wheels.forEach(function (w) { w.rotation.order = 'YZX'; });
   var WB = sigma.axF - sigma.axR;
@@ -415,9 +443,9 @@
   var PAL70 = ['#c9a227', '#6b7f3a', '#c4561d', '#5a3a24', '#e8dcb8', '#7fa7c9', '#eeeae0', '#d4a81c', '#6e1f24', '#2f4d36', '#a32b23', '#c2ad86', '#2f6e6a', '#4d3a5c', '#9cb43c', '#3c4f7a', '#b98a5a', '#d9d2c0', '#7a2f1c', '#e07a2a'].map(C);
   var PAL80 = ['#b9bcbe', '#7d1d22', '#1f2c44', '#eeeeea', '#3a3d40', '#8a6a4a', '#4a5a3a', '#c8bfa8', '#9aa6b2', '#5c1f2a', '#24412e', '#d8d4cc'].map(C);
   /* v12: the vehicle types and their bodies are built in d0_models.js (buildTrafficModel) */
-  var carMat = litMaterial(std({ vertexColors: true, roughness: 0.4, metalness: 0.1, envMapIntensity: 1.1, side: THREE.DoubleSide }), {
-    key: 'eracar', vhead: 'attribute float glow; attribute float aPaint; attribute vec2 aRM; varying float vGlow; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM;',
-    fhead: 'varying float vGlow; varying vec2 vRM;\n',
+  var carMat = litMaterial(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.1, envMapIntensity: 1, side: THREE.DoubleSide }), {
+    key: 'eracar', vhead: 'attribute float glow; attribute float aPaint; attribute vec2 aRM; varying float vGlow; varying float vCoat; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM; vCoat = aPaint;',
+    fhead: 'varying float vGlow; varying float vCoat; varying vec2 vRM;\n', spec: 'material.clearcoat *= vCoat;',
     color: 'diffuseColor.rgb *= 1.0 - 0.1 * uWet; if (!gl_FrontFacing) diffuseColor.rgb *= 0.12;',
     rough: 'roughnessFactor = vRM.x; metalnessFactor = vRM.y;',
     pre: 'gl_FragColor.rgb += (vGlow > 0.5 && vGlow < 1.5 ? vec3(1.0, 0.9, 0.7) * 3.0 : vGlow > 1.5 && vGlow < 2.5 ? vec3(1.6, 0.05, 0.03) : vGlow > 2.5 ? vec3(1.2, 0.6, 0.05) * 0.8 : vec3(0.0)) * uNight;'
@@ -434,7 +462,7 @@
   })();
   var TRAFFIC = 140, others = [], typeMeshes = [], typeW = [];
   /* glass: tinted, a little see-through, and glossy enough to pick up the sky */
-  var carGlassMat = litMaterial(std({ color: C('#2a3a42'), roughness: 0.04, metalness: 0.3, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 1.6 }), { key: 'carglass' });
+  var carGlassMat = litMaterial(new THREE.MeshPhysicalMaterial({ color: C('#1c272c'), roughness: 0.03, metalness: 0, ior: 1.75, transparent: true, opacity: 0.45, depthWrite: false, premultipliedAlpha: true, side: THREE.DoubleSide, envMapIntensity: 1 }), { key: 'carglass', glass: true });
   TYPES.forEach(function (T, ti) {
     /* two levels of detail: the full body near the camera, a lighter one further off */
     var geoF = buildTrafficModel(T, true), geo = buildTrafficModel(T, false);

@@ -261,9 +261,18 @@
     </div>
     <h2>Picture</h2>
     <div class="field">
-      <label for="shadowSel">Shadows</label>
-      <select id="shadowSel"><option value="2" selected>Sharp, far reaching</option><option value="1">Lighter (faster)</option><option value="0">Off (fastest)</option></select>
+      <label for="gfxSel">Graphics</label>
+      <select id="gfxSel"><option value="auto">Automatic</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select>
     </div>
+    <div class="field">
+      <label for="resSel">Sharpness</label>
+      <select id="resSel"><option value="auto">Whatever holds the frame rate</option><option value="1">Full</option><option value="0.77">Three quarters</option><option value="0.58">Half</option></select>
+    </div>
+    <div class="field">
+      <label for="fpsSel">Frame rate to hold</label>
+      <select id="fpsSel"><option value="60">60</option><option value="90">90</option><option value="120">120</option></select>
+    </div>
+    <p class="note" id="gfxNote"></p>
     <p class="note">Traffic is generic 1970s and early-80s body styles: big sedans and wagons, utes, panel vans, small hatches, minis, 4WDs, taxis, trucks and buses.</p>
   </div>
   <div class="panel sheet" id="radioPanel" hidden>

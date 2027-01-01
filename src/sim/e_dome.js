@@ -43,7 +43,7 @@
       '  float low = textureLod(tNo, vec3((p.xz + w.xz) * 0.000062, 0.31), 0.0).r, b = textureLod(tNo, (p + w) * vec3(0.00021, 0.00034, 0.00021), 0.0).r;',
       /* flat underneath, piled up on top; heavier weather fills the whole layer */
       '  float top = mix(0.35 + 1.3 * clamp((low - 0.4) * 2.4, 0.0, 1.0), 1.0, uDark), g = smoothstep(0.0, 0.09, h) * smoothstep(top, top * 0.35, h);',
-      '  float th = mix(0.735, 0.30, pow(uCloud, 0.8)) - (low - 0.5) * 0.75 * (1.0 - 0.6 * uDark), d = clamp((b * (0.55 + 0.45 * g) + 0.10 * g - th) * 5.0, 0.0, 1.0) * g; if (!fine || d <= 0.0) return d;',
+      '  float th = mix(0.735, 0.30, pow(uCloud, 0.8)) - (low - 0.5) * 1.25 * (1.0 - 0.6 * uDark), d = clamp((b * (0.55 + 0.45 * g) + 0.10 * g - th) * 5.0, 0.0, 1.0) * g; if (!fine || d <= 0.0) return d;',
       '  float e = textureLod(tNo, (p + w * 1.3) * 0.00155, 0.0).g; return clamp(d - (1.0 - d) * (1.0 - e) * 0.62, 0.0, 1.0); }',
       'void main(){',
       '  vec2 q = (vUv - 0.5) * 2.04; float r2 = dot(q, q); if (r2 > 1.06) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; } vec3 d = vec3(2.0 * q.x, 1.0 - r2, 2.0 * q.y) / (1.0 + r2); if (d.y < 0.012) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }',

@@ -255,8 +255,8 @@
       '  diffuseColor.rgb = diffuseColor.rgb * vec3(1.55, 1.46, 1.36) + vec3(0.004, 0.003, 0.002);     /* v15: sun-bleached; it used to look black in the shade */',
       '  diffuseColor.rgb *= mix(1.0, 0.80, patchy * f) * (0.92 + 0.16 * low);',
       '  /* chip seal: the scanned asphalt close by, the stains and repairs of forty years further off */',
-      '  float near1 = detailFade(25.0, 90.0); vec3 a = scanC(0.0, vWP.xz * 0.55, gx * 0.55, gy * 0.55), g = scanC(13.0, vWP.xz * 0.071, gx * 0.071, gy * 0.071), s = scanN(0.0, vWP.xz * 0.55, gx * 0.55, gy * 0.55);',
-      '  float stone = dnoise(vWP.xz * 61.0) * detailFade(2.5, 11.0); diffuseColor.rgb *= mix(vec3(1.0), a * a, near1) * (0.84 + 0.16 * g.g) * (1.0 + (stone - 0.5) * 0.5 * detailFade(2.5, 11.0));',
+      '  float near1 = detailFade(25.0, 90.0); mat2 rt = mat2(0.342, -0.266, 0.266, 0.342); float tw = smoothstep(0.42, 0.58, dnoise(vWP.xz * 0.43 + 9.0)); vec3 a = mix(scanC(0.0, vWP.xz * 0.55, gx * 0.55, gy * 0.55), scanC(0.0, rt * vWP.xz, rt * gx, rt * gy), tw), g = scanC(13.0, vWP.xz * 0.071, gx * 0.071, gy * 0.071), s = scanN(0.0, vWP.xz * 0.55, gx * 0.55, gy * 0.55);',
+      '  float pw = max(length(gx), length(gy)), sk = 1.0 - smoothstep(0.003, 0.010, pw), stone = dnoise(vWP.xz * 61.0); diffuseColor.rgb *= mix(vec3(1.0), a * a, near1) * (0.84 + 0.16 * g.g) * (1.0 + (stone - 0.5) * 0.5 * sk);',
       '  slA = s.xy * mix(0.5, 1.1, near1) * f; rr = mix(0.9, clamp(s.z + 0.2, 0.6, 1.0), near1);',
       '  /* cracks, some of them run with tar */',
       '  float ridge = abs(dnoise(vWP.xz * 0.9 + dnoise(vWP.xz * 3.0) * 0.4) - 0.5), where = smoothstep(0.60, 0.78, dnoise(vWP.xz * 0.21 + 5.0)) * f, crack = (1.0 - smoothstep(0.0, 0.010, ridge)) * where, tar = (1.0 - smoothstep(0.022, 0.030, ridge)) * where * step(0.55, dnoise(vWP.xz * 0.05 + 40.0));',
@@ -273,8 +273,7 @@
     color: '{ float g = dnoise(vWP.xz * 5.0) * 0.6 + dnoise(vWP.xz * 21.0) * 0.4; vec2 gx = dFdx(vWP.xz) * 0.55, gy = dFdy(vWP.xz) * 0.55; vec3 a = scanC(0.0, vWP.xz * 0.55, gx, gy); diffuseColor.a *= mix(1.0, clamp((0.55 + 0.75 * g) * (0.35 + 0.65 * a.g), 0.0, 1.3), detailFade(15.0, 90.0)); diffuseColor.rgb *= 1.0 - 0.35 * uWet; }', rough: 'roughnessFactor = mix(0.8, 0.35, uWet);' });
   var markMat = litMaterial(std({ color: C('#ece9dd'), roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, alphaTest: 0.01 }), { key: 'mark',
     color: '{ vec2 gx = dFdx(vWP.xz) * 0.55, gy = dFdy(vWP.xz) * 0.55; vec3 a = scanC(0.0, vWP.xz * 0.55, gx, gy), g = scanC(13.0, vWP.xz * 0.3, gx * 0.55, gy * 0.55); float worn = smoothstep(0.62, 1.05, g.g * 0.75 + a.g * 0.3); diffuseColor.rgb *= mix(0.55, 0.92, worn) * mix(1.0, a.g, 0.6); diffuseColor.rgb *= 1.0 - 0.25 * uWet; }', rough: 'roughnessFactor = mix(0.62, 0.25, uWet);' });
-  var waterU = { uTime: LIT.uTime, uSun: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uZen: SKYC.uZen, uHor: SKYC.uHor,
-    uFogC: { value: new THREE.Color() }, uFogN: { value: 900 }, uFogF: { value: 17000 }, uCloud: { value: 0.1 }, uNight: LIT.uNight, uWind: { value: 0.3 } };
+  var waterU = { uTime: LIT.uTime, uWind: { value: 0.3 }, uRainW: { value: 0 } };
   /* v14: the sea is a disc of rings that grow with distance. As two triangles 80 km across, its depth near the camera was too
      coarse and the water could show in front of a low road beside it. */
   var seaGeo = (function () {
@@ -283,35 +282,35 @@
     for (k = 0; k < R.length; k++) for (j = 0; j < n; j++) P.push(Math.cos(j / n * 6.283185307) * R[k], Math.sin(j / n * 6.283185307) * R[k], 0);
     for (j = 0; j < n; j++) I.push(0, 1 + j, 1 + (j + 1) % n);
     for (k = 1; k < R.length; k++) for (j = 0; j < n; j++) { var a = 1 + (k - 1) * n + j, b = 1 + (k - 1) * n + (j + 1) % n; I.push(a, a + n, b, b, a + n, b + n); }
-    var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); return g;
+    var g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(P.map(function (v, q) { return q % 3 === 2 ? 1 : 0; }), 3)); g.setIndex(I); return g;
   })();
-  var water = new THREE.Mesh(seaGeo, new THREE.ShaderMaterial({
-    uniforms: waterU,
-    vertexShader: 'varying vec3 vP; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-    fragmentShader: [
-      'uniform float uTime; uniform vec3 uSun; uniform vec3 uSunCol; uniform vec3 uZen; uniform vec3 uHor; uniform vec3 uFogC; uniform float uFogN; uniform float uFogF; uniform float uCloud; uniform float uNight; uniform float uWind;',
-      'varying vec3 vP;', NOISE_GLSL,
-      'vec2 wav(vec2 p, float t){ float e = 0.15; float a = vnoise(p + vec2(t * 0.6, t * 0.3)), b = vnoise(p * 2.3 - vec2(t * 0.4, t * 0.9));',
-      '  float ax = vnoise(p + vec2(e, 0.0) + vec2(t * 0.6, t * 0.3)), az = vnoise(p + vec2(0.0, e) + vec2(t * 0.6, t * 0.3));',
-      '  float bx = vnoise((p + vec2(e, 0.0)) * 2.3 - vec2(t * 0.4, t * 0.9)), bz = vnoise((p + vec2(0.0, e)) * 2.3 - vec2(t * 0.4, t * 0.9));',
-      '  return vec2(ax - a + (bx - b) * 0.5, az - a + (bz - b) * 0.5) / e; }',
-      'void main(){',
-      '  vec3 v = cameraPosition - vP; float dist = length(v); v /= dist;',
-      '  float amp = (0.06 + 0.12 * uWind) / (1.0 + dist * 0.004);',
-      '  vec2 g = wav(vP.xz * 0.35, uTime) * amp + wav(vP.xz * 0.05, uTime * 0.3) * amp * 0.6;',
-      '  vec3 n = normalize(vec3(-g.x, 1.0, -g.y));',
-      '  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);',
-      '  vec3 r = reflect(-v, n); r.y = abs(r.y);',
-      '  vec3 sky = mix(uHor, uZen, pow(clamp(r.y, 0.0, 1.0), 0.45));',
-      '  float sd = max(dot(r, uSun), 0.0);',
-      '  vec3 spec = uSunCol * (pow(sd, 700.0) * 30.0 + pow(sd, 60.0) * 0.6) * (1.0 - uCloud * 0.85) * step(0.0, uSun.y);',
-      '  vec3 deep = vec3(0.012, 0.035, 0.045) * (0.3 + 0.7 * (1.0 - uNight));',
-      '  vec3 col = mix(deep + uHor * 0.05, sky, fres) + spec;',
-      '  float fg = smoothstep(uFogN, uFogF, dist); col = mix(col, uFogC, fg);',
-      '  gl_FragColor = linearToOutputTexel(vec4(col, 1.0));',
-      '}'
-    ].join('\n')
-  }));
+  /* v18: the sea is lit like everything else. Sixteen trains of waves give each point its slope; those too fine to see from here
+     blur the reflection instead, which is what makes the long glitter under a low sun. The bottom shows near the shore, where the
+     map of heights from above (tTop) says how deep it is, and the swash breaks there. */
+  var waterMat = litMaterial(std({ color: 0xffffff, roughness: 0.1, metalness: 0 }), {
+    key: 'water', defines: { USE_SSR: 1, WATER: 1 }, uniforms: waterU,
+    fhead: [
+      'uniform float uTime; uniform float uWind; uniform float uRainW; float rgW = 0.1, foamW = 0.0; vec2 slW = vec2(0.0);',
+      'vec3 seaSlope(vec2 p, float px){ vec2 s = vec2(0.0); float lost = 0.0, amp = 0.030 + 0.075 * uWind, L = 23.0; p += 2.6 * vec2(dnoise(p * 0.031), dnoise(p * 0.031 + 7.7));',
+      '  for (int i = 0; i < 16; i++) { float fi = float(i), a = 0.7 + 1.9 * (fract(fi * 0.618034 + 0.31) - 0.5) * (1.0 + fi * 0.05), k = 6.2831853 / L, w = sqrt(9.81 * k); vec2 d = vec2(cos(a), sin(a)); float ph = dot(d, p) * k - w * uTime + fi * 2.4, vis = 1.0 - smoothstep(0.16, 0.5, px / L), e = amp * (i < 3 ? 0.45 : 1.0);',
+      '    s += d * (cos(ph) + 0.35 * cos(2.0 * ph + 0.6)) * e * vis; lost += e * e * 0.56 * (1.0 - vis * vis); L *= 0.735; p += d * cos(ph) * L * 0.10; }',
+      '  return vec3(s, lost); }',
+      ''].join('\n'),
+    color: [
+      '{ vec2 P = vWP.xz; float px = max(length(dFdx(P)), length(dFdy(P))) * 0.7, dist = length(vWP - cameraPosition), gust = smoothstep(0.25, 0.75, dfbm(P * 0.006 + uTime * 0.01));',
+      '  vec3 w = seaSlope(P, px); slW = w.xy * (0.55 + 0.75 * gust); if (uRainW > 0.05 && dist < 40.0) slW += rings(P * 0.8, uTime) * 0.16 * uRainW * (1.0 - smoothstep(15.0, 40.0, dist));',
+      '  float mss = (w.z + 0.0012) * (0.3 + 1.0 * gust) + 0.012 * uRainW; rgW = clamp(pow(2.0 * mss, 0.25), 0.07, 0.42);',
+      '  float deep = 6.0; vec2 tc = (P - uTop.xy) * uTop.z; float ed = max(abs(tc.x), abs(tc.y)); if (uTop.w > 0.5 && ed < 0.49) { float h = textureLod(tTop, tc + 0.5, 0.0).r, h2 = 0.25 * (textureLod(tTop, tc + 0.5 + vec2(0.006, 0.002), 0.0).r + textureLod(tTop, tc + 0.5 - vec2(0.006, 0.002), 0.0).r + textureLod(tTop, tc + 0.5 + vec2(-0.002, 0.006), 0.0).r + textureLod(tTop, tc + 0.5 + vec2(0.002, -0.006), 0.0).r); deep = mix(clamp(-min(h, h2 * 0.6 + h * 0.4), 0.0, 6.0), 6.0, smoothstep(0.4, 0.49, ed)); }',
+      '  vec3 body = mix(vec3(0.10, 0.095, 0.060), vec3(0.018, 0.052, 0.055), 1.0 - exp(-deep * 1.1));',
+      '  float n1 = dfbm(P * 0.9 + vec2(uTime * 0.12, 0.0)), n2 = dnoise(P * 5.0 + w.xy * 6.0), swash = 0.35 + 0.22 * sin(uTime * 0.55 + dnoise(P * 0.08) * 9.0);',
+      '  foamW = (1.0 - smoothstep(swash * 0.4, swash, deep)) * smoothstep(0.35, 0.62, n1 * 0.7 + n2 * 0.4); foamW = max(foamW, smoothstep(0.66 - 0.10 * uWind, 0.82, dfbm(P * 0.35 + slW * 3.0 - uTime * 0.08)) * smoothstep(0.55, 1.0, uWind) * 0.7 * smoothstep(0.35, 0.6, n2) * (1.0 - smoothstep(60.0, 300.0, dist)));',
+      '  diffuseColor.rgb = mix(body, vec3(0.72, 0.76, 0.76), foamW * 0.8); }'
+    ].join('\n'),
+    rough: 'roughnessFactor = mix(rgW, 0.7, foamW);',
+    normal: 'normal = lean(normal, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), -slW);',
+    spec: 'material.specularColor = vec3(0.021); material.specularColorBlended = vec3(0.021);'
+  });
+  var water = new THREE.Mesh(seaGeo, waterMat); noProbe(water); water.receiveShadow = true;
   water.rotation.x = -Math.PI / 2; water.position.y = 0; scene.add(water);
 
   /* ==========================================================
@@ -518,22 +517,28 @@
   /* ---------- street lamp posts (instanced) and their night glow ---------- */
   var lampGeo = (function () {
     var parts = [], m = new THREE.Matrix4();
-    var pole = new THREE.CylinderGeometry(0.07, 0.11, 7.6, 6); pole.translate(0, 3.8, 0); parts.push(pole);
-    var arm = new THREE.BoxGeometry(1.7, 0.08, 0.08); arm.translate(0.8, 7.5, 0); parts.push(arm);
-    var head = new THREE.BoxGeometry(0.7, 0.16, 0.32); head.translate(1.55, 7.42, 0); parts.push(head);
+    /* galvanised steel: a flanged foot with a door, a tapered pole that bends over into its arm, and a long head with a glass bowl */
+    var foot = new THREE.CylinderGeometry(0.135, 0.15, 0.9, 12); foot.translate(0, 0.45, 0); parts.push(foot);
+    var pole = new THREE.CylinderGeometry(0.062, 0.105, 6.3, 12); pole.translate(0, 3.95, 0); parts.push(pole);
+    var arm = new THREE.TubeGeometry(new THREE.CubicBezierCurve3(new THREE.Vector3(0, 7.05, 0), new THREE.Vector3(0.02, 7.5, 0), new THREE.Vector3(0.35, 7.55, 0), new THREE.Vector3(1.3, 7.47, 0)), 10, 0.045, 8); parts.push(arm);
+    var head = new THREE.SphereGeometry(1, 14, 8, 0, 6.2832, 0, 1.75); head.scale(0.42, 0.13, 0.17); head.translate(1.55, 7.42, 0); parts.push(head);
+    var bowl = new THREE.SphereGeometry(1, 12, 5, 0, 6.2832, 1.6, 1.5); bowl.scale(0.27, 0.10, 0.125); bowl.translate(1.62, 7.405, 0); parts.push(bowl);
     return mergeGeos(parts);
   })();
-  var lampMat = litMaterial(std({ color: C('#7a7d7f'), roughness: 0.45, metalness: 0.7 }), { key: 'lamp' });
+  var lampMat = litMaterial(std({ color: C('#7a7d7f'), roughness: 0.45, metalness: 0.7 }), { key: 'lamp', vhead: 'varying vec3 vLp;\n', vmain: 'vLp = position;', fhead: 'varying vec3 vLp; float bowlK = 0.0;\n',
+    color: '{ bowlK = step(vLp.y, 7.395) * step(1.3, vLp.x); float st = dnoise(vec2(atan(vLp.z, vLp.x) * 3.0 + vWP.x, vLp.y * 0.7)) * 0.7 + dnoise(vec2(vLp.y * 9.0, atan(vLp.z, vLp.x) * 5.0)) * 0.3; diffuseColor.rgb *= 0.72 + 0.5 * st; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.14, 0.05), smoothstep(0.62, 0.8, st) * smoothstep(1.6, 0.1, vLp.y) * 0.7); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.74, 0.68), bowlK); }',
+    rough: 'roughnessFactor = mix(roughnessFactor, 0.12, bowlK); metalnessFactor *= 1.0 - bowlK;', pre: 'gl_FragColor.rgb += vec3(1.0, 0.62, 0.27) * 9.0 * bowlK * uNight;' });
   /* power poles: a timber pole, cross-arm and insulators, with three sagging wires to the next pole */
   var poleGeo = (function () {
     var cTimber = C('#5c4a3a'), cIns = C('#b9bcb4'), cArm = C('#4a3c30');
-    var parts = [paint(new THREE.CylinderGeometry(0.11, 0.15, 10, 7).translate(0, 5, 0), cTimber),
+    var parts = [paint(new THREE.CylinderGeometry(0.105, 0.155, 10, 12).translate(0, 5, 0), cTimber),
                  paint(new THREE.BoxGeometry(0.1, 0.12, 2.4).translate(0, 9.4, 0), cArm)];
-    [-1.05, 0, 1.05].forEach(function (z) { parts.push(paint(new THREE.CylinderGeometry(0.05, 0.06, 0.18, 6).translate(0, 9.55, z), cIns)); });
-    parts.push(paint(new THREE.CylinderGeometry(0.18, 0.18, 0.6, 8).translate(0.25, 7.4, 0), C('#6f7270')));
+    [-1.05, 0, 1.05].forEach(function (z) { parts.push(paint(new THREE.LatheGeometry([[0, 0.2], [0.03, 0.19], [0.034, 0.15], [0.058, 0.13], [0.06, 0.1], [0.036, 0.085], [0.066, 0.06], [0.068, 0.03], [0.02, 0.02], [0.018, -0.06]].reverse().map(function (q) { return new THREE.Vector2(q[0], q[1]); }), 10).translate(0, 9.47, z), cIns)); });
+    parts.push(paint(new THREE.CylinderGeometry(0.2, 0.2, 0.72, 16).translate(0.33, 7.4, 0), C('#6f7270')), paint(new THREE.CylinderGeometry(0.215, 0.215, 0.05, 16).translate(0.33, 7.78, 0), C('#6f7270')), paint(new THREE.BoxGeometry(0.05, 0.9, 0.06).translate(0.14, 9.0, 0.5).rotateX(0), cArm), paint(new THREE.CylinderGeometry(0.022, 0.022, 2.2, 6).translate(0.15, 1.1, 0.05), C('#6f7270')));
     return mergeGeos(parts);
   })();
-  var poleMat = litMaterial(std({ vertexColors: true, roughness: 0.85, metalness: 0 }), { key: 'pole' });
+  var poleMat = litMaterial(std({ vertexColors: true, roughness: 0.85, metalness: 0 }), { key: 'pole', vhead: 'varying vec3 vLp;\n', vmain: 'vLp = position;', fhead: 'varying vec3 vLp;\n',
+    color: '{ float an = atan(vLp.z, vLp.x), wood = step(length(vLp.xz), 0.17), g = dnoise(vec2(an * 7.0 + vWP.x * 3.0, vLp.y * 0.9)) * 0.55 + dnoise(vec2(an * 22.0, vLp.y * 2.3)) * 0.45, crackW = smoothstep(0.30, 0.18, g); diffuseColor.rgb *= mix(1.0, (0.62 + 0.75 * g) * (1.0 - 0.6 * crackW), wood); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.18, 0.165) * (0.6 + 0.8 * g), 0.45 * wood); diffuseColor.rgb *= 1.0 - 0.3 * uWet; }' });
   var wireMat = new THREE.LineBasicMaterial({ color: C('#1c1c1b') });
   function buildPoles(group, poles) {
     var p0 = poles[0], im = new THREE.InstancedMesh(shareGeo(poleGeo, p0[0], p0[1], p0[2], 400), poleMat, poles.length);
@@ -628,7 +633,7 @@
   })();
   var shopSignMat = litMaterial(std({ map: shopSignTex, roughness: 0.55, metalness: 0 }), { key: 'sign', fhead: 'uniform float uTime;\n',
     color: 'diffuseColor.rgb *= 0.86 + 0.2 * dfbm(vWP.xy * 1.7 + vWP.z);',
-    post: '{ float sid = dh1(floor(vWP.xz / 7.0)), buzz = sid > 0.8 ? step(0.25, dh1(vec2(floor(uTime * 11.0), floor(sid * 90.0)))) : 1.0; gl_FragColor.rgb += diffuseColor.rgb * uNight * step(0.3, sid) * buzz * 1.05; }' });
+    pre: '{ float sid = dh1(floor(vWP.xz / 7.0)), buzz = sid > 0.8 ? step(0.25, dh1(vec2(floor(uTime * 11.0), floor(sid * 90.0)))) : 1.0; gl_FragColor.rgb += diffuseColor.rgb * uNight * step(0.3, sid) * buzz * 1.05; }' });
   /* neon: an eye, a moon, a hand, a key, a fish, a spiral, a cup, a clock with no hands */
   var shopNeonTex = picture(1024, 512, function (g) {
     var COL = ['#ff5a2a', '#ffd36a', '#ff4f7a', '#5affc0', '#57b8ff', '#ff8a2a', '#ff5a5a', '#c08bff'];
