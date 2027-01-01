@@ -427,8 +427,8 @@
     carMat.onBeforeCompile = function (sh) {
       prev(sh);
       sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', [
-        '#ifdef USE_COLOR', ' vColor = color;', '#endif',
-        '#ifdef USE_INSTANCING_COLOR', ' vColor = mix(color, color * instanceColor, aPaint);', '#endif'
+        '#ifdef USE_COLOR', ' vColor = vec4(color, 1.0);', '#endif',
+        '#ifdef USE_INSTANCING_COLOR', ' vColor.rgb = mix(color, color * instanceColor.rgb, aPaint);', '#endif'
       ].join('\n'));
     };
   })();
@@ -517,7 +517,7 @@
       gr.addColorStop(0, 'rgba(0,0,0,0.65)'); gr.addColorStop(0.6, 'rgba(0,0,0,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     });
-    t.encoding = THREE.LinearEncoding;
+    t.colorSpace = THREE.NoColorSpace;
     var geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
     var m = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, color: 0x000000 }), BLOBS);
     m.count = 0; m.frustumCulled = false; m.renderOrder = 2; scene.add(m);

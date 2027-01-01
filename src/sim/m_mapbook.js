@@ -503,7 +503,7 @@
     var cache = new Map(), useN = 0, pinned = [], POOL = 8, ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     function newEntry() {
       var c = document.createElement('canvas'); c.width = TW; c.height = TH;
-      var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = ANISO;
+      var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO;
       return { c: c, g: c.getContext('2d', { willReadFrequently: true }), tex: t, key: null, used: 0 };
     }
     function pageTex(n) {

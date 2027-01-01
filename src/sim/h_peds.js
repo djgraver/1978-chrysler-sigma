@@ -457,8 +457,8 @@
     }
     pedMeshes.forEach(function (m, j) {
       m.count = used[j]; m.visible = used[j] > 0; if (!used[j]) return;
-      m.instanceMatrix.needsUpdate = true; m.instanceMatrix.updateRange.count = used[j] * 16;
-      var A = m.geometry.attributes; ['iPed', 'iPose', 'iShirt', 'iPants', 'iSkin', 'iExtra'].forEach(function (n) { A[n].needsUpdate = true; A[n].updateRange.count = used[j] * A[n].itemSize; });
+      m.instanceMatrix.needsUpdate = true; m.instanceMatrix.clearUpdateRanges(); m.instanceMatrix.addUpdateRange(0, used[j] * 16);
+      var A = m.geometry.attributes; ['iPed', 'iPose', 'iShirt', 'iPants', 'iSkin', 'iExtra'].forEach(function (n) { A[n].needsUpdate = true; A[n].clearUpdateRanges(); A[n].addUpdateRange(0, used[j] * A[n].itemSize); });
     });
     blobUsed.peds = total;
   }

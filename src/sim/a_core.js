@@ -2,6 +2,7 @@
   'use strict';
   var THREE = window.THREE;
   function $(id) { return document.getElementById(id); }
+  THREE.ColorManagement.enabled = false;      /* colours are turned into light by C(), where they are made */
   var stage = $('stage'), canvas = $('gl'), loadEl = $('loading'), loadMsg = $('loadmsg');
   if (!THREE) { loadMsg.textContent = 'The 3D engine could not load.'; return; }
   function C(hex) { return new THREE.Color(hex).convertSRGBToLinear(); }
@@ -21,27 +22,23 @@
   var DPR = Math.min(window.devicePixelRatio || 1, 1.5);
   renderer.setPixelRatio(DPR);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  var GL2 = renderer.capabilities.isWebGL2;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  var GL2 = true;
   var rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, rtRay, DEPTH_OK = false;
   function makeTargets(w, h) {
     if (rtMain) [rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, rtRay].forEach(function (r) { if (r) r.dispose(); });
     var pw = Math.max(2, Math.round(w * DPR)), ph = Math.max(2, Math.round(h * DPR));
-    if (GL2 && THREE.WebGLMultisampleRenderTarget) {
-      rtMain = new THREE.WebGLMultisampleRenderTarget(pw, ph, { type: THREE.HalfFloatType, format: THREE.RGBAFormat });
-      rtMain.samples = 4;
+    {
+      rtMain = new THREE.WebGLRenderTarget(pw, ph, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, samples: 4 });
       /* the depth of the scene, resolved with the picture, for the soft shading in corners */
       rtMain.depthTexture = new THREE.DepthTexture(pw, ph, THREE.UnsignedIntType); DEPTH_OK = true;
-    } else {
-      rtMain = new THREE.WebGLRenderTarget(pw, ph, { type: THREE.UnsignedByteType });
-      rtMain.texture.encoding = THREE.sRGBEncoding;
     }
     function small(d, type) { return new THREE.WebGLRenderTarget(Math.max(2, Math.round(pw / d)), Math.max(2, Math.round(ph / d)), { type: type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }); }
     var hf = GL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
     rtGlow = small(4, hf); rtGlowB = small(4, hf); rtRay = small(4, hf); rtHalo = small(16, hf); rtHaloB = small(16, hf);
     if (DEPTH_OK) { rtAO = small(2, THREE.UnsignedByteType); rtAOB = small(2, THREE.UnsignedByteType); }
   }
-  var LINEAR_RT = GL2 && !!THREE.WebGLMultisampleRenderTarget;
+  var LINEAR_RT = true;
   var scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0xbfd0de, 900, 17000);
   var camera = new THREE.PerspectiveCamera(55, 1, 0.3, 46000);
@@ -52,7 +49,7 @@
   var PICTURES = [];
   function picture(w, h, draw, aniso) {
     var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), t = new THREE.CanvasTexture(c);
-    t.encoding = THREE.sRGBEncoding; t.anisotropy = aniso || 1;
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso || 1;
     t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
     c.addEventListener('contextrestored', t.redraw);
     t.redraw(); PICTURES.push(t); return t;

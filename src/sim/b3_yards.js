@@ -29,7 +29,7 @@
         'float bend = max(position.y, 0.0) * (0.05 + 0.22 * uWind); transformed.x += sin(uTime * 2.1 + ip.x * 0.35 + ip.z * 0.2) * bend; transformed.z += cos(uTime * 1.6 + ip.z * 0.4) * bend * 0.6;'
       ].join('\n')).replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(normal);')
       /* both faces of a blade take the light of the ground they stand on */
-      ; sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 geometryNormal = normal;');
+      ; sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
     };
     var mesh = new THREE.InstancedMesh(geo, mat, N * N), c1 = new THREE.Color(1, 1, 1), zero = new THREE.Matrix4().makeScale(0, 0, 0), e = new THREE.Euler();
     mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false;

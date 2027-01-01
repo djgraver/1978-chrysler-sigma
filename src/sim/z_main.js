@@ -469,8 +469,8 @@
     if (sigma.lens) sigma.lens.emissive.setRGB(1.0, 0.92, 0.75).multiplyScalar(lightsOn ? 2.2 : 0);
     if (sigma.tail) sigma.tail.emissive.setRGB(1, 0.05, 0.03).multiplyScalar(car.brake ? 6 : lightsOn ? 2.4 : 0.12);
     /* v16: what the bumpers mirror below the horizon is the road, as bright as the light falling on it */
-    sigma.road.value.copy(sun.color).multiplyScalar(sun.intensity * Math.max(0, sdir.y));
-    vCol.copy(hemi.color).multiplyScalar(hemi.intensity * 0.8); sigma.road.value.add(vCol).multiply(ROADC);
+    sigma.road.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI * Math.max(0, sdir.y));
+    vCol.copy(hemi.color).multiplyScalar(hemi.intensity / Math.PI * 0.8); sigma.road.value.add(vCol).multiply(ROADC);
     if (lightsOn) { vCol.setRGB(0.045, 0.040, 0.032).multiplyScalar(LIT.uNight.value); sigma.road.value.add(vCol); }
     lampT += dt; if (lampT > 0.3) { lampT = 0; updateLampUniform(); }
     updateCarGlows();

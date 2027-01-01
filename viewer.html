@@ -158,10 +158,10 @@
 </div>
 
 <script src="three.min.js"></script>
-<script src="OrbitControls.js"></script>
 <script>
 (function () {
   var THREE = window.THREE;
+  THREE.ColorManagement.enabled = false;      /* colours are turned into light by C(), where they are made */
   var stage = document.getElementById('stage');
   var canvas = document.getElementById('gl');
   if (!THREE || !THREE.OrbitControls) {
@@ -171,9 +171,8 @@
 
   var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.setClearColor(0x000000, 0);
 
   var scene = new THREE.Scene();
@@ -196,14 +195,14 @@
       .forEach(function (r) { g.fillRect(r[0], r[1], r[2], r[3]); });
     var tex = new THREE.CanvasTexture(c);
     tex.mapping = THREE.EquirectangularReflectionMapping;
-    tex.encoding = THREE.sRGBEncoding;
+    tex.colorSpace = THREE.SRGBColorSpace;
     var pm = new THREE.PMREMGenerator(renderer);
     scene.environment = pm.fromEquirectangular(tex).texture;
     tex.dispose(); pm.dispose();
   }
   lightRoom();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x6a6660, 0.75));
-  var key = new THREE.DirectionalLight(0xffffff, 0.95);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x6a6660, 2.36));
+  var key = new THREE.DirectionalLight(0xffffff, 2.98);
   key.position.set(3.5, 8, 5);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
@@ -212,7 +211,7 @@
   key.shadow.camera.near = 1; key.shadow.camera.far = 22;
   key.shadow.bias = -0.0006;
   scene.add(key);
-  var rim = new THREE.DirectionalLight(0xdfe8ff, 0.6);
+  var rim = new THREE.DirectionalLight(0xdfe8ff, 1.88);
   rim.position.set(-5, 4, -4);
   scene.add(rim);
 
@@ -419,7 +418,7 @@
       if (first) first.call(mat, sh, r);
       sh.uniforms.uRoad = ROAD;
       sh.fragmentShader = 'uniform vec3 uRoad;\n' + sh.fragmentShader.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' +
-        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\n  { vec3 rw = inverseTransformDirection(reflect(-geometry.viewDir, geometry.normal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
+        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\n  { vec3 rw = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
     };
     mat.customProgramCacheKey = function () { return 'mirror' + (key ? key.call(mat) : ''); };
     return mat;
@@ -810,7 +809,7 @@
   var PICTURES = [];
   function canvasTex(w, h, draw) {
     var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
-    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+    var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
     t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
     c.addEventListener('contextrestored', t.redraw);
     t.redraw(); PICTURES.push(t); return t;

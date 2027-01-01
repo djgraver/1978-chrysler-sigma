@@ -297,6 +297,7 @@
   'use strict';
   var THREE = window.THREE;
   function $(id) { return document.getElementById(id); }
+  THREE.ColorManagement.enabled = false;      /* colours are turned into light by C(), where they are made */
   var stage = $('stage'), canvas = $('gl'), loadEl = $('loading'), loadMsg = $('loadmsg');
   if (!THREE) { loadMsg.textContent = 'The 3D engine could not load.'; return; }
   function C(hex) { return new THREE.Color(hex).convertSRGBToLinear(); }
@@ -316,27 +317,23 @@
   var DPR = Math.min(window.devicePixelRatio || 1, 1.5);
   renderer.setPixelRatio(DPR);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  var GL2 = renderer.capabilities.isWebGL2;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  var GL2 = true;
   var rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, rtRay, DEPTH_OK = false;
   function makeTargets(w, h) {
     if (rtMain) [rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, rtRay].forEach(function (r) { if (r) r.dispose(); });
     var pw = Math.max(2, Math.round(w * DPR)), ph = Math.max(2, Math.round(h * DPR));
-    if (GL2 && THREE.WebGLMultisampleRenderTarget) {
-      rtMain = new THREE.WebGLMultisampleRenderTarget(pw, ph, { type: THREE.HalfFloatType, format: THREE.RGBAFormat });
-      rtMain.samples = 4;
+    {
+      rtMain = new THREE.WebGLRenderTarget(pw, ph, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, samples: 4 });
       /* the depth of the scene, resolved with the picture, for the soft shading in corners */
       rtMain.depthTexture = new THREE.DepthTexture(pw, ph, THREE.UnsignedIntType); DEPTH_OK = true;
-    } else {
-      rtMain = new THREE.WebGLRenderTarget(pw, ph, { type: THREE.UnsignedByteType });
-      rtMain.texture.encoding = THREE.sRGBEncoding;
     }
     function small(d, type) { return new THREE.WebGLRenderTarget(Math.max(2, Math.round(pw / d)), Math.max(2, Math.round(ph / d)), { type: type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }); }
     var hf = GL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
     rtGlow = small(4, hf); rtGlowB = small(4, hf); rtRay = small(4, hf); rtHalo = small(16, hf); rtHaloB = small(16, hf);
     if (DEPTH_OK) { rtAO = small(2, THREE.UnsignedByteType); rtAOB = small(2, THREE.UnsignedByteType); }
   }
-  var LINEAR_RT = GL2 && !!THREE.WebGLMultisampleRenderTarget;
+  var LINEAR_RT = true;
   var scene = new THREE.Scene();
   scene.fog = new THREE.Fog(0xbfd0de, 900, 17000);
   var camera = new THREE.PerspectiveCamera(55, 1, 0.3, 46000);
@@ -347,7 +344,7 @@
   var PICTURES = [];
   function picture(w, h, draw, aniso) {
     var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), t = new THREE.CanvasTexture(c);
-    t.encoding = THREE.sRGBEncoding; t.anisotropy = aniso || 1;
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso || 1;
     t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
     c.addEventListener('contextrestored', t.redraw);
     t.redraw(); PICTURES.push(t); return t;
@@ -909,7 +906,7 @@
       if (first) first.call(mat, sh, r);
       sh.uniforms.uRoad = ROAD;
       sh.fragmentShader = 'uniform vec3 uRoad;\n' + sh.fragmentShader.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' +
-        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\n  { vec3 rw = inverseTransformDirection(reflect(-geometry.viewDir, geometry.normal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
+        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\n  { vec3 rw = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
     };
     mat.customProgramCacheKey = function () { return 'mirror' + (key ? key.call(mat) : ''); };
     return mat;
@@ -1299,7 +1296,7 @@
   var PICTURES = [];
   function canvasTex(w, h, draw) {
     var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
-    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+    var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
     t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
     c.addEventListener('contextrestored', t.redraw);
     t.redraw(); PICTURES.push(t); return t;
@@ -2527,7 +2524,7 @@
         'float bend = max(position.y, 0.0) * (0.05 + 0.22 * uWind); transformed.x += sin(uTime * 2.1 + ip.x * 0.35 + ip.z * 0.2) * bend; transformed.z += cos(uTime * 1.6 + ip.z * 0.4) * bend * 0.6;'
       ].join('\n')).replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(normal);')
       /* both faces of a blade take the light of the ground they stand on */
-      ; sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 geometryNormal = normal;');
+      ; sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
     };
     var mesh = new THREE.InstancedMesh(geo, mat, N * N), c1 = new THREE.Color(1, 1, 1), zero = new THREE.Matrix4().makeScale(0, 0, 0), e = new THREE.Euler();
     mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false;
@@ -4868,8 +4865,8 @@
     carMat.onBeforeCompile = function (sh) {
       prev(sh);
       sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', [
-        '#ifdef USE_COLOR', ' vColor = color;', '#endif',
-        '#ifdef USE_INSTANCING_COLOR', ' vColor = mix(color, color * instanceColor, aPaint);', '#endif'
+        '#ifdef USE_COLOR', ' vColor = vec4(color, 1.0);', '#endif',
+        '#ifdef USE_INSTANCING_COLOR', ' vColor.rgb = mix(color, color * instanceColor.rgb, aPaint);', '#endif'
       ].join('\n'));
     };
   })();
@@ -4958,7 +4955,7 @@
       gr.addColorStop(0, 'rgba(0,0,0,0.65)'); gr.addColorStop(0.6, 'rgba(0,0,0,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
     });
-    t.encoding = THREE.LinearEncoding;
+    t.colorSpace = THREE.NoColorSpace;
     var geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2);
     var m = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, color: 0x000000 }), BLOBS);
     m.count = 0; m.frustumCulled = false; m.renderOrder = 2; scene.add(m);
@@ -5752,16 +5749,16 @@
     scene.fog.color.copy(hor);
     scene.fog.near = W.fn * (1 - 0.6 * DECAY); scene.fog.far = W.ff * (1 - 0.62 * DECAY);
     var sunUp = sstep(-0.03, 0.12, e);
-    sun.color.copy(sunc); sun.intensity = 1.35 * sunUp * (1 - 0.82 * W.cloud * (0.6 + 0.4 * W.dark)) * (1 - 0.5 * DECAY);
-    sun.castShadow = sun.intensity > 0.12 && SHQ > 0;
+    sun.color.copy(sunc); sun.intensity = Math.PI * 1.35 * sunUp * (1 - 0.82 * W.cloud * (0.6 + 0.4 * W.dark)) * (1 - 0.5 * DECAY);
+    sun.castShadow = sun.intensity > 0.38 && SHQ > 0;
     hemi.color.copy(zen).lerp(hor, 0.5).multiplyScalar(1.25); hemi.groundColor.setRGB(0.25, 0.23, 0.2).multiplyScalar(0.35 + 0.65 * sstep(-0.1, 0.3, e));
     hemi.intensity = 0.3 + 0.6 * sstep(-0.15, 0.35, e) * (1 - 0.3 * W.dark) + 0.25 * W.cloud * sstep(0, 0.3, e);
-    moon.intensity = 0.42 * night * (1 - W.cloud * 0.7);
+    moon.intensity = Math.PI * 0.42 * night * (1 - W.cloud * 0.7);
     hemi.intensity += 0.22 * DECAY * sstep(-0.2, 0.2, e);
     waterU.uSun.value.copy(sdir); waterU.uSunCol.value.copy(sunc).multiplyScalar(sunUp); waterU.uZen.value.copy(zen); waterU.uHor.value.copy(hor);
     waterU.uFogC.value.copy(hor); waterU.uFogN.value = W.fn; waterU.uFogF.value = W.ff; waterU.uCloud.value = W.cloud; waterU.uWind.value = W.wind;
     /* the sky now lights the scene through the environment map, so the hemisphere fill is lighter */
-    hemi.intensity *= scene.environment ? 0.55 : 1; hemi.intensity += 0.2 * sstep(0.3, 0.05, Math.abs(e - 0.05));
+    hemi.intensity *= scene.environment ? 0.55 : 1; hemi.intensity += 0.2 * sstep(0.3, 0.05, Math.abs(e - 0.05)); hemi.intensity *= Math.PI;
     updateEnv(dt);
     exposure = 0.95 + 0.72 * night + 0.25 * W.dark * (1 - night) + 0.5 * sstep(0.34, 0.06, e) * (1 - night);      /* v15: the camera opens up as the sun goes down */
     return e;
@@ -6753,8 +6750,8 @@
     }
     pedMeshes.forEach(function (m, j) {
       m.count = used[j]; m.visible = used[j] > 0; if (!used[j]) return;
-      m.instanceMatrix.needsUpdate = true; m.instanceMatrix.updateRange.count = used[j] * 16;
-      var A = m.geometry.attributes; ['iPed', 'iPose', 'iShirt', 'iPants', 'iSkin', 'iExtra'].forEach(function (n) { A[n].needsUpdate = true; A[n].updateRange.count = used[j] * A[n].itemSize; });
+      m.instanceMatrix.needsUpdate = true; m.instanceMatrix.clearUpdateRanges(); m.instanceMatrix.addUpdateRange(0, used[j] * 16);
+      var A = m.geometry.attributes; ['iPed', 'iPose', 'iShirt', 'iPants', 'iSkin', 'iExtra'].forEach(function (n) { A[n].needsUpdate = true; A[n].clearUpdateRanges(); A[n].addUpdateRange(0, used[j] * A[n].itemSize); });
     });
     blobUsed.peds = total;
   }
@@ -8411,7 +8408,7 @@
     var cache = new Map(), useN = 0, pinned = [], POOL = 8, ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     function newEntry() {
       var c = document.createElement('canvas'); c.width = TW; c.height = TH;
-      var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = ANISO;
+      var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO;
       return { c: c, g: c.getContext('2d', { willReadFrequently: true }), tex: t, key: null, used: 0 };
     }
     function pageTex(n) {
@@ -9520,8 +9517,8 @@
     if (sigma.lens) sigma.lens.emissive.setRGB(1.0, 0.92, 0.75).multiplyScalar(lightsOn ? 2.2 : 0);
     if (sigma.tail) sigma.tail.emissive.setRGB(1, 0.05, 0.03).multiplyScalar(car.brake ? 6 : lightsOn ? 2.4 : 0.12);
     /* v16: what the bumpers mirror below the horizon is the road, as bright as the light falling on it */
-    sigma.road.value.copy(sun.color).multiplyScalar(sun.intensity * Math.max(0, sdir.y));
-    vCol.copy(hemi.color).multiplyScalar(hemi.intensity * 0.8); sigma.road.value.add(vCol).multiply(ROADC);
+    sigma.road.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI * Math.max(0, sdir.y));
+    vCol.copy(hemi.color).multiplyScalar(hemi.intensity / Math.PI * 0.8); sigma.road.value.add(vCol).multiply(ROADC);
     if (lightsOn) { vCol.setRGB(0.045, 0.040, 0.032).multiplyScalar(LIT.uNight.value); sigma.road.value.add(vCol); }
     lampT += dt; if (lampT > 0.3) { lampT = 0; updateLampUniform(); }
     updateCarGlows();
