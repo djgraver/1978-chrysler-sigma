@@ -381,7 +381,7 @@
       g.setAttribute('aWin', new THREE.Float32BufferAttribute(W, 3));
       g.setAttribute('aMat', new THREE.Float32BufferAttribute(M, 2));
       var mesh = new THREE.Mesh(g, houseMat);
-      mesh.castShadow = detail === 2; mesh.receiveShadow = detail === 2;
+      mesh.castShadow = detail > 0; mesh.receiveShadow = true; bigCaster(mesh);
       group.add(mesh); buildShopSigns(group, SG);
     }
     return occ;
@@ -576,7 +576,7 @@
         im.setColorAt(q, tcol);
       }
       stmp.set(1, 1, 1);
-      im.castShadow = detail >= 1;
+      im.castShadow = detail >= 1; im.receiveShadow = true; bigCaster(im);
       group.add(im);
     }
   }

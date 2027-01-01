@@ -7,7 +7,7 @@
      ========================================================== */
   var sigma = buildSigma();
   var carG = sigma.group; carG.rotation.order = 'YZX'; scene.add(carG);
-  carG.traverse(function (o) { if (o.isMesh) o.castShadow = true; });
+  carG.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); noProbe(carG);
   sigma.wheels.forEach(function (w) { w.rotation.order = 'YZX'; });
   var WB = sigma.axF - sigma.axR;
   var VMAX = 100 / 3.6;
@@ -470,7 +470,7 @@
   /* who drives where is in d_traffic.js; this draws them, and the cars parked in the driveways */
   function drawTraffic(dt) {
     var q, o;
-    typeMeshes.forEach(function (tm) { tm.used = 0; tm.usedF = 0; });
+    typeMeshes.forEach(function (tm) { tm.used = 0; tm.usedF = 0; }); nearCars.length = 0;
     var nb = 0;
     for (q = 0; q < others.length; q++) {
       o = others[q];
@@ -481,7 +481,7 @@
       o.bob += dt * (1 + o.v * 0.4);
       qtmp.setFromEuler(eTmp.set(Math.sin(o.bob * 1.7) * 0.004 * Math.min(1, o.v / 5), o.h, o.pitch, 'YZX'));
       mtmp.compose(vtmp.set(o.x, o.y + Math.sin(o.bob * 2.3) * 0.006, o.z), qtmp, stmp);
-      if (near) { tmz.paint.setMatrixAt(tmz.used, mtmp); tmz.glass.setMatrixAt(tmz.used, mtmp); tmz.paint.setColorAt(tmz.used, o.col); o.slot = tmz.used; tmz.used++; }
+      if (near) { tmz.paint.setMatrixAt(tmz.used, mtmp); tmz.glass.setMatrixAt(tmz.used, mtmp); tmz.paint.setColorAt(tmz.used, o.col); o.slot = tmz.used; tmz.used++; nearCars.push([(o.x - camera.position.x) * (o.x - camera.position.x) + (o.z - camera.position.z) * (o.z - camera.position.z), o, mtmp.clone()]); }
       else { tmz.paintF.setMatrixAt(tmz.usedF, mtmp); tmz.glassF.setMatrixAt(tmz.usedF, mtmp); tmz.paintF.setColorAt(tmz.usedF, o.col); o.slot = tmz.usedF; tmz.usedF++; }
       blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7);
     }
@@ -506,6 +506,17 @@
       if (tm.paintF.instanceColor) tm.paintF.instanceColor.needsUpdate = true;
     });
     blobUsed.cars = nb;
+    /* the nearest cars tell the picture how they move, and light the road with their own headlights */
+    nearCars.sort(function (a, b) { return a[0] - b[0]; });
+  }
+  var nearCars = [];
+  function carsToView() {
+    var n = 0, P = GU.uBeamP.value, D = GU.uBeamD.value, on = LIT.uNight.value > 0.05;
+    for (var q = 0; q < nearCars.length; q++) {
+      var o = nearCars[q][1], T = TYPES[o.type]; if (q < 11) mover(o, nearCars[q][2], T.L / 2 + 0.12, T.H / 2 + 0.2, T.W / 2 + 0.15, T.H / 2);
+      if (on && n < NBEAM && nearCars[q][0] < 70 * 70 && T.lamps) { var c = Math.cos(o.h), s = Math.sin(o.h); P.set([o.x + c * T.lamps.fx, o.y + T.lamps.y, o.z - s * T.lamps.fx, 700 * LIT.uNight.value], n * 4); lp.set(c, -0.06, -s).normalize(); D.set([lp.x, lp.y, lp.z, 0], n * 4); n++; }
+    }
+    GU.uLampN.value[1] = n;
   }
   var eTmp = new THREE.Euler();
 

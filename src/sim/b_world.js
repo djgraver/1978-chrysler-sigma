@@ -249,7 +249,7 @@
     ].join('\n'),
     rough: 'roughnessFactor = rr;',
     normal: '{ float f = detailFade(1.5, 12.0) * (1.0 - puddle); if (f > 0.0) { vec2 p = vec2(vWP.x * 31.0 + vWP.z * 19.0, vWP.z * 31.0 - vWP.x * 19.0); float h0 = dnoise(p), hx = dnoise(p + vec2(0.1, 0.0)), hz = dnoise(p + vec2(0.0, 0.1)); normal = bumpN(normal, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), (hx - h0) * 0.7 * f, (hz - h0) * 0.7 * f); } }',
-    pre: 'gl_FragColor.rgb += nightSpec(vWP, normalize(vWN), normalize(cameraPosition - vWP), rr) * (0.3 + uWet);'
+    defines: { USE_SSR: 1 }
   });
   /* paint, wear, gutters and gravel laid on the ground: vertex colours with alpha */
   var decalMat = litMaterial(std({ vertexColors: true, transparent: true, depthWrite: false, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), { key: 'decal',
@@ -387,7 +387,7 @@
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setIndex(idx);
     var land = new THREE.Mesh(geo, landMat);
-    land.receiveShadow = L === 2;
+    land.receiveShadow = true; land.castShadow = true; bigCaster(land);
     group.add(land);
     }
     var info = { lamps: [], sigs: [], poles: [] };
