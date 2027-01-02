@@ -183,7 +183,7 @@
       '#endif',
       'return gC;'].join('\n'));
     /* the alpha of a solid thing says how much of its light is indirect: that is the part corners take away (see the AO in e_view.js) */
-    swap('lights_physical_fragment', 'material.clearcoatF0 = vec3( 0.04 );', 'material.clearcoatF0 = vec3( 0.062 );');     /* thick enamel, polished every Sunday */
+    swap('lights_physical_fragment', 'material.clearcoatF0 = vec3( 0.04 );', 'material.clearcoatF0 = vec3( 0.08 );');     /* thick enamel, polished every Sunday */
     swap('opaque_fragment', 'gl_FragColor = vec4( outgoingLight, diffuseColor.a );', [
       'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
       '#if defined(OPAQUE) && defined(STANDARD)',
@@ -237,6 +237,8 @@
   function bigCaster(o) { o.layers.enable(3); return o; }
   function noProbe(o) { o.traverse(function (m) { m.layers.disable(0); m.layers.enable(1); }); return o; }
   camera.layers.enable(1);
+  /* and layers 10 on each belong to one view: the lists of trees, lamps and poles that it can see (g_batch.js) */
+  var SCATTER_PASS = { main: 10, c0: 11, c1: 12, c2: 13, c3: 14, probe: 15, top: 16, head: 17, rear: 18 };
 
   /* ---------- the Sigma's own headlights: one lamp with the pattern of two sealed beams, and a shadow ---------- */
   var headLight = new THREE.SpotLight(0xfff0d0, 0, 120, 0.62, 0.9, 1.7);

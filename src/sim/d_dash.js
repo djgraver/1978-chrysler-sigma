@@ -146,7 +146,7 @@
       root: root,
       update: function (dt) {
         var inside = camMode === 1 && !DBG.cam || DBG.cam && DBG.dash; live.visible = tuner.visible = inside; var n = LIT.uNight.value;
-        print.emissive.setRGB(1.05 * n, 0.66 * n, 0.30 * n); if (!inside) return;
+        print.emissive.setRGB(0.16 + 1.05 * n, 0.15 + 0.62 * n, 0.13 + 0.28 * n); if (!inside) return;
         sh.v += (Math.abs(car.v) * 3.6 - sh.v) * Math.min(1, dt * 8); sh.f += (car.fuel / TANK - sh.f) * Math.min(1, dt * 1.5); sh.t += ((car.engineOn ? 0.5 : 0) - sh.t) * Math.min(1, dt * 0.02);
         speed.rotation.x = turn(Math.PI * 0.75, Math.PI * 2.25, sh.v / 180 + Math.sin(simTime * 31) * 0.0012 * Math.min(1, sh.v / 20));
         fuel.rotation.x = turn(Math.PI * 1.14, Math.PI * 1.86, sh.f + car.ax * 0.004); temp.rotation.x = turn(Math.PI * 0.86, Math.PI * 0.14, sh.t);

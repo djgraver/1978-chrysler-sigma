@@ -78,7 +78,7 @@
   })();
 
   var SCATTER = (function () {
-    var PASS = { main: 10, c0: 11, c1: 12, c2: 13, c3: 14, probe: 15, top: 16, head: 17 }, SHAPE = [], KIND = [], sets = {}, groups = new Set(), dirty = true, N = 0, X, Y, Z, R, K, MAT, COL, PLOT = [], P = new Float32Array(24);
+    var PASS = SCATTER_PASS, SHAPE = [], KIND = [], sets = {}, groups = new Set(), dirty = true, N = 0, X, Y, Z, R, K, MAT, COL, PLOT = [], P = new Float32Array(24);
     for (var p in PASS) sets[p] = [];
     /* o: pre (drawn first, depth only), shade (depth material for shadows), cast, top (counts as something overhead) */
     function shape(geo, mat, o) { SHAPE.push(Object.assign({ geo: geo, mat: mat, need: 0 }, o || {})); return SHAPE.length - 1; }
@@ -130,5 +130,5 @@
   });
   var LAMPK = SCATTER.kind(SCATTER.shape(lampGeo[0], lampMat), SCATTER.shape(lampGeo[1], lampMat), 55, 4.3, 3.8), POLEK = SCATTER.kind(SCATTER.shape(poleGeo[0], poleMat, { cast: true }), SCATTER.shape(poleGeo[1], poleMat, { cast: true }), 55, 5.3, 5);
   function warmLists() {      /* make every list once, so that their shaders are ready before the first picture */
-    scene.updateMatrixWorld(); camera.updateMatrixWorld(); SCATTER.fill('main', camera, car.x, car.z, 1); SCATTER.fill('probe', probeCam.children[0], car.x, car.z, 0); for (var i = 0; i < NCAS; i++) SUNS[i].shadow.needsUpdate = true; scatterSuns();
+    scene.updateMatrixWorld(); camera.updateMatrixWorld(); SCATTER.fill('main', camera, car.x, car.z, 1); SCATTER.fill('probe', probeCam.children[0], car.x, car.z, 0); SCATTER.fill('rear', camera, car.x, car.z, 1); for (var i = 0; i < NCAS; i++) SUNS[i].shadow.needsUpdate = true; scatterSuns();
   }

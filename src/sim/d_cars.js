@@ -10,6 +10,7 @@
   /* v18: the Sigma is some three hundred separate parts. Those that never move on their own are joined into one mesh for each
      material, so that the shadow maps and the picture draw a few dozen things instead. */
   sigma.wheels.forEach(function (w) { w.userData.moves = true; }); if (sigma.sw) sigma.sw.userData.moves = true;
+  carG.traverse(function (o) { if (o.userData.looksBack) o.userData.moves = true; });      /* the two mirrors: e_view.js puts a picture in them */
   (function () { var old = []; carG.traverse(function (o) { if (o.userData.dash) old.push(o); }); old.forEach(function (o) { o.parent.remove(o); }); })();      /* d_dash.js has a better one */
   function weldParts(carG) {
     var by = new Map(), gone = [], m4 = new THREE.Matrix4(), v = new THREE.Vector3(), nm = new THREE.Matrix3();

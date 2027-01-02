@@ -259,6 +259,26 @@
     GU.uTop.value.set([px, pz, 1 / TOPW, 1]);
   }
 
+  /* ---------- the driver's mirrors: what is behind, drawn small, one mirror on each picture ---------- */
+  var REAR = (function () {
+    var L = [['inside', 384, 80, 0.207 / 0.042, 15, [0.386, 1.2605 + sigma.cab, 0], [-1, -0.035, 0.0], 0.94], ['door', 256, 144, 0.126 / 0.072, 19, [0.47, sigma.door ? sigma.door.y : 0.97, 0.86], [-1, -0.06, 0.10], 0.9]], n = 0;
+    L = L.map(function (q) {
+      var glass = null; carG.traverse(function (o) { if (o.userData.looksBack === q[0]) glass = o; }); if (!glass) return null;
+      var t = rt(q[1], q[2], { depthBuffer: true, generateMipmaps: false }), c = new THREE.PerspectiveCamera(q[4], q[3], 0.3, 2600), day = glass.material; c.layers.set(0); c.layers.enable(SCATTER_PASS.rear);
+      glass.geometry.computeBoundingBox(); var bb = glass.geometry.boundingBox;
+      var m = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { t: { value: t.texture }, uB: { value: new THREE.Vector4(bb.min.x, bb.min.y, 1 / (bb.max.x - bb.min.x), 1 / (bb.max.y - bb.min.y)) }, uK: { value: q[7] } },
+        vertexShader: 'varying vec2 vU; uniform vec4 uB; void main(){ vU = (position.xy - uB.xy) * uB.zw; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform sampler2D t; uniform float uK; varying vec2 vU; void main(){ vec2 e = min(vU, 1.0 - vU) * vec2(5.0, 1.0); vec3 c = texture2D(t, vec2(1.0 - vU.x, vU.y)).rgb * uK * vec3(0.93, 0.97, 1.0); c *= 0.55 + 0.45 * smoothstep(0.0, 0.06, min(e.x, e.y)); gl_FragColor = vec4(c, 0.0); }' });
+      return { glass: glass, t: t, c: c, mat: m, day: day, at: new THREE.Vector3().fromArray(q[5]), to: new THREE.Vector3().fromArray(q[6]).normalize() };
+    }).filter(Boolean);
+    var d = new THREE.Vector3();
+    return function (inside) {
+      var on = inside && GFX.level !== 'low'; L.forEach(function (q) { q.glass.material = on ? q.mat : q.day; }); if (!on || !L.length) return;
+      var q = L[n++ % L.length], gn2 = GU.uGN.value[2]; q.c.position.copy(q.at).applyMatrix4(carG.matrixWorld); d.copy(q.to).transformDirection(carG.matrixWorld).add(q.c.position); q.c.up.set(0, 1, 0).transformDirection(carG.matrixWorld); q.c.lookAt(d); q.c.updateMatrixWorld();
+      SCATTER.fill('rear', q.c, q.c.position.x, q.c.position.z, 0.5); GU.uGN.value[2] = 0; renderer.setRenderTarget(q.t); renderer.autoClear = true; renderer.render(scene, q.c); renderer.autoClear = false; GU.uGN.value[2] = gn2;
+    };
+  })();
+
   function halton(i, b) { var f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; }
   /* things that carry their own movement: [matrix now, half length, half height, half width, middle height]. The Sigma is first. */
   var moverM = new THREE.Matrix4(), moverKeep = new Map();
@@ -301,7 +321,7 @@
     /* maps first: shadows are drawn by the first picture of the scene that asks for them */
     renderer.shadowMap.autoUpdate = false;
     scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false;      /* once for all the pictures that follow */
-    drawTop(car.x, car.y, car.z); drawProbe(car.x, car.y + 0.95, car.z);
+    drawTop(car.x, car.y, car.z); drawProbe(car.x, car.y + 0.95, car.z); REAR(camMode === 1);
     renderer.shadowMap.needsUpdate = true; scatterSuns(); SCATTER.fill('main', camera, camera.position.x, camera.position.z, GFX.q.trees); glowMat.visible = LIT.uNight.value > 0.01;
     projKeep.copy(camera.projectionMatrix); camera.projectionMatrix.elements[8] -= 2 * jx / VIEW.rw; camera.projectionMatrix.elements[9] -= 2 * jy / VIEW.rh; camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     renderer.setRenderTarget(T.main); renderer.autoClear = true; renderer.render(scene, camera); renderer.autoClear = false;
