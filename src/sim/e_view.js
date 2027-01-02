@@ -280,14 +280,16 @@
   })();
 
   function halton(i, b) { var f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; }
-  /* things that carry their own movement: [matrix now, half length, half height, half width, middle height]. The Sigma is first. */
+  /* things that carry their own movement: [matrix now, half length, half height, half width, middle height, the box's own matrix if it has one].
+     The Sigma is first. The road under a car must stay out of its box: taken for part of the car, it would be smeared along with it, in a
+     rectangle as big as the car. */
   var moverM = new THREE.Matrix4(), moverKeep = new Map();
-  function mover(key, mat, hx, hy, hz, cy) { VIEW.movers.push([key, mat, hx, hy, hz, cy]); }
+  function mover(key, mat, hx, hy, hz, cy, box) { var lo = Math.max(cy - hy, 0.06), hi = cy + hy; VIEW.movers.push([key, mat, hx, (hi - lo) / 2, hz, (hi + lo) / 2, box || mat]); }
   function setMovers() {
     var n = Math.min(12, VIEW.movers.length), I = PU.uMI.value, D = PU.uMD.value, B = PU.uMB.value, seen = new Map();
     for (var i = 0; i < n; i++) {
-      var q = VIEW.movers[i], prev = moverKeep.get(q[0]); moverM.copy(q[1]).invert(); I.set(moverM.elements, i * 16);
-      var now = new THREE.Matrix4().copy(q[1]); moverM.premultiply(prev || now); D.set(moverM.elements, i * 16); B.set([q[2], q[3], q[4], q[5]], i * 4); seen.set(q[0], now);
+      var q = VIEW.movers[i], prev = moverKeep.get(q[0]); moverM.copy(q[6]).invert(); I.set(moverM.elements, i * 16);
+      var now = new THREE.Matrix4().copy(q[1]); moverM.copy(q[1]).invert().premultiply(prev || now); D.set(moverM.elements, i * 16); B.set([q[2], q[3], q[4], q[5]], i * 4); seen.set(q[0], now);
     }
     moverKeep = seen; PU.uMN.value = n; VIEW.movers.length = 0;
   }

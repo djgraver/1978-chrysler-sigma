@@ -22,7 +22,7 @@ window.robot=function(part,of,mode,only){
    const ang=Math.atan2(-(P[j][1]-c.z),P[j][0]-c.x),da=Math.atan2(Math.sin(ang-c.h),Math.cos(ang-c.h));
    const p0=P[Math.max(0,idx-1)],p1=P[Math.min(m-1,idx+1)],tx=p1[0]-p0[0],tz=p1[1]-p0[1],tl=Math.hypot(tx,tz)||1,side=((c.x-P[idx][0])*tz-(c.z-P[idx][1])*tx)/tl; /* above 0: left of the line */
    I0=Math.max(-.25,Math.min(.25,I0-side*dt*.10));
-   const want=Math.max(-1,Math.min(1,(2*2.515*Math.sin(da)/Math.max(la,3)*1.12+I0*.12)*(1+Math.pow(Math.abs(c.vx)/7,1.6))/.6)),vt=Math.min(V[Math.min(m-1,idx+1)],Math.abs(side)>1.2?5:99); /* off its line: a driver slows down */
+   const want=Math.max(-1,Math.min(1,(2*2.515*Math.sin(da)/Math.max(la,3)*1.12+I0*.12)/S.steerLimit(c.vx))),vt=Math.min(V[Math.min(m-1,idx+1)],Math.abs(side)>1.2?5:99); /* off its line: a driver slows down */
    K.ArrowLeft=want>c.sIn+.03;K.ArrowRight=want<c.sIn-.03;if(Math.abs(want-c.sIn)<.03)c.sIn=want;K.ArrowUp=c.vx<vt;K.ArrowDown=c.vx>vt+.8&&c.vx>1;
    S.stepCar(dt);t+=dt;const st=Math.hypot(c.x-px,c.z-pz);dist+=st;if(st>4){why='teleport';hitAt=[px,pz];break}px=c.x;pz=c.z;
    if(c.impact>.8&&c.impact>hit){hit=c.impact;hitAt=[c.x,c.z]}
