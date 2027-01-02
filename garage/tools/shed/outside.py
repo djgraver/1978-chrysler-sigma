@@ -6,7 +6,7 @@ import bpy, bmesh
 from mathutils import Vector, Matrix
 bpy.ops.wm.read_factory_settings(use_empty=True)
 import light
-OUT = sys.argv[1]; WIDE = int(sys.argv[2]) if len(sys.argv) > 2 else 2048; N = int(sys.argv[3]) if len(sys.argv) > 3 else 16
+EXR = os.path.join(__import__('tempfile').gettempdir(), 'outside.exr'); OUT = sys.argv[1]; WIDE = int(sys.argv[2]) if len(sys.argv) > 2 else 2048; N = int(sys.argv[3]) if len(sys.argv) > 3 else 16
 SKY, TURN = os.environ.get('SKY', '/tmp/gfx/pm/xcom.mavrodiev.asset-library/package/HDRIs/kloofendal_48d_partly_cloudy_puresky_2k.hdr'), float(os.environ.get('TURN', 0))
 LOW, HIGH, TOP = -22.0, 34.0, 5.2                       # the strip that is kept, in degrees, and the brightest white (js/30_shed.js knows these)
 EYE = (0.0, 1.6, 0.0); rng = np.random.default_rng(4); R = os.path.join(HERE, '..', '..', '..') + '/'
@@ -143,7 +143,7 @@ for z0, z1 in ((-27, 7.5), (7.5, 42)):
     for x, v in ((-24.6, 9.1), (-23.9, 9.1), (-23.2, 9.1), (-22.6, 9.1), (-24.4, 7.9), (-22.8, 7.9)):
         p = [(x, gy(-23.6, z0) * (1 - t) + gy(-23.6, z1) * t + v - 1.1 * 4 * t * (1 - t), z0 + (z1 - z0) * t) for t in np.linspace(0, 1, 15)]; [L.rod(a, b, .012, (.02, .02, .02), 4) for a, b in zip(p, p[1:])]
 # the clothes hoist, with the week's washing on it
-hx, hz, hy = -12.2, 4.7, 0.0; GAL = (.42, .43, .42); L.rod((hx, -.1, hz), (hx, 2.35, hz), .028, GAL, 10); arm = [(hx + 2.0 * math.cos(.35 + k * math.pi / 2), 2.18, hz + 2.0 * math.sin(.35 + k * math.pi / 2)) for k in range(4)]
+hx, hz, hy = -15.6, 6.2, 0.0; GAL = (.42, .43, .42); L.rod((hx, -.1, hz), (hx, 2.35, hz), .028, GAL, 10); arm = [(hx + 2.0 * math.cos(.35 + k * math.pi / 2), 2.18, hz + 2.0 * math.sin(.35 + k * math.pi / 2)) for k in range(4)]
 for q in arm: L.rod((hx, 1.85, hz), q, .015, GAL, 6); L.rod((hx, 2.33, hz), q, .006, GAL, 4)
 wash = []
 for t in (1, .78, .56, .34):
@@ -156,13 +156,15 @@ def cloth(a, b, h, col, w=7):
 g = lambda p, i, u: tuple(Vector(p[i]) + (Vector(p[(i + 1) % 4]) - Vector(p[i])) * u)
 for r, i, u, v, h, c in ((0, 1, .05, .60, 1.35, '#f3ead6'), (0, 1, .66, .92, .75, '#d9611e'), (0, 2, .1, .42, .8, '#7a8f3a'), (0, 2, .5, .9, 1.3, '#f0dfa8'), (1, 1, .1, .35, .7, '#8a4a22'), (1, 1, .5, .8, .6, '#e9e4d8'), (1, 2, .2, .7, 1.2, '#c9dfe0'), (0, 0, .2, .5, .7, '#f2b632'), (2, 1, .2, .7, .55, '#b5361c')): cloth(g(wash[r], i, u), g(wash[r], i, v), h, lin(c))
 L.out('washing', LEAF).data.shade_smooth()
+# (everything that stands up stays near the fence: the game throws this picture on to flat ground and a wall at the fence, and
+# what stood nearer would be smeared along the grass)
 # a rusty tank on its stand, a stack of tyres, drums, a wheelbarrow's worth of bricks
 L = Lot()
-for k in range(24): a, b = k * math.tau / 24, (k + 1) * math.tau / 24; t = .75 + .25 * (k % 2); [L.quad((-7.2 + .9 * math.cos(a), y, -6.2 + .9 * math.sin(a)), (-7.2 + .9 * math.cos(b), y, -6.2 + .9 * math.sin(b)), (-7.2 + .9 * math.cos(b), y + .17, -6.2 + .9 * math.sin(b)), (-7.2 + .9 * math.cos(a), y + .17, -6.2 + .9 * math.sin(a)), (.30 * t * s, .23 * t * s, .17 * t * s)) for y, s in zip(np.arange(.6, 2.6, .17), (1, .7) * 6)]
-L.box(-8.2, 0, -7.2, -6.2, .6, -5.2, (.16, .12, .09)); L.quad((-8.1, 2.6, -7.1), (-6.3, 2.6, -7.1), (-6.3, 2.6, -5.3), (-8.1, 2.6, -5.3), (.25, .2, .16))
-for i, (x, z, c) in enumerate(((-9.9, -3.9, '#2f6f78'), (-10.6, -4.4, '#a5401c'))): [L.rod((x, .0, z), (x, .88, z), .29, lin(c), 20), L.rod((x, .28, z), (x, .31, z), .305, lin(c), 20), L.rod((x, .58, z), (x, .61, z), .305, lin(c), 20), L.rod((x, .87, z), (x, .88, z), .001 if 0 else .28, lin(c), 20)]
+for k in range(24): a, b = k * math.tau / 24, (k + 1) * math.tau / 24; t = .75 + .25 * (k % 2); [L.quad((-15.6 + .9 * math.cos(a), y, -8.6 + .9 * math.sin(a)), (-15.6 + .9 * math.cos(b), y, -8.6 + .9 * math.sin(b)), (-15.6 + .9 * math.cos(b), y + .17, -8.6 + .9 * math.sin(b)), (-15.6 + .9 * math.cos(a), y + .17, -8.6 + .9 * math.sin(a)), (.30 * t * s, .23 * t * s, .17 * t * s)) for y, s in zip(np.arange(.6, 2.6, .17), (1, .7) * 6)]
+L.box(-16.6, 0, -9.6, -14.6, .6, -7.6, (.16, .12, .09)); L.quad((-16.5, 2.6, -9.5), (-14.7, 2.6, -9.5), (-14.7, 2.6, -7.7), (-16.5, 2.6, -7.7), (.25, .2, .16))
+for i, (x, z, c) in enumerate(((-16.9, -5.2, '#2f6f78'), (-17.1, -5.95, '#a5401c'))): [L.rod((x, .0, z), (x, .88, z), .29, lin(c), 20), L.rod((x, .28, z), (x, .31, z), .305, lin(c), 20), L.rod((x, .58, z), (x, .61, z), .305, lin(c), 20), L.rod((x, .87, z), (x, .88, z), .001 if 0 else .28, lin(c), 20)]
 L.out('junk', WOOD)
-for j, (x, z, n_) in enumerate(((-9.0, -2.9, 4), (-9.7, -3.05, 2))):
+for j, (x, z, n_) in enumerate(((-16.8, -4.3, 4), (-17.1, -3.65, 2))):
     for k in range(n_): bpy.ops.mesh.primitive_torus_add(major_radius=.235, minor_radius=.085, major_segments=36, minor_segments=12, location=(x + .02 * k, .09 + .165 * k, z), rotation=(math.pi / 2, 0, 0)); bpy.context.object.data.materials.append(TY) if 'TY' in globals() else (globals().__setitem__('TY', mat('tyre', '#1b1a19', noise=.3)), bpy.context.object.data.materials.append(TY))
 
 # ---------- grass: every blade
@@ -170,19 +172,21 @@ def blades(n, x0, x1, z0, z1, h, keep=lambda x, z: np.ones(len(x), bool)):
     x, z = rng.uniform(x0, x1, n), rng.uniform(z0, z1, n); k = keep(x, z) & (rng.random(n) < .35 + .65 * (np.sin(x * .9 + 2 * np.sin(z * .6)) * .5 + .5)); x, z = x[k], z[k]; n = len(x); y = ground(x, z); a = rng.uniform(0, math.tau, n); l = h * rng.uniform(.45, 1.5, n); w = .004 + l * .035; b = rng.normal(0, .38, (n, 2)) * l[:, None]
     P = np.stack([np.stack([x - np.cos(a) * w, y - .01, z - np.sin(a) * w], 1), np.stack([x + np.cos(a) * w, y - .01, z + np.sin(a) * w], 1), np.stack([x + b[:, 0], y + l, z + b[:, 1]], 1)], 1); dry = np.clip(rng.random(n) * .8 + .3 * np.sin(x * .7) * np.sin(z * .8) + .25, 0, 1)[:, None]; C = np.array((.12, .15, .035)) * (1 - dry) + np.array((.42, .33, .13)) * dry; mesh('grass', P.reshape(-1, 3), np.arange(3 * n).reshape(-1, 3), GRASS, np.repeat(C * rng.uniform(.7, 1.2, (n, 1)), 3, 0))
 off = lambda x, z: (np.abs(np.abs(z) - .78) > .34) & ~((x > -4.9) & (np.abs(z) < 1.9))
-blades(700000, -18, -4.4, -10, 10, .060, off); blades(70000, -18, -4.4, -2, 2, .11, lambda x, z: (np.abs(np.abs(z) - .78) > .34) & (np.abs(np.abs(z) - .78) < .44) & (x < -4.9)); blades(90000, -18.3, -17.5, -19, 19, .22, lambda x, z: np.abs(z) > 2); blades(60000, -24, -18, -14, 14, .10); blades(80000, 4.6, 8, -8, 8, .16); blades(30000, -9.5, -5.6, -8, -4, .25)
+blades(700000, -18, -4.4, -10, 10, .060, off); blades(70000, -18, -4.4, -2, 2, .11, lambda x, z: (np.abs(np.abs(z) - .78) > .34) & (np.abs(np.abs(z) - .78) < .44) & (x < -4.9)); blades(90000, -18.3, -17.5, -19, 19, .22, lambda x, z: np.abs(z) > 2); blades(60000, -24, -18, -14, 14, .10); blades(80000, 4.6, 8, -8, 8, .16); blades(30000, -17.5, -13.6, -10.4, -6.8, .25)
 
 # ---------- take it
 light.setup(); S = bpy.context.scene; S.render.film_transparent = True; S.cycles.samples = N; S.cycles.use_denoising = True; S.cycles.max_bounces = 4; S.cycles.diffuse_bounces = 2; S.cycles.transparent_max_bounces = 8
 bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 1.6, 0)); o = bpy.context.object; o.scale = (8.6, 3.4, 7); o.visible_camera = False                 # the shed throws a shadow
 c = bpy.data.cameras.new('c'); c.type = 'PANO'; c.panorama_type = 'EQUIRECTANGULAR' if hasattr(c, 'panorama_type') else None; c.latitude_min, c.latitude_max = math.radians(LOW), math.radians(HIGH); c.longitude_min, c.longitude_max = -math.pi, math.pi; c.clip_end = 1e5
 o = bpy.data.objects.new('c', c); S.collection.objects.link(o); o.matrix_world = Matrix.Translation(EYE) @ Matrix(((0, 0, 1), (0, 1, 0), (-1, 0, 0))).to_4x4(); S.camera = o       # looks along -x: the left edge of the picture is behind us
-S.render.resolution_x, S.render.resolution_y = WIDE, round(WIDE * (HIGH - LOW) / 360); S.render.image_settings.file_format = 'OPEN_EXR'; S.render.filepath = '/tmp/gfx/shed/outside.exr'; 
+S.render.resolution_x, S.render.resolution_y = WIDE, round(WIDE * (HIGH - LOW) / 360); S.render.image_settings.file_format = 'OPEN_EXR'; S.render.filepath = EXR; 
 if 'CROP' in os.environ: S.render.use_border = S.render.use_crop_to_border = True; S.render.border_min_x, S.render.border_max_x, S.render.border_min_y, S.render.border_max_y = map(float, os.environ['CROP'].split(','))        # a look at one part of it, without the sky
 bpy.ops.render.render(write_still=True)
 def pixels(f): im = bpy.data.images.load(f); w, h = im.size; a = np.empty(w * h * 4, 'f4'); im.pixels.foreach_get(a); return a.reshape(h, w, 4)[::-1]
-a = pixels('/tmp/gfx/shed/outside.exr'); h, w = a.shape[:2]
-if 'CROP' in os.environ: from PIL import Image; Image.fromarray((np.clip((a[..., :3] + .7 * (1 - a[..., 3:])) / 2.5, 0, 1) ** .4545 * 255).astype('u1')).save(OUT); sys.exit()
+a = pixels(EXR); h, w = a.shape[:2]
+if 'PATCH' in os.environ:          # a full picture from before, with only this part of it made again
+    f = pixels(os.environ['PATCH']).copy(); H_, W_ = f.shape[:2]; x0, x1, y0, y1 = map(float, os.environ['CROP'].split(',')); j, i = H_ - round(y1 * H_), round(x0 * W_); f[j:j + h, i:i + w] = a; a = f; h, w = H_, W_
+elif 'CROP' in os.environ: from PIL import Image; Image.fromarray((np.clip((a[..., :3] + .7 * (1 - a[..., 3:])) / 2.5, 0, 1) ** .4545 * 255).astype('u1')).save(OUT); sys.exit()
 # the sky: a real one (Poly Haven, CC0), turned until its bright side is where our sun is, and warmed by it
 sky = pixels(SKY)[..., :3]; sh, sw = sky.shape[:2]; up = np.radians(HIGH - (np.arange(h) + .5) / h * (HIGH - LOW))[:, None]; az = ((np.arange(w) + .5) / w * 2 * math.pi)[None]
 bright = np.unravel_index(np.argmax(sky.sum(-1)), (sh, sw))[1] / sw; mine = .5 + math.atan2(-SUN.z, -SUN.x) / math.tau; u = (az / math.tau - mine + bright + TURN) % 1 * sw; v = (.5 - np.maximum(up, .01) / math.pi) * sh * np.ones_like(az); u = u * np.ones_like(up)

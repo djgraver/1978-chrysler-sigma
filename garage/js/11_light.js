@@ -19,7 +19,7 @@ const LIT = {
 };
 const LOGK = 40, LOGV = Math.log2(1 + 24 * LOGK);      /* how the light map is packed: see pack() in tools/shed/pack.py */
 const LIT_V = `
-varying vec3 vP; varying vec3 vG; varying vec3 vN0;
+centroid varying vec3 vP; centroid varying vec3 vG; centroid varying vec3 vN0;
 #ifdef WELD
  attribute vec4 aC; attribute vec4 aM; varying vec4 vC; varying vec4 vM;
 #endif
@@ -27,7 +27,7 @@ varying vec3 vP; varying vec3 vG; varying vec3 vN0;
  attribute float aV; uniform highp sampler2D tOpen; varying vec4 vO;
 #endif
 #ifdef STILL
- attribute vec4 aC; attribute vec4 aM; attribute vec2 aU; attribute vec2 aL; varying vec4 vC; varying vec4 vM; varying vec2 vU; varying vec2 vL;
+ attribute vec4 aC; attribute vec4 aM; attribute vec2 aU; attribute vec2 aL; varying vec4 vC; varying vec4 vM; varying vec2 vU; centroid varying vec2 vL;
 #endif
 `;
 const LIT_V2 = `
@@ -45,7 +45,7 @@ const LIT_V2 = `
 const LIT_F = `
 uniform highp sampler2DArray tStack; uniform highp sampler3D tProbe; uniform sampler2D tGrit; uniform sampler2D tDark; uniform float uTile[16]; uniform float uBump[16];
 uniform vec3 uPN; uniform vec3 uB0; uniform vec3 uB1; uniform vec3 uEye; uniform vec2 uPix; uniform float uTick; uniform vec4 uSun; uniform float uStage; uniform float uRise; uniform mat3 normalMatrix;
-varying vec3 vP; varying vec3 vG; varying vec3 vN0;
+centroid varying vec3 vP; centroid varying vec3 vG; centroid varying vec3 vN0;
 #if defined(WELD) || defined(STILL)
  varying vec4 vC; varying vec4 vM;
 #endif
@@ -53,7 +53,7 @@ varying vec3 vP; varying vec3 vG; varying vec3 vN0;
  varying vec4 vO;
 #endif
 #ifdef STILL
- varying vec2 vU; varying vec2 vL;
+ varying vec2 vU; centroid varying vec2 vL;
 #endif
 vec4 lyS=vec4(0.0,0.0,0.0,1.0); vec3 lyD=vec3(0.0); float lyGrime=0.0, lyOpen=1.0, lyNear=1.0, lyShine=1.0;
 /* one layer of the stack from three sides; lyD is how it tips the surface */
@@ -164,6 +164,8 @@ const LIT_MAPS = `
 `;
 const CHUNK = THREE.ShaderChunk, ENV_FIT = CHUNK.envmap_physical_pars_fragment.replace(/envMapRotation \* reflectVec, roughnessToMip/g, 'envMapRotation * (uStage>0.5?fitRoom(reflectVec,vP):reflectVec), roughnessToMip');
 const BEGIN_SUN = CHUNK.lights_fragment_begin.replace('getShadow( directionalShadowMap[ i ]', 'softSun( directionalShadowMap[ i ]'), BEGIN_STILL = BEGIN_SUN.replace('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )', '#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct ) && ! defined( STILL )');
+/* at the very edge of a shape the middle of a pixel can lie past it. Take the light from a spot that is really on the shape, or a dark edge sparkles */
+for (const k of ['normal_pars_vertex', 'normal_pars_fragment', 'shadowmap_pars_vertex', 'shadowmap_pars_fragment']) CHUNK[k] = CHUNK[k].replace(/varying vec3 vNormal;/g, 'centroid varying vec3 vNormal;').replace(/varying vec4 vDirectionalShadowCoord/g, 'centroid varying vec4 vDirectionalShadowCoord');
 if (ENV_FIT === CHUNK.envmap_physical_pars_fragment || BEGIN_SUN === CHUNK.lights_fragment_begin || BEGIN_STILL === BEGIN_SUN) console.error('The light code no longer fits this release of three.js');
 /* Bright things are squeezed while they are being drawn, so that the edge of a lamp comes out smooth. 13_frame lets them out again */
 const SQUASH = 0.25; CHUNK.tonemapping_fragment = ' { float m=max(gl_FragColor.r,max(gl_FragColor.g,gl_FragColor.b)); gl_FragColor.rgb/=1.0+' + SQUASH + '*max(m,0.0); }';
@@ -186,7 +188,7 @@ function lit(mat, o) {
     if (mat.isMeshPhysicalMaterial && mat.clearcoat > 0) f = f.replace('#include <clearcoat_normal_fragment_maps>', '#include <clearcoat_normal_fragment_maps>\n' + ENAMEL);
     /* a pane reflects as strongly as any other glass, however clear it is */
     if (mat.transparent && !mat.map) { f = f.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <opaque_fragment>', '#include <opaque_fragment>\n gl_FragColor.rgb=(outgoingLight-totalSpecular)*diffuseColor.a+totalSpecular; gl_FragColor.a=clamp(diffuseColor.a+0.5*dot(material.specularColorBlended,vec3(0.3333)),0.0,1.0);'); }
-    sh.fragmentShader = D + f;
+    for (const k of ['vertexShader', 'fragmentShader']) sh[k] = (k === 'vertexShader' ? sh[k] : D + f).replace('varying vec3 vViewPosition;', 'centroid varying vec3 vViewPosition;');
   };
   mat.customProgramCacheKey = () => tag + (key ? key.call(mat) : ''); mat.needsUpdate = true; return mat;
 }

@@ -5,7 +5,7 @@
 const WELD = { sets: [], nodes: [], bits: [] }, SKINS = {};
 /* one skin for everything, and a second one with a coat of lacquer for the body. What a corner is made of comes with it: see LIT_COLOR */
 SKINS.skin = lit(std({ vertexColors: false, metalness: 1, roughness: 1 }), { as: 'weld' });
-SKINS.coat = (() => { const p = SG.paintMat(), m = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, metalness: 1, roughness: 1, clearcoat: p.clearcoat, clearcoatRoughness: p.clearcoatRoughness, ior: p.ior }); return lit(m, { as: 'weld' }); })();
+SKINS.coat = (() => { const p = SG.paintMat(), m = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, metalness: 1, roughness: 1, clearcoat: p.clearcoat, clearcoatRoughness: p.clearcoatRoughness, ior: p.ior, specularIntensity: p.specularIntensity }); return lit(m, { as: 'weld' }); })();
 const layerOf = a => { const L = a.userData.layer; return LAYERS.indexOf(L || (a === SG.tyreMat || a === SG.rubber ? 'rubber' : a === SG.blackSatin || a === SG.dark ? 'plastic' : a === SG.castAl ? 'cast' : 'flat')); };
 /* can this surface be welded, and as what? [colour, metal, rough, shine, grime, back] */
 function recipe(m) {
