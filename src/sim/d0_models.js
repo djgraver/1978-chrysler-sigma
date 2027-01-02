@@ -513,7 +513,7 @@ T.seat = [X((T.cab && T.cab.seat || Ab[0] + 0.85) + 0.14), Math.min(sl(rm) + 0.1
     var g = new THREE.CapsuleGeometry(0.13, 0.3, 4, 10); g.scale(0.85, 1, 1.45); g.rotateZ(0.2); put(g, cloth, 0.85, -0.07, 0.28, 0);
     put(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 8), skin, 0, -0.1, 0.53, 0);
     g = new THREE.SphereGeometry(0.1, 12, 10); g.scale(1.0, 1.25, 0.82); put(g, skin, 0, -0.08, 0.67, 0);
-    g = new THREE.SphereGeometry(0.113, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62); g.scale(1, 1.2, 0.92); g.rotateZ(0.5); put(g, hair, 0, -0.098, 0.685, 0);
+    g = new THREE.SphereGeometry(0.113, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52); g.scale(1, 1.2, 0.92); g.rotateZ(0.65); put(g, hair, 0, -0.098, 0.685, 0);
     [1, -1].forEach(function (s) {
       [[[-0.08, 0.43, 0.2], [0.14, 0.24, 0.25], 0.05, cloth, 0.85], [[0.14, 0.24, 0.25], [0.36, 0.36, 0.17], 0.036, skin, 0]].forEach(function (q) {
         var a = new THREE.Vector3(q[0][0], q[0][1], q[0][2] * s), b = new THREE.Vector3(q[1][0], q[1][1], q[1][2] * s), d = b.clone().sub(a), h = new THREE.CapsuleGeometry(q[2], d.length(), 3, 7);

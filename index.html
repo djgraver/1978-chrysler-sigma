@@ -4842,13 +4842,14 @@
       cabin();
     }
     function subdivide(l) { var o = [l[0]]; for (var i = 1; i < l.length; i++) { var a = l[i - 1], b = l[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.07)); for (var k = 1; k <= n; k++) o.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } return o; }
+    function roofAt(D) { return rl(clamp(D, At[0], Ct[0])) + rc * 0.8; }
     /* ---------- seats, dash and wheel ---------- */
     function cabin() {
       var I = T.cab || {}, belt = sh(Ab[0] + 0.5), fl = sl(rm) + 0.1, sx = I.seat || Ab[0] + 0.85, iw = zm - 0.05, hip = fl + (I.hip || 0.3), zs = I.z || 0.36;
       function seat(x, z, w, h) {
         var g = new THREE.CapsuleGeometry(0.075, 0.38, 3, 8); g.rotateZ(Math.PI / 2); g.scale(1, 1, w / 0.15); add(g, 'inner', at(X(x - 0.02), hip - 0.05, z));
         g = new THREE.CapsuleGeometry(0.07, h - 0.1, 3, 8); g.scale(1, 1, w / 0.14); g.rotateZ(0.26); add(g, 'inner', at(X(x + 0.3), hip + h / 2, z));
-        if (I.rest !== false && w < 0.7) { g = new THREE.CapsuleGeometry(0.045, 0.07, 3, 8); g.scale(1, 1, 2.6); g.rotateZ(0.2); add(g, 'inner', at(X(x + 0.39), Math.min(hip + h + 0.06, T.H - 0.17), z)); }
+        if (I.rest !== false && w < 0.7) { g = new THREE.CapsuleGeometry(0.045, 0.07, 3, 8); g.scale(1, 1, 2.6); g.rotateZ(0.2); add(g, 'inner', at(X(x + 0.39), Math.min(hip + h + 0.06, roofAt(x + 0.39) - 0.15), z)); }
       }
       seat(sx, zs, 0.5, 0.55);
       (I.rows || []).forEach(function (x) { one(function () { seat(x, 0, iw * 2 - 0.16, 0.5); }); });
@@ -4895,7 +4896,7 @@
         var zc = (T.track ? T.track[Math.min(i, 1)] / 2 : bw - tw - 0.055); parts.forEach(function (q) { add(q[0].clone(), q[1], at(X(a), tr, zc)); });
       });
     })();
-T.seat = [X((T.cab && T.cab.seat || Ab[0] + 0.85) + 0.14), Math.min(sl(rm) + 0.14 + (T.cab && T.cab.hip || 0.3), T.H - 0.9), T.cab && T.cab.z || 0.36];
+T.seat = [X((T.cab && T.cab.seat || Ab[0] + 0.85) + 0.14), Math.min(sl(rm) + 0.14 + (T.cab && T.cab.hip || 0.3), roofAt((T.cab && T.cab.seat || Ab[0] + 0.85)) - 0.88), T.cab && T.cab.z || 0.36];
 
     /* ---------- what only this one has ---------- */
     if (T.extra) T.extra({ box: box, add: add, pad: pad, strip: strip, line: line, panel: panel, sweep: sweep, one: one, at: at, X: X, K: K, SIDE: SIDE, GSIDE: GSIDE, ROOF: ROOF, FRONT: FRONT, REAR: REAR, DECK: DECK, WS: WS, sh: sh, sideZ: sideZ, off: off, coarse: coarse, quad: quad, nrm: nrm, stations: stations });
@@ -4915,7 +4916,7 @@ T.seat = [X((T.cab && T.cab.seat || Ab[0] + 0.85) + 0.14), Math.min(sl(rm) + 0.1
     var g = new THREE.CapsuleGeometry(0.13, 0.3, 4, 10); g.scale(0.85, 1, 1.45); g.rotateZ(0.2); put(g, cloth, 0.85, -0.07, 0.28, 0);
     put(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 8), skin, 0, -0.1, 0.53, 0);
     g = new THREE.SphereGeometry(0.1, 12, 10); g.scale(1.0, 1.25, 0.82); put(g, skin, 0, -0.08, 0.67, 0);
-    g = new THREE.SphereGeometry(0.113, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62); g.scale(1, 1.2, 0.92); g.rotateZ(0.5); put(g, hair, 0, -0.098, 0.685, 0);
+    g = new THREE.SphereGeometry(0.113, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52); g.scale(1, 1.2, 0.92); g.rotateZ(0.65); put(g, hair, 0, -0.098, 0.685, 0);
     [1, -1].forEach(function (s) {
       [[[-0.08, 0.43, 0.2], [0.14, 0.24, 0.25], 0.05, cloth, 0.85], [[0.14, 0.24, 0.25], [0.36, 0.36, 0.17], 0.036, skin, 0]].forEach(function (q) {
         var a = new THREE.Vector3(q[0][0], q[0][1], q[0][2] * s), b = new THREE.Vector3(q[1][0], q[1][1], q[1][2] * s), d = b.clone().sub(a), h = new THREE.CapsuleGeometry(q[2], d.length(), 3, 7);
@@ -5109,7 +5110,7 @@ T.seat = [X((T.cab && T.cab.seat || Ab[0] + 0.85) + 0.14), Math.min(sl(rm) + 0.1
       arch: [{ r: 0.41, y: 0.755 }, { r: 0.41, y: 0.75 }], gh: { A: [[0.34, 1.17], [0.42, 1.42], [0.6, 1.72]], C: [[4.34, 1.17], [4.3, 1.45], [4.2, 1.73]], rail: [[0.6, 1.72], [1.2, 1.765], [3.5, 1.77], [4.2, 1.73]], zr: 0.7, rc: 0.185, wsK: 'white', ledge: 0.012, pA: 0.05, pC: 0.12, bow: 0.14, bowH: 0.12, bowR: 0.05, bowRH: 0.06, rb: 0.07, rtm: 0.09, rr: 0.1, bulge: 0.02, K: 'white' }, roofK: 'white', gateK: 'paint', gutter: 'white', frame: 'rub',
       win: [{ p: [[0.52, 1.21], [1.28, 1.21], [1.28, 1.68], [0.72, 1.67], [0.53, 1.4]], r: [0.05, 0.05, 0.06, 0.09, 0.09] }, { p: [[1.46, 1.23], [2.3, 1.23], [2.3, 1.67], [1.46, 1.67]], r: 0.08 }, { p: [[2.42, 1.23], [3.26, 1.23], [3.26, 1.67], [2.42, 1.67]], r: 0.08 }, { p: [[3.38, 1.23], [4.16, 1.23], [4.08, 1.66], [3.38, 1.67]], r: 0.08 }],
       doors: [[[0.47, 0.34], [0.47, 1.16]], [[1.38, 0.62], [1.38, 1.16]]], glines: [[[1.37, 1.17], [1.37, 1.74]]], handles: [[1.25, 1.03]], trim: [[0.34, 4.25, 1.135, 0.022, 'chrome', 0.008]], bonnet: false, boot: false, mirror: [0.62, 1.2], mir2: true, aerial: false, exh: false,
-      front: { holes: [{ at: [0, 0.5, 1.0, 1.08], r: 0.03, d: 0.02, bars: [['h', 3, 0.01, 'black', 0.004]] }], lamps: [[0.6, 0.76, 0.088, -0.03]], pads: [{ at: [0.55, 0.69, 0.995, 1.075], K: 'amber', uv: 'ribs', rim: 'chrome', r: 0.01 }], strips: [[oval(0, 0.79, 0.15, 0.15, 28).filter(function (p) { return p[0] > -0.001; }).sort(function (a, b) { return a[1] - b[1]; }), 0.022, 'chrome', 0.012], [[[0, 0.68], [0.065, 0.9]], 0.018, 'chrome', 0.01], [[[0, 0.68], [0.0001, 0.69]], 0.018, 'chrome', 0.01]], bump: { y: 0.45, h: 0.16, sec: 'bar', w: 0.86, r: 0.2, wrap: 0.5, K: 'white', bow: 0.1, rub: [0.02, 0.014] }, plate: [0.45, 0.06] },
+      front: { holes: [{ at: [0, 0.5, 1.0, 1.08], r: 0.03, d: 0.02, bars: [['h', 3, 0.01, 'black', 0.004]] }], lamps: [[0.6, 0.76, 0.088, -0.03]], pads: [{ at: [0.55, 0.69, 0.995, 1.075], K: 'amber', uv: 'ribs', rim: 'chrome', r: 0.01 }], strips: [[oval(0, 0.79, 0.15, 0.15, 28).filter(function (p) { return p[0] > -0.001; }).sort(function (a, b) { return a[1] - b[1]; }), 0.022, 'chrome', 0.012], [[[0, 0.815], [0.05, 0.925]], 0.016, 'chrome', 0.01], [[[0, 0.775], [0.055, 0.665], [0.122, 0.855]], 0.016, 'chrome', 0.01]], bump: { y: 0.45, h: 0.16, sec: 'bar', w: 0.86, r: 0.2, wrap: 0.5, K: 'white', bow: 0.1, rub: [0.02, 0.014] }, plate: [0.45, 0.06] },
       rear: { holes: [], pads: [{ at: [0.67, 0.77, 0.66, 0.96], K: 'tail', uv: 'ribs', rim: 'chrome', r: 0.02 }, { at: [0.675, 0.765, 0.89, 0.95], K: 'amber', uv: 'ribs', h: 0.016, r: 0.01 }], lines: [[[0, 0.98], [0.62, 0.98], [0.64, 1.16]], [[0, 0.92], [0.55, 0.92], [0.55, 0.55], [0, 0.55]]], bump: { y: 0.46, h: 0.16, sec: 'bar', w: 0.86, r: 0.16, wrap: 0.3, K: 'white', bow: 0.05 }, plate: [0.8, 0.012], glow: [0.72, 0.8] }, cab: { rows: [2.55, 3.4], seat: 0.95, hip: 0.5, z: 0.4 }, wheel: 'plain', rimK: 'rimP', track: [1.38, 1.44] },
 
     { name: 'Land Rover (Series III)', L: 3.62, W: 1.68, bw: 0.785, H: 1.97, wb: 2.235, fa: 0.66, tr: 0.375, era: 74, w: 4, d0: 0.12, dr: 0.06, rN: 0.03, rT: 0.03, bowN: 0, bowT: 0, plan: [[0.1, 1], [3.6, 1]], crown: 0.012,
