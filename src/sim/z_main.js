@@ -19,7 +19,8 @@
     if (c.group) {
       world.remove(c.group);
       (c.group.userData.sigs || []).forEach(function (s) { s.heads = null; activeSigs.delete(s); });
-      c.group.traverse(function (o) { if (o.geometry && !o.geometry.userData.shared && o.geometry !== lensGeo) o.geometry.dispose(); });
+      BATCH.drop(c.group); SCATTER.groups.delete(c.group); SCATTER.touch();
+      c.group.traverse(function (o) { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); });
     }
     chunks.delete(c.key);
   }
@@ -48,10 +49,10 @@
     }
     var evict = [];
     chunks.forEach(function (c) {
-      if (c.group) c.group.visible = shown.has(c);
+      if (c.group && c.group.visible !== shown.has(c)) { c.group.visible = !c.group.visible; BATCH.show(c.group, c.group.visible); SCATTER.touch(); }
       if (c.L > 0 && frameNo - c.used > 10 && chunks.size > 300) evict.push(c);
     });
-    evict.forEach(disposeChunk);
+    evict.forEach(disposeChunk); BATCH.sort(x, z);
     activeSigs.clear();
     chunks.forEach(function (c) { if (c.group && c.group.visible && c.L === 2) (c.group.userData.sigs || []).forEach(function (s) { activeSigs.add(s); }); });
     queue = queue.filter(function (c) { return chunks.get(c.key) === c && frameNo - c.used < 3; });
@@ -70,7 +71,7 @@
       }
       if (chunks.get(job.c.key) !== job.c) { job = null; continue; }      /* driven out of range meanwhile */
       var step = job.run.next(); n++;
-      if (step.done) { job.c.group = step.value; job.c.group.visible = false; world.add(job.c.group); job = null; }
+      if (step.done) { job.c.group = step.value; job.c.group.visible = false; BATCH.absorb(job.c.group); SCATTER.groups.add(job.c.group); world.add(job.c.group); job = null; }
     }
     return n;
   }
@@ -81,14 +82,18 @@
     chunks.forEach(function (c) {
       if (!c.group || c.L !== 2 || c.d > 260) return;
       var ls = c.group.userData.lamps || [];
-      for (var i = 0; i < ls.length; i++) { var l = ls[i], d = (l[5] - car.x) * (l[5] - car.x) + (l[7] - car.z) * (l[7] - car.z); if (d < 220 * 220) lampScratch.push([d, l]); }
+      for (var i = 0; i < ls.length; i++) { var l = ls[i], dx = l[5] - camera.position.x, dz = l[7] - camera.position.z, d = dx * dx + dz * dz; if ((dx * camDir.x + dz * camDir.z) < -25) d += 4000; if (d < 200 * 200) lampScratch.push([d, l]); }
+      ls = c.group.userData.spill || [];      /* and the strip lights under the shop awnings; they reach less far, so they count as further off */
+      for (i = 0; i < ls.length; i++) { l = ls[i]; dx = l[0] - camera.position.x; dz = l[2] - camera.position.z; d = (dx * dx + dz * dz) * 1.6 + 60; if (dx * camDir.x + dz * camDir.z < -12) d += 2500; if (d < 9000) lampScratch.push([d, l]); }
     });
     lampScratch.sort(function (a, b) { return a[0] - b[0]; });
-    var on = LIT.uNight.value > 0.02 ? 1 : 0;
-    for (var i = 0; i < NL; i++) {
-      var v = LIT.uLamps.value[i];
-      if (i < lampScratch.length && on) { var l = lampScratch[i][1]; v.set(l[5], l[6], l[7], 1); } else v.set(0, -1000, 0, 0);
+    var n = LIT.uNight.value > 0.02 ? Math.min(GFX.q.lamps, lampScratch.length) : 0, P = GU.uLampP.value, K = GU.uLampC.value, far = n < lampScratch.length && n ? Math.sqrt(lampScratch[n][0]) : 200;
+    for (var i = 0; i < n; i++) {
+      var l = lampScratch[i][1], f = 1 - sstep(far * 0.7, far, Math.sqrt(lampScratch[i][0]));
+      if (l.length === 4) { P.set([l[0], l[1], l[2], 13 * LIT.uNight.value * f], i * 4); K.set(l[3] < 0.6 ? [1.0, 0.70, 0.40, 0] : [0.72, 0.95, 0.74, 0], i * 4); continue; }
+      P.set([l[5], l[6] - 0.12, l[7], 190 * LIT.uNight.value * f], i * 4); K.set([1.0, 0.57, 0.22, 0], i * 4);
     }
+    GU.uLampN.value[0] = n;
   }
 
   /* ==========================================================
@@ -179,7 +184,7 @@
   function setCam(m) {
     camMode = m; orbit.yaw = 0; orbit.pitch = 0; film2.on = false; glowMat.uniforms.uScale.value = 400;
     camera.near = m === 1 ? 0.12 : 0.3; camera.fov = m === 1 ? 68 : 55; camera.updateProjectionMatrix();
-    document.body.classList.toggle('roadside', m === 2);
+    document.body.classList.toggle('roadside', m === 2); Driver.shadows(m === 1);
     $('camBtn').textContent = ['Driver view', 'Roadside view', 'Chase view'][m];
   }
   window.addEventListener('keydown', function (ev) {
@@ -273,7 +278,7 @@
   })();
   $('fuelSel').addEventListener('change', function () { fuelFactor = +this.value; });
   $('pedSel').addEventListener('change', function () { pedCount = +this.value; });
-  $('shadowSel').addEventListener('change', function () { setShadows(+this.value); film.ao = +this.value > 0; });
+  graphicsPanel();
   $('soundBtn').addEventListener('click', function () { var on = Sound.toggle(); this.setAttribute('aria-pressed', String(on)); this.textContent = on ? 'Sound on' : 'Sound off'; canvas.focus({ preventScroll: true }); });
   $('trafficSel').addEventListener('change', function () { trafficCount = +this.value; });
 
@@ -404,16 +409,30 @@
   /* v17: the graphics card was reset. three.js sends the shapes again; the pictures and the reflections are made again here */
   canvas.addEventListener('webglcontextrestored', function () {
     PICTURES.concat(sigma.pictures).forEach(function (t) { t.redraw(); });
-    MapBook.redraw(); renewEnv();
+    MapBook.redraw(); renewEnv(); sendSurfaces(); timerInit(); topAt.n = -999; PROBE.warm = 0; VIEW.cut = true; CLOUD.cold = 1;
   });
 
   /* ==========================================================
      START-UP AND MAIN LOOP
      ========================================================== */
   var ROADC = new THREE.Color(0.185, 0.172, 0.150), vCol = new THREE.Color();
-  var sigNight = 0, sigPaint = []; carG.traverse(function (o) { if (o.isMesh && o.material.isMeshPhysicalMaterial && !o.material.transparent && sigPaint.indexOf(o.material) < 0) sigPaint.push(o.material); });
+  /* the two sealed beams as one lamp between them, dipped, throwing a real shadow */
+  function setHeadlights(on) {
+    headLight.intensity = on ? 13000 * (0.35 + 0.65 * LIT.uNight.value) : 0;
+    headLight.position.set(1.75, 0.66, 0).applyMatrix4(carG.matrixWorld); headLight.target.position.set(21.75, -0.35, 0).applyMatrix4(carG.matrixWorld); headLight.target.updateMatrixWorld(); headLight.updateMatrixWorld();
+    headLight.shadow.needsUpdate = on; headDir.copy(headLight.target.position).sub(headLight.position).normalize();
+    volU.uHead.value.set(headLight.position.x, headLight.position.y, headLight.position.z, on ? 900 * LIT.uNight.value : 0); volU.uHeadD.value.copy(headDir);
+  }
+  /* the programs that paint each kind of surface are big, and some graphics drivers take seconds over them: have them all made
+     while the loading picture is up, several at a time, so that the first drive does not stutter */
+  function prepare(done) {
+    if (!renderer.getContext().getExtension('KHR_parallel_shader_compile')) { done(); return; }      /* one at a time it would only freeze the page: they are made as they are needed instead */
+    var over = false, tick, n = 0; function end() { if (over) return; over = true; clearInterval(tick); done(); }
+    warmLists(); renderer.setRenderTarget(T.main); var p = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null);
+    tick = setInterval(function () { var a = renderer.info.programs, k = 0; a.forEach(function (q) { if (q.isReady()) k++; }); loadMsg.textContent = 'Mixing the paint, glass and asphalt… ' + Math.round(100 * k / Math.max(1, a.length)) + '%'; if (++n > 500) end(); }, 200);
+    p.then(end, end);
+  }
   var running = false, last = 0, lampT = 0, headDir = new THREE.Vector3(), shake = 0;
-  var shF = new THREE.Vector3(), shR = new THREE.Vector3(), shU = new THREE.Vector3(), shC = new THREE.Vector3();
   function warm(done) {
     plan(car.x, car.z);
     var total = queue.length;
@@ -426,7 +445,7 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (!running) return;
-    var dt = Math.min(0.05, (now - last) / 1000 || 0.016); last = now;
+    var dt = Math.min(0.05, (now - last) / 1000 || 0.016); holdRate(now, now - last); last = now;
     simTime += dt; LIT.uTime.value = simTime % 1200;   /* v9: shaders get a time that wraps every 20 minutes, so it never grows big enough to lose precision on the GPU */
     if (needWarm) { needWarm = false; plan(car.x, car.z); buildSome(500); plan(car.x, car.z); }
     var e = updateSky(dt);
@@ -447,38 +466,27 @@
     /* a jolt on impact */
     shake = Math.max(shake * Math.exp(-dt * 10), car.impact > 1.5 ? Math.min(0.05, car.impact * 0.004) : 0);   /* v8: about a fifth of v7's jolt */
     if (shake > 0.002) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; camera.position.z += (Math.random() - 0.5) * shake; }
-    /* sun and moon follow the car so its shadow stays sharp */
-    /* the shadow box is snapped to whole shadow-map texels so edges do not crawl as the car moves */
-    shF.set(-sdir.x, -Math.max(sdir.y, 0.05), -sdir.z).normalize(); shR.crossVectors(shF, yAxis).normalize(); shU.crossVectors(shR, shF);
-    var texel = 2 * SHR / SHMAP, cfx = car.x + Math.cos(car.h) * SHR * 0.42, cfz = car.z - Math.sin(car.h) * SHR * 0.42;
-    shC.set(cfx, car.y, cfz);
-    var pr = shC.dot(shR), pu = shC.dot(shU);
-    shC.addScaledVector(shR, Math.round(pr / texel) * texel - pr).addScaledVector(shU, Math.round(pu / texel) * texel - pu);
-    sun.target.position.copy(shC); sun.position.copy(shC).addScaledVector(shF, -220);
-    moon.position.set(car.x + mdir.x * 60, car.y + Math.max(0.12, mdir.y) * 60, car.z + mdir.z * 60); moon.target.position.set(car.x, car.y, car.z);
+    /* the roadside camera has a long lens wide open: the car is sharp and the street behind it is not */
+    VIEW.dof = camMode === 2 && !DBG.cam ? 0.08 : 0; VIEW.focus = camera.position.distanceTo(carG.position);
+    camera.updateMatrixWorld(); camera.getWorldDirection(vtmp); placeSuns(KEY.dir, car, vtmp);
     /* headlights at dusk, at night and in rain or fog */
     var lightsOn = LIT.uNight.value > 0.05 || W.rain > 0.5 || W.ff < 1200;
-    LIT.uHeadOn.value = lightsOn ? 1 : 0;
-    carG.updateMatrixWorld();
-    LIT.uHeadPos.value.set(2.1, 0.66, 0).applyMatrix4(carG.matrixWorld);
-    headDir.set(Math.cos(car.h), -0.1, -Math.sin(car.h)).normalize(); LIT.uHeadDir.value.copy(headDir);
-    /* v15: street lamps fall on the Sigma too, so it stays orange at night */
-    var near = 0; for (var qL = 0; qL < NL; qL++) { var Lq = LIT.uLamps.value[qL]; if (Lq.w > 0) { var dq = (Lq.x - car.x) * (Lq.x - car.x) + (Lq.z - car.z) * (Lq.z - car.z) + 30; near += 30 / dq; } }
-    sigNight += ((0.045 + 0.16 * Math.min(1.4, near)) * LIT.uNight.value - sigNight) * Math.min(1, dt * 6);
-    sigPaint.forEach(function (m) { m.emissive.setRGB(1, 0.62, 0.32).multiply(m.color).multiplyScalar(sigNight * 2.2); });
+    carG.updateMatrixWorld(); setHeadlights(lightsOn);
+    mover('sigma', carG.matrixWorld, 2.35, 0.95, 0.98, 0.75);
     if (sigma.lens) sigma.lens.emissive.setRGB(1.0, 0.92, 0.75).multiplyScalar(lightsOn ? 2.2 : 0);
     if (sigma.tail) sigma.tail.emissive.setRGB(1, 0.05, 0.03).multiplyScalar(car.brake ? 6 : lightsOn ? 2.4 : 0.12);
     /* v16: what the bumpers mirror below the horizon is the road, as bright as the light falling on it */
-    sigma.road.value.copy(sun.color).multiplyScalar(sun.intensity * Math.max(0, sdir.y));
-    vCol.copy(hemi.color).multiplyScalar(hemi.intensity * 0.8); sigma.road.value.add(vCol).multiply(ROADC);
+    sigma.road.value.copy(SUNS[0].color).multiplyScalar(SUNS[0].intensity / Math.PI * Math.max(0, sdir.y));
+    vCol.copy(hemi.color).multiplyScalar(hemi.intensity / Math.PI * 0.8); sigma.road.value.add(vCol).multiply(ROADC);
     if (lightsOn) { vCol.setRGB(0.045, 0.040, 0.032).multiplyScalar(LIT.uNight.value); sigma.road.value.add(vCol); }
+    Dash.update(dt);
     lampT += dt; if (lampT > 0.3) { lampT = 0; updateLampUniform(); }
-    updateCarGlows();
+    updateCarGlows(); carsToView();
     updatePrecip();
     sky.position.copy(camera.position);
     water.position.set(camera.position.x, 0, camera.position.z);
     drawHud(dt);
-    renderFrame();
+    renderFrame(dt);
   }
   window.__sim = { step1: function () { return job || queue.length ? buildSome(0) : 0; }, plan: function () { plan(car.x, car.z); }, dem: demH, cov: coverAt, where: function () {
       var near = 0, mid = 0, list = [];
@@ -504,7 +512,7 @@
           if (i > a && PL[i] - PL[i - 1] > 0.5 && Math.abs(PH[i] - PH[i - 1]) / (PL[i] - PL[i - 1]) > 0.3) steep++;
         } }
       return { bumpMeanCm: +(100 * sum / n).toFixed(2), bumpMaxCm: +(100 * mx).toFixed(1), over15cm: big, steeper30pct: steep, n: n };
-    }, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, book: MapBook, finalPass: finalPass, setCam: setCam, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, lanePos: lanePos, hwAt: hwAt, deckWalls: deckWalls, js: function () { return { JS: JS, JN: JN, EIN: EIN, cross: crossAt }; }, waysFrom: waysFrom, wayThrough: wayThrough, turnPath: function (a, da, b, db, lane) { var key = a * 2 + (da > 0 ? 1 : 0), o = waysFrom(key).find(function (q) { return q.out === b * 2 + (db > 0 ? 0 : 1); }); if (!o || EIN[a]) return null; var w = wayThrough(key, o, lane); return { pts: w.P, len: w.len, ra: w.ra, rb: w.rb, a: elen(a) - w.ra }; }, wanted: wantedCars, net: function () { return { PB: PB, ESP: ESP, ELF: ELF, ELB: ELB, EWE: EWE, VX: VX, VZ: VZ, EA: EA, EB: EB, VGX: VGX, VGZ: VGZ, VJR: VJR, PT: PT, PM: PM, PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length || job) buildSome(1000); } plan(car.x, car.z); GRASS.reset(); GRASS.update(true); }, grass: GRASS, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
+    }, VIEW: VIEW, GFX: GFX, GU: GU, T: T, SUNS: SUNS, TIMER: TIMER, PU: PU, AIR: AIR, scene: scene, renderer: renderer, film: film, env: env, stepCar: stepCar, types: typeMeshes, fuel: FUEL, stops: STOPS_ALL, peds: peds, fill: fill, tow: tow, setFuelFactor: function (f) { fuelFactor = f; }, setPeds: function (n) { pedCount = n; }, carG: carG, dbg: DBG, lock: LOCK, Q: Q, resolveTarget: resolveTarget, streetAt: function (e) { return ENM && NAMES[ENM[e]]; }, nearestRoadPoint: nearestRoadPoint, pedSpawn: pedSpawn, story: STORY, arrive: function () { arrive(); }, beginStory: beginStory, driver: Driver, book: MapBook, finalPass: finalPass, setCam: setCam, cornerWorld: cornerWorld, groundAt: function (x, z, r) { return carGround(x, z, r); }, lanePos: lanePos, hwAt: hwAt, deckWalls: deckWalls, js: function () { return { JS: JS, JN: JN, EIN: EIN, cross: crossAt }; }, waysFrom: waysFrom, wayThrough: wayThrough, turnPath: function (a, da, b, db, lane) { var key = a * 2 + (da > 0 ? 1 : 0), o = waysFrom(key).find(function (q) { return q.out === b * 2 + (db > 0 ? 0 : 1); }); if (!o || EIN[a]) return null; var w = wayThrough(key, o, lane); return { pts: w.P, len: w.len, ra: w.ra, rb: w.rb, a: elen(a) - w.ra }; }, wanted: wantedCars, net: function () { return { PB: PB, ESP: ESP, ELF: ELF, ELB: ELB, EWE: EWE, VX: VX, VZ: VZ, EA: EA, EB: EB, VGX: VGX, VGZ: VGZ, VJR: VJR, PT: PT, PM: PM, PNX: PNX, PNZ: PNZ, PE: PE, ESW: ESW, PX: PX, PZ: PZ, PH: PH, PL: PL, ES: ES, ECL: ECL, EF: EF, NE: NE, EW: EW }; }, setTraffic: function (n) { trafficCount = n; }, placeAt: placeCarAt, TYPES: TYPES, renderer: renderer, scene: scene, view: function (y, p, d) { orbit.yaw = y; orbit.pitch = p; camDist = d; orbit.idle = -1e9; }, sigs: SIGS, others: others, car: car, keys: keys, place: placeOnRoad, warmAll: function () { for (var k = 0; k < 4; k++) { plan(car.x, car.z); while (queue.length || job) buildSome(1000); } plan(car.x, car.z); GRASS.reset(); GRASS.update(true); }, grass: GRASS, chunks: chunks, env: env, film: film, setWeather: setWeather, radio: Radio,
     /* drives both lanes of every road (part k of n) and reports steps, bumps, steep spots and places that are not road */
     roadAudit: function (part, of) {
       var out = { samples: 0, step: 0, bump: 0, steep: 0, off: 0, max: 0, km: 0, bad: [] };
@@ -544,7 +552,7 @@
     });
   }
   var extraP = fetch('extra.json').then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; });
-  Promise.all([loadData('terrain.txt'), loadData('land.txt'), loadImage('ground.jpg'), loadData('roads.txt'), loadData('buildings.txt'), extraP, loadData('surface.txt')])
+  Promise.all([loadData('terrain.txt'), loadData('land.txt'), loadImage('ground.jpg'), loadData('roads.txt'), loadData('buildings.txt'), extraP, loadData('surface.txt'), loadSurfaces(function (f) { loadMsg.textContent = 'Loading the Hobart map… ' + Math.round(f * 100) + '%'; })])
     .then(function (im) {
       loadMsg.textContent = 'Reading heights, streets, 152,000 buildings and 79 petrol stations…';
       return new Promise(function (ok, bad) {
@@ -564,12 +572,12 @@
       placeOnRoad(0, 0);
       resize();
       updateSky(0);
-      warm(function () {
+      warm(function () { prepare(function () {
         others.forEach(function (o) { spawnOther(o, true); });
         loadEl.hidden = true; running = true; last = performance.now();
         setTimeout(titleCard, 900);
         canvas.focus({ preventScroll: true });
-      });
+      }); });
     })
     .catch(function (err) { loadMsg.textContent = 'Could not load the map data. ' + (err && err.message ? err.message : ''); console.error(err); });
   requestAnimationFrame(frame);

@@ -503,7 +503,7 @@
     var cache = new Map(), useN = 0, pinned = [], POOL = 8, ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     function newEntry() {
       var c = document.createElement('canvas'); c.width = TW; c.height = TH;
-      var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = ANISO;
+      var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISO;
       return { c: c, g: c.getContext('2d', { willReadFrequently: true }), tex: t, key: null, used: 0 };
     }
     function pageTex(n) {
@@ -545,7 +545,7 @@
     var blank = new THREE.CanvasTexture(document.createElement('canvas'));
     function pageMat(back) {
       return litMaterial(std({ color: 0xffffff, map: blank, roughness: 0.94, metalness: 0, side: back ? THREE.BackSide : THREE.FrontSide }),
-        { key: 'mapbook' + (back ? 'b' : ''), uniforms: { uBookL: uBookL }, fhead: 'uniform vec3 uBookL;\n', post: 'gl_FragColor.rgb += diffuseColor.rgb * uBookL;' });
+        { key: 'mapbook' + (back ? 'b' : ''), uniforms: { uBookL: uBookL }, fhead: 'uniform vec3 uBookL;\n', pre: 'gl_FragColor.rgb += diffuseColor.rgb * uBookL;' });
     }
     function lift(d) { return 0.011 * (1 - Math.exp(-d / 0.016)) - 0.0025 * (d / BW) * (d / BW); }
     var NXP = 22;
@@ -601,7 +601,7 @@
       coverL.scale.set(BW + 0.006, BH + 0.008, 0.0025); coverL.position.set(-(BW + 0.006), 0, -tl);
       coverR.scale.set(BW + 0.006, BH + 0.008, 0.0025); coverR.position.set(0, 0, -tr);
     }
-    [pagesL, pagesR, leafF, leafB, stackL, stackR, coverL, coverR].forEach(function (m) { m.castShadow = false; m.receiveShadow = true; });
+    [pagesL, pagesR, leafF, leafB, stackL, stackR, coverL, coverR].forEach(function (m) { m.castShadow = false; m.receiveShadow = true; }); noProbe(book);
     var pickables = [pagesL, pagesR, stackL, stackR, coverL, coverR];
 
     /* ---------- where the book is: down in the lap, or up to read ---------- */
@@ -698,7 +698,7 @@
     }
 
     /* ---------- the mouse ---------- */
-    var ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    var ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); ray.layers.enable(1);
     function pick(ev) {
       if (!shown()) return null;
       var rc = canvas.getBoundingClientRect();

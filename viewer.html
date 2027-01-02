@@ -158,10 +158,10 @@
 </div>
 
 <script src="three.min.js"></script>
-<script src="OrbitControls.js"></script>
 <script>
 (function () {
   var THREE = window.THREE;
+  THREE.ColorManagement.enabled = false;      /* colours are turned into light by C(), where they are made */
   var stage = document.getElementById('stage');
   var canvas = document.getElementById('gl');
   if (!THREE || !THREE.OrbitControls) {
@@ -171,9 +171,8 @@
 
   var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.setClearColor(0x000000, 0);
 
   var scene = new THREE.Scene();
@@ -196,14 +195,14 @@
       .forEach(function (r) { g.fillRect(r[0], r[1], r[2], r[3]); });
     var tex = new THREE.CanvasTexture(c);
     tex.mapping = THREE.EquirectangularReflectionMapping;
-    tex.encoding = THREE.sRGBEncoding;
+    tex.colorSpace = THREE.SRGBColorSpace;
     var pm = new THREE.PMREMGenerator(renderer);
-    scene.environment = pm.fromEquirectangular(tex).texture;
+    scene.environment = pm.fromEquirectangular(tex).texture; scene.environmentIntensity = 0.75;
     tex.dispose(); pm.dispose();
   }
   lightRoom();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x6a6660, 0.75));
-  var key = new THREE.DirectionalLight(0xffffff, 0.95);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x6a6660, 1.6));
+  var key = new THREE.DirectionalLight(0xffffff, 2.7);
   key.position.set(3.5, 8, 5);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
@@ -212,7 +211,7 @@
   key.shadow.camera.near = 1; key.shadow.camera.far = 22;
   key.shadow.bias = -0.0006;
   scene.add(key);
-  var rim = new THREE.DirectionalLight(0xdfe8ff, 0.6);
+  var rim = new THREE.DirectionalLight(0xdfe8ff, 1.2);
   rim.position.set(-5, 4, -4);
   scene.add(rim);
 
@@ -395,19 +394,33 @@
       var fs = 'varying vec3 vLoc;\n' + (o.head || '') + sh.fragmentShader;
       if (o.cut) fs = fs.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + o.cut);
       /* the inside of a panel: trim or bare black, lit like everything else in the cabin (unlit, it glowed at night) */
-      if (o.color || o.back) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + (o.color || '') + (o.back ? '  if(!gl_FrontFacing){ diffuseColor.rgb=vec3(' + o.back + '); totalEmissiveRadiance=vec3(0.0); }\n' : ''));
+      if (o.color || o.back) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + (o.color || '') + (o.back ? '  float lnr=liner(vLoc); if(!gl_FrontFacing){ diffuseColor.rgb=vec3(' + o.back + ')*lnr; totalEmissiveRadiance=vec3(0.0); }\n' : ''));
+      /* v18: the head lining is perforated vinyl with a seam over each bow, and none of it is shiny like the paint outside */
+      if (o.back) fs = 'float liner(vec3 p){ float e=fwidth(p.x)+fwidth(p.z); vec2 g=fract(p.xz*140.0)-0.5; vec3 fn=cross(dFdx(p),dFdy(p)); float flat1=smoothstep(0.72,0.86,abs(fn.y)/max(length(fn),1e-9)); float hole=(1.0-smoothstep(0.13,0.24,length(g)))*(1.0-smoothstep(0.3,0.9,e*140.0)); float seam=1.0-smoothstep(0.0015,0.006+e,abs(fract(p.x/0.31+0.35)-0.5)*0.31); return 1.0-step(1.19,p.y)*flat1*min(0.5*hole+0.35*seam,0.55); }\n' + fs;
+      if (o.back) fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  if(!gl_FrontFacing) roughnessFactor=0.88;\n').replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n  #ifdef USE_CLEARCOAT\n  if(!gl_FrontFacing) material.clearcoat=0.0;\n  #endif\n');
       if (o.rough) fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + o.rough);
       if (o.metal) fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + o.metal);
+      if (o.coat) fs = fs.replace('#include <clearcoat_normal_fragment_maps>', '#include <clearcoat_normal_fragment_maps>\n' + o.coat);
+      if (o.glass) fs = pane(fs);
       sh.fragmentShader = fs;
     };
     mat.customProgramCacheKey = function () { return o.key; };
     return mat;
   }
 
+  /* v18: what a pane reflects is as strong as on any other glass, however clear the pane is. (Blended as usual, a pane that
+     lets 70% through also showed only 30% of its reflection.) */
+  function pane(fs) {
+    return fs.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <opaque_fragment>', '#include <opaque_fragment>\n' +
+      '  gl_FragColor.rgb = (outgoingLight - totalSpecular) * diffuseColor.a + totalSpecular; gl_FragColor.a = clamp(diffuseColor.a + 0.5 * dot(material.specularColorBlended, vec3(0.3333)), 0.0, 1.0);');
+  }
+
   /* ---------- materials ---------- */
   var ORANGE = '#ee5f0c';
+  /* pressed steel is never quite flat, and sprayed enamel never quite smooth: both show in what it reflects */
+  var COAT = '  { vec3 q = vLoc * vec3(5.1, 6.3, 5.7); clearcoatNormal = normalize(clearcoatNormal + 0.0032 * sin(q.yzx * 1.7 + 2.0 * sin(q.zxy)) + 0.0022 * sin(vLoc.zxy * 610.0 + 3.0 * sin(vLoc.yzx * 430.0)) * clamp(1.0 - fwidth(vLoc.x + vLoc.y + vLoc.z) * 500.0, 0.0, 1.0)); }\n';
   function paintMat() {
-    return new THREE.MeshPhysicalMaterial({ color: C(ORANGE), metalness: 0.0, roughness: 0.6, clearcoat: 0.0, envMapIntensity: 0.22, side: THREE.DoubleSide });
+    return new THREE.MeshPhysicalMaterial({ color: C(ORANGE), metalness: 0.0, roughness: 0.55, specularIntensity: 0.4, clearcoat: 1, clearcoatRoughness: 0.045, envMapIntensity: 1, side: THREE.DoubleSide });
   }
   /* Bright metal mostly mirrors the road in front of it, and an environment map made of sky has no road in it: the bumpers
      came out black. So wherever a reflection points below the horizon it shows this colour instead. The simulator sets it
@@ -415,18 +428,19 @@
   var ROAD = { value: C('#a3a29e') };
   function mirror(mat) {
     var first = mat.onBeforeCompile, key = mat.customProgramCacheKey;
+    mat.userData.free = first === THREE.Material.prototype.onBeforeCompile;      /* does not depend on where on the body a part sits */
     mat.onBeforeCompile = function (sh, r) {
       if (first) first.call(mat, sh, r);
       sh.uniforms.uRoad = ROAD;
       sh.fragmentShader = 'uniform vec3 uRoad;\n' + sh.fragmentShader.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' +
-        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\n  { vec3 rw = inverseTransformDirection(reflect(-geometry.viewDir, geometry.normal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
+        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular) && !defined(PROBED)\n  { vec3 rw = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
     };
     mat.customProgramCacheKey = function () { return 'mirror' + (key ? key.call(mat) : ''); };
     return mat;
   }
-  function chromeMat() { return new THREE.MeshStandardMaterial({ color: C('#e6eaee'), metalness: 1, roughness: 0.16, envMapIntensity: 1.25, side: THREE.DoubleSide }); }
+  function chromeMat() { return new THREE.MeshStandardMaterial({ color: C('#e6eaee'), metalness: 1, roughness: 0.075, envMapIntensity: 1.1, side: THREE.DoubleSide }); }
   function glassMat() {
-    return new THREE.MeshPhysicalMaterial({ color: C('#1a2428'), metalness: 0, roughness: 0.06, transparent: true, opacity: 0.30, depthWrite: false, envMapIntensity: 1.1, side: THREE.DoubleSide });
+    return new THREE.MeshPhysicalMaterial({ color: C('#1a2428'), metalness: 0, roughness: 0.03, ior: 1.7, transparent: true, opacity: 0.26, depthWrite: false, premultipliedAlpha: true, envMapIntensity: 1, side: THREE.DoubleSide });
   }
   var chrome = mirror(chromeMat());
   var rubber = new THREE.MeshStandardMaterial({ color: C('#161718'), roughness: 0.85, metalness: 0 });
@@ -569,13 +583,13 @@
   var sideCut = '  gD = min(sdWR(vLoc.xy), sdWF(vLoc.xy)) + ' + TRIM + ';\n';
   var lowHead = glslSd('sdAF', ARCH_F) + glslSd('sdAR', ARCH_R) + glslLines('dSeam', SEAMS) + glslPL('yPin', PIN) + LINE;
 
-  var paintCap = patch(paintMat(), { key: 'pc', head: capHead, cut: capCut + '  if(gD<' + TRIMC + ') discard;\n',
+  var paintCap = patch(paintMat(), { key: 'pc', coat: COAT, head: capHead, cut: capCut + '  if(gD<' + TRIMC + ') discard;\n',
     color: '  if(gL<0.005){ float st=smoothstep(0.55,0.70,abs(fract(vLoc.x*62.0)*2.0-1.0)); float far=clamp(fwidth(vLoc.x*62.0)*1.6-0.4,0.0,1.0); diffuseColor.rgb = gL<0.0 ? mix(mix(vec3(0.010),vec3(0.42),st),vec3(0.13),far) : vec3(0.62); }\n',
     back: BACK });
   var chromeCap = mirror(patch(chromeMat(), { key: 'cc', head: capHead, cut: capCut + '  if(gD<0.0||gD>=' + TRIMC + ') discard;\n' }));
-  var glassCap = patch(glassMat(), { key: 'gc', head: capHead, cut: capCut + '  if(gD>=0.0) discard;\n',
+  var glassCap = patch(glassMat(), { key: 'gc', glass: true, head: capHead, cut: capCut + '  if(gD>=0.0) discard;\n',
     color: '  float ge=smoothstep(-0.016,-0.012,gD); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.006),ge); diffuseColor.a=mix(diffuseColor.a,1.0,ge);\n' });
-  var paintSide = patch(paintMat(), { key: 'ps', head: sideHead, cut: sideCut + '  if(gD<' + TRIM + ') discard;\n',
+  var paintSide = patch(paintMat(), { key: 'ps', coat: COAT, head: sideHead, cut: sideCut + '  if(gD<' + TRIM + ') discard;\n',
     color: '  { float az=abs(vLoc.z); vec3 gap=vec3(0.03,0.012,0.006);\n' +
            /* bonnet and boot shut lines, the panel gaps round the door frames */
            '    float zb=0.641; float l=0.0;\n' +
@@ -590,12 +604,12 @@
            '  }\n',
     back: BACK });
   var chromeSide = mirror(patch(chromeMat(), { key: 'cs', head: sideHead, cut: sideCut + '  if(gD<0.0||gD>=' + TRIM + ') discard;\n' }));
-  var glassSide = patch(glassMat(), { key: 'gs', head: sideHead, cut: sideCut + '  if(gD>=0.0) discard;\n',
+  var glassSide = patch(glassMat(), { key: 'gs', glass: true, head: sideHead, cut: sideCut + '  if(gD>=0.0) discard;\n',
     color: '  { float ge=smoothstep(-0.010,-0.007,gD);\n' +
            '    vec2 qa=vec2(-0.652,' + f4(HUB + 0.642) + '); vec2 qb=vec2(-0.635,' + f4(HUB + 0.970) + '); vec2 qe=qb-qa; vec2 qw=vLoc.xy-qa;\n' +
            '    float qd=length(qw-qe*clamp(dot(qw,qe)/dot(qe,qe),0.0,1.0)); ge=max(ge,1.0-smoothstep(0.009,0.011,qd));\n' +
            '    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.006),ge); diffuseColor.a=mix(diffuseColor.a,1.0,ge); }\n' });
-  var paintLow = patch(paintMat(), { key: 'pl', head: lowHead, cut: '  if(sdAF(vLoc.xy)<0.0||sdAR(vLoc.xy)<0.0) discard;\n',
+  var paintLow = patch(paintMat(), { key: 'pl', coat: COAT, head: lowHead, cut: '  if(sdAF(vLoc.xy)<0.0||sdAR(vLoc.xy)<0.0) discard;\n',
     color: '  { diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.03,0.012,0.006),ln(dSeam(vLoc.xy),0.0024)*0.92);\n' +
            /* gold pinstripe: a thin line over a thicker one, cut off at an angle at the front */
            '    float yp=vLoc.y-yPin(vLoc.x); float pe=step(-1.99,vLoc.x)*step(vLoc.x+yp*2.2,1.955);\n' +
@@ -810,7 +824,7 @@
   var PICTURES = [];
   function canvasTex(w, h, draw) {
     var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
-    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+    var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
     t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
     c.addEventListener('contextrestored', t.redraw);
     t.redraw(); PICTURES.push(t); return t;
@@ -1131,7 +1145,7 @@
     gsh.moveTo(-gw + gr, -gh); gsh.lineTo(gw - gr, -gh); gsh.quadraticCurveTo(gw, -gh, gw, -gh + gr); gsh.lineTo(gw, gh - gr); gsh.quadraticCurveTo(gw, gh, gw - gr, gh);
     gsh.lineTo(-gw + gr, gh); gsh.quadraticCurveTo(-gw, gh, -gw, gh - gr); gsh.lineTo(-gw, -gh + gr); gsh.quadraticCurveTo(-gw, -gh, -gw + gr, -gh);
     var gl = add(new THREE.ShapeGeometry(gsh), new THREE.MeshStandardMaterial({ color: C('#9fb0bd'), metalness: 1, roughness: 0.05 }), { noShadow: true });
-    gl.rotation.y = -Math.PI / 2 + 0.14; gl.position.set(mr.x - 0.0098, mr.y, mr.z);
+    gl.rotation.y = -Math.PI / 2 + 0.14; gl.position.set(mr.x - 0.0098, mr.y, mr.z); gl.userData.looksBack = 'door';
   })();
 
   /* ---------- wipers: arms parked to the left, blades lying along the foot of the screen ---------- */
@@ -1247,8 +1261,9 @@
     }
     function box(w, h, d, x, y, z, mat, rz) { var m = add(new THREE.BoxGeometry(w, h, d), mat, { noShadow: true }); m.position.set(x, y + CAB, z); if (rz) m.rotation.z = rz; return m; }
     box(2.5, 0.02, 0.94, -0.35, 0.36, 0, trimDark);
-    pad(0.32, 0.20, 1.36, 0.70, 0.83, 0, 0, trimDark, 0.05);        /* dash */
-    pad(0.17, 0.06, 0.40, 0.60, 0.942, 0.37, 0, trimDark, 0.025);   /* instrument hood */
+    /* (the simulator puts its own dash, with dials that work, in place of these two) */
+    pad(0.32, 0.20, 1.36, 0.70, 0.83, 0, 0, trimDark, 0.05).userData.dash = true;        /* dash */
+    pad(0.17, 0.06, 0.40, 0.60, 0.942, 0.37, 0, trimDark, 0.025).userData.dash = true;   /* instrument hood */
     box(0.55, 0.14, 0.16, 0.15, 0.48, 0, trimDark);                 /* console */
     [0.36, -0.36].forEach(function (z) {
       pad(0.52, 0.15, 0.50, -0.02, 0.555, z, 0.06, creamP, 0.055);
@@ -1278,7 +1293,7 @@
     /* rear-view mirror on its stem */
     var rv = pad(0.022, 0.058, 0.225, 0.400, 1.262, 0, 0.12, cream, 0.010);
     var rg = add(new THREE.PlaneGeometry(0.207, 0.042), mirror(new THREE.MeshStandardMaterial({ color: C('#c9d0d4'), metalness: 1, roughness: 0.04, side: THREE.DoubleSide })), { noShadow: true });
-    rg.rotation.set(0, -Math.PI / 2, 0); rg.rotation.order = 'ZYX'; rg.rotation.z = 0.12; rg.position.set(0.3878, 1.2605 + CAB, 0);
+    rg.rotation.set(0, -Math.PI / 2, 0); rg.rotation.order = 'ZYX'; rg.rotation.z = 0.12; rg.position.set(0.3878, 1.2605 + CAB, 0); rg.userData.looksBack = 'inside';
     var st = add(new THREE.CylinderGeometry(0.006, 0.006, 0.06, 8), chrome, { noShadow: true }); st.position.set(0.392, 1.305 + CAB, 0); st.rotation.z = 0.3;
   })();
 

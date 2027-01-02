@@ -9,7 +9,7 @@
 // Needs Playwright with Chromium. "road" is about 6,200 km in all and "turn" 2,200 km; each eighth takes well under a minute.
 const http = require('http'), fs = require('fs'), path = require('path'), { chromium } = require('playwright');
 const root = path.resolve(__dirname, '../..'), [what = 'road', a = '0', b] = process.argv.slice(2);
-const TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.txt': 'text/plain', '.wav': 'audio/wav', '.woff2': 'font/woff2' };
+const TYPE = { '.html': 'text/html', '.js': 'text/javascript', '.txt': 'text/plain', '.wav': 'audio/wav', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.webp': 'image/webp' };
 
 (async () => {
   const srv = http.createServer((q, r) => {

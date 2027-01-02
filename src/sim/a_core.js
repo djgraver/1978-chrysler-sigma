@@ -2,6 +2,7 @@
   'use strict';
   var THREE = window.THREE;
   function $(id) { return document.getElementById(id); }
+  THREE.ColorManagement.enabled = false;      /* colours are turned into light by C(), where they are made */
   var stage = $('stage'), canvas = $('gl'), loadEl = $('loading'), loadMsg = $('loadmsg');
   if (!THREE) { loadMsg.textContent = 'The 3D engine could not load.'; return; }
   function C(hex) { return new THREE.Color(hex).convertSRGBToLinear(); }
@@ -21,29 +22,10 @@
   var DPR = Math.min(window.devicePixelRatio || 1, 1.5);
   renderer.setPixelRatio(DPR);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  var GL2 = renderer.capabilities.isWebGL2;
-  var rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, rtRay, DEPTH_OK = false;
-  function makeTargets(w, h) {
-    if (rtMain) [rtMain, rtGlow, rtGlowB, rtHalo, rtHaloB, rtAO, rtAOB, rtRay].forEach(function (r) { if (r) r.dispose(); });
-    var pw = Math.max(2, Math.round(w * DPR)), ph = Math.max(2, Math.round(h * DPR));
-    if (GL2 && THREE.WebGLMultisampleRenderTarget) {
-      rtMain = new THREE.WebGLMultisampleRenderTarget(pw, ph, { type: THREE.HalfFloatType, format: THREE.RGBAFormat });
-      rtMain.samples = 4;
-      /* the depth of the scene, resolved with the picture, for the soft shading in corners */
-      rtMain.depthTexture = new THREE.DepthTexture(pw, ph, THREE.UnsignedIntType); DEPTH_OK = true;
-    } else {
-      rtMain = new THREE.WebGLRenderTarget(pw, ph, { type: THREE.UnsignedByteType });
-      rtMain.texture.encoding = THREE.sRGBEncoding;
-    }
-    function small(d, type) { return new THREE.WebGLRenderTarget(Math.max(2, Math.round(pw / d)), Math.max(2, Math.round(ph / d)), { type: type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false }); }
-    var hf = GL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
-    rtGlow = small(4, hf); rtGlowB = small(4, hf); rtRay = small(4, hf); rtHalo = small(16, hf); rtHaloB = small(16, hf);
-    if (DEPTH_OK) { rtAO = small(2, THREE.UnsignedByteType); rtAOB = small(2, THREE.UnsignedByteType); }
-  }
-  var LINEAR_RT = GL2 && !!THREE.WebGLMultisampleRenderTarget;
+  renderer.shadowMap.type = THREE.BasicShadowMap;      /* the blur is done in a_gfx.js */
+  var GL2 = true;
   var scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0xbfd0de, 900, 17000);
+  var FOG = { color: new THREE.Color(0xbfd0de), near: 900, far: 17000 };      /* laid over the finished picture by its depth: see e_view.js */
   var camera = new THREE.PerspectiveCamera(55, 1, 0.3, 46000);
 
   /* A picture drawn by the page, as a texture. When the graphics card is reset (the computer sleeps, a driver restarts), the
@@ -52,45 +34,16 @@
   var PICTURES = [];
   function picture(w, h, draw, aniso) {
     var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), t = new THREE.CanvasTexture(c);
-    t.encoding = THREE.sRGBEncoding; t.anisotropy = aniso || 1;
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso || 1;
     t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
     c.addEventListener('contextrestored', t.redraw);
     t.redraw(); PICTURES.push(t); return t;
   }
 
-  /* shared lighting uniforms: street lamps and the Sigma's headlights reach these materials */
+  /* shared uniforms: the hour and the weather. The lamps themselves are in a_gfx.js and reach every material. */
   var NL = 24;
-  var LIT = {
-    uLamps: { value: [] }, uHeadPos: { value: new THREE.Vector3() }, uHeadDir: { value: new THREE.Vector3(1, 0, 0) },
-    uHeadOn: { value: 0 }, uNight: { value: 0 }, uWet: { value: 0 }, uSnowline: { value: 1130 }, uTime: { value: 0 }, uSnowAll: { value: 0 }
-  };
-  for (var li = 0; li < NL; li++) LIT.uLamps.value.push(new THREE.Vector4(0, -1000, 0, 0));
-  var LIGHT_GLSL = [
-    'uniform vec4 uLamps[' + NL + ']; uniform vec3 uHeadPos; uniform vec3 uHeadDir; uniform float uHeadOn; uniform float uNight; uniform float uWet;',
-    'vec3 nightLight(vec3 p, vec3 n){',
-    '  vec3 acc = vec3(0.0);',
-    '  for (int i = 0; i < ' + NL + '; i++) {',
-    '    vec4 L = uLamps[i];',
-    '    vec3 v = L.xyz - p; float d2 = dot(v, v);',
-    '    float ndl = max(dot(n, v * inversesqrt(d2 + 0.01)), 0.0);',
-    '    acc += vec3(1.0, 0.60, 0.26) * L.w * ndl * 62.0 / (d2 + 9.0) * (1.0 - smoothstep(500.0, 2000.0, d2));',
-    '  }',
-    '  vec3 hv = p - uHeadPos; float hd = length(hv) + 0.01; vec3 hdir = hv / hd;',
-    '  float cone = smoothstep(0.82, 0.965, dot(hdir, uHeadDir));',
-    '  acc += vec3(1.0, 0.92, 0.75) * uHeadOn * cone * max(dot(n, -hdir), 0.0) * 260.0 / (hd * hd + 8.0);',
-    '  return acc * uNight * (1.0 + 0.8 * uWet);',
-    '}',
-    '/* glints of street lamps and headlights off a glossy (wet) surface */',
-    'vec3 nightSpec(vec3 p, vec3 n, vec3 v, float rough){',
-    '  if (uNight < 0.01) return vec3(0.0);',
-    '  float sh = 2.0 / max(rough * rough, 0.002); vec3 acc = vec3(0.0);',
-    '  for (int i = 0; i < ' + NL + '; i++) {',
-    '    vec4 L = uLamps[i]; vec3 l = L.xyz - p; float d2 = dot(l, l); l *= inversesqrt(d2 + 0.01);',
-    '    vec3 h = normalize(l + v); acc += vec3(1.0, 0.7, 0.4) * L.w * pow(max(dot(n, h), 0.0), sh) * (sh + 2.0) * 0.06 * 40.0 / (d2 + 30.0);',
-    '  }',
-    '  return acc * uNight;',
-    '}'
-  ].join('\n');
+  var LIT = { uNight: { value: 0 }, uWet: { value: 0 }, uSnowline: { value: 1130 }, uTime: { value: 0 }, uSnowAll: { value: 0 } };
+  var LIGHT_GLSL = 'uniform float uNight; uniform float uWet;';
   /* shared helpers for procedural surface detail: value noise, a world-space bump that tilts the view-space normal,
      and the distance at which fine detail fades out so it never shimmers */
   var DETAIL_GLSL = [
@@ -102,6 +55,11 @@
     'float detailFade(float near, float far){ return 1.0 - smoothstep(near, far, length(vWP - cameraPosition)); }'
   ].join('\n');
   /* adds world position/normal varyings and night lighting to a Lambert or Standard material, plus optional extra code */
+  /* a pane of glass keeps the whole of its reflection however clear it is (the same lines as in car.js, which also has to work alone) */
+  function pane(fs) {
+    return fs.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <opaque_fragment>', '#include <opaque_fragment>\n' +
+      '  gl_FragColor.rgb = (outgoingLight - totalSpecular) * diffuseColor.a + totalSpecular; gl_FragColor.a = clamp(diffuseColor.a + 0.5 * dot(material.specularColorBlended, vec3(0.3333)), 0.0, 1.0);');
+  }
   function litMaterial(mat, o) {
     o = o || {};
     mat.onBeforeCompile = function (sh) {
@@ -116,13 +74,17 @@
         'vWP = (modelMatrix * wp4).xyz; vWN = normalize(mat3(modelMatrix) * wn);',
         o.vmain || ''
       ].join('\n'));
-      var fs = 'varying vec3 vWP; varying vec3 vWN;\n' + LIGHT_GLSL + '\n' + DETAIL_GLSL + '\n' + (o.fhead || '') + sh.fragmentShader;
+      var fs = 'varying vec3 vWP; varying vec3 vWN;\n' + LIGHT_GLSL + '\n' + DETAIL_GLSL + '\n' + TEX_GLSL + '\n' + (o.fhead || '') + sh.fragmentShader;
       if (o.color) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + o.color);
       if (o.rough) fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + o.rough);
       if (o.normal) fs = fs.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + o.normal);
-      fs = fs.replace('#include <tonemapping_fragment>', (o.pre || '') + '\n gl_FragColor.rgb += diffuseColor.rgb * nightLight(vWP, normalize(vWN));\n' + (o.post || '') + '\n#include <tonemapping_fragment>');
+      if (o.glass) fs = pane(fs);
+      if (o.spec) fs = fs.replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n' + o.spec);
+      /* light added here is the surface's own: the share of indirect light (alpha) is taken down to match */
+      if (o.pre) fs = fs.replace('#include <tonemapping_fragment>', '{ float litWas = dot(gl_FragColor.rgb, vec3(0.3333));\n' + o.pre + '\n#ifdef OPAQUE\n gl_FragColor.a *= clamp(litWas / max(dot(gl_FragColor.rgb, vec3(0.3333)), 1e-4), 0.0, 1.0);\n#endif\n }\n#include <tonemapping_fragment>');
       sh.fragmentShader = fs;
     };
+    if (o.defines) mat.defines = Object.assign(mat.defines || {}, o.defines);
     mat.customProgramCacheKey = function () { return 'lit-' + (o.key || ''); };
     return mat;
   }
