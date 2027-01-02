@@ -4402,9 +4402,9 @@
     var m = new THREE.Mesh(g, impMat); m.castShadow = true; m.receiveShadow = true; m.customDepthMaterial = impShade; m.userData.card = true; bigCaster(m); group.add(m);
   }
   /* ==========================================================
-     v19 TRAFFIC MODELS
+     TRAFFIC MODELS
      Every other vehicle is a real one you would have met in Hobart in 1978 (the list is in d1_fleet.js), drawn from its
-     published measurements and from photographs. A body is four skins: the side, the deck (bonnet and boot), the
+     published measurements. A body is four skins: the side, the deck (bonnet and boot), the
      glasshouse and the two end faces. Each skin is a smooth surface with its openings (wheel arches, windows, grille,
      lamp bowls) cut exactly along their outlines, and its shading comes from the surface itself, so panels are smooth and
      edges are crisp. Trim, shut lines, bumpers, lamps, wheels and seats are laid on top.
@@ -5011,7 +5011,8 @@ T.seat = [X((T.cab && T.cab.seat || Ab[0] + 0.85) + 0.14), Math.min(sl(rm) + 0.1
       win: [{ p: [[1.67, 0.905], [2.24, 0.905], [2.24, 1.26], [2.02, 1.26]], r: [0.03, 0.02, 0.02, 0.05] }, { p: [[2.31, 0.905], [2.84, 0.915], [3.02, 1.03], [2.9, 1.235], [2.31, 1.26]], r: [0.02, 0.04, 0.05, 0.05, 0.02] }],
       doors: [[[1.4, 0.27], [1.4, 0.78], [1.46, 0.88]], [[2.275, 0.27], [2.275, 0.875]], [[2.66, 0.42], [2.76, 0.6], [2.96, 0.72], [3.04, 0.89]]], glines: [[[2.275, 0.87], [2.275, 1.285]]], handles: [[2.14, 0.77], [2.86, 0.78]],
       trim: [[0.25, 3.95, 0.56, 0.018, 'chrome', 0.008]], names: [['GEMINI', 1.2, 0.69, 0.15]],
-      front: { holes: [{ at: [0, 0.69, 0.545, 0.72], r: 0.02, d: 0.05, rim: 'chrome', bars: [['h', 7, 0.006, 'black', 0.012], ['v', 1, 0.05, 'black', 0.004]] }], lamps: [[0.57, 0.632, 0.082, 0.03]], bump: { y: 0.42, h: 0.105, ind: [[0.44, 0.58, 0, 0.04, 'amber']] }, plate: [0.42, 0.08] },
+      front: { holes: [{ at: [0, 0.46, 0.565, 0.7], r: 0.015, d: 0.04, rim: 'chrome', bars: [['h', 5, 0.005, 'steel', 0.012], ['h', 1, 0.018, 'chrome', 0.004]] }, { at: [0.485, 0.7, 0.565, 0.7], r: 0.035, d: 0.01, K: 'head', uv: 'rect', rim: 'chrome', rimW: 0.018 }], bump: { y: 0.43, h: 0.105, ind: [[0.44, 0.58, 0, 0.04, 'amber']] }, plate: [0.4, 0.08], glow: [0.59, 0.632] },
+      pads: [{ at: [0.17, 0.27, 0.6, 0.67], K: 'amberD', uv: 'ribs', rim: 'chrome', r: 0.01 }],
       rear: { pads: [{ at: [0.42, 0.71, 0.59, 0.74], K: 'tail', uv: 'ribs', rim: 'chrome', r: 0.01 }, { at: [0.6, 0.7, 0.67, 0.73], K: 'amber', uv: 'ribs', h: 0.016, r: 0.004 }, { at: [0.43, 0.5, 0.6, 0.73], K: 'rev', uv: 'ribs', h: 0.016, r: 0.004 }], bump: { y: 0.43, h: 0.105, over: [0.28] }, plate: [0.67, 0.012], name: ['GEMINI', 0.3, 0.79, 0.15], glow: [0.57, 0.66] }, cab: { rows: [2.72], shelf: 3.15, z: 0.32 }, wheel: 'plain' },
 
     { name: 'Ford Cortina (TE)', L: 4.36, W: 1.7, bw: 0.84, H: 1.36, wb: 2.578, fa: 0.79, tr: 0.3, era: 77, w: 6,

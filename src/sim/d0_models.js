@@ -1,7 +1,7 @@
   /* ==========================================================
-     v19 TRAFFIC MODELS
+     TRAFFIC MODELS
      Every other vehicle is a real one you would have met in Hobart in 1978 (the list is in d1_fleet.js), drawn from its
-     published measurements and from photographs. A body is four skins: the side, the deck (bonnet and boot), the
+     published measurements. A body is four skins: the side, the deck (bonnet and boot), the
      glasshouse and the two end faces. Each skin is a smooth surface with its openings (wheel arches, windows, grille,
      lamp bowls) cut exactly along their outlines, and its shading comes from the surface itself, so panels are smooth and
      edges are crisp. Trim, shut lines, bumpers, lamps, wheels and seats are laid on top.
@@ -439,13 +439,14 @@
       cabin();
     }
     function subdivide(l) { var o = [l[0]]; for (var i = 1; i < l.length; i++) { var a = l[i - 1], b = l[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.07)); for (var k = 1; k <= n; k++) o.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } return o; }
+    function roofAt(D) { return rl(clamp(D, At[0], Ct[0])) + rc * 0.8; }
     /* ---------- seats, dash and wheel ---------- */
     function cabin() {
       var I = T.cab || {}, belt = sh(Ab[0] + 0.5), fl = sl(rm) + 0.1, sx = I.seat || Ab[0] + 0.85, iw = zm - 0.05, hip = fl + (I.hip || 0.3), zs = I.z || 0.36;
       function seat(x, z, w, h) {
         var g = new THREE.CapsuleGeometry(0.075, 0.38, 3, 8); g.rotateZ(Math.PI / 2); g.scale(1, 1, w / 0.15); add(g, 'inner', at(X(x - 0.02), hip - 0.05, z));
         g = new THREE.CapsuleGeometry(0.07, h - 0.1, 3, 8); g.scale(1, 1, w / 0.14); g.rotateZ(0.26); add(g, 'inner', at(X(x + 0.3), hip + h / 2, z));
-        if (I.rest !== false && w < 0.7) { g = new THREE.CapsuleGeometry(0.045, 0.07, 3, 8); g.scale(1, 1, 2.6); g.rotateZ(0.2); add(g, 'inner', at(X(x + 0.39), Math.min(hip + h + 0.06, T.H - 0.17), z)); }
+        if (I.rest !== false && w < 0.7) { g = new THREE.CapsuleGeometry(0.045, 0.07, 3, 8); g.scale(1, 1, 2.6); g.rotateZ(0.2); add(g, 'inner', at(X(x + 0.39), Math.min(hip + h + 0.06, roofAt(x + 0.39) - 0.15), z)); }
       }
       seat(sx, zs, 0.5, 0.55);
       (I.rows || []).forEach(function (x) { one(function () { seat(x, 0, iw * 2 - 0.16, 0.5); }); });
@@ -492,7 +493,7 @@
         var zc = (T.track ? T.track[Math.min(i, 1)] / 2 : bw - tw - 0.055); parts.forEach(function (q) { add(q[0].clone(), q[1], at(X(a), tr, zc)); });
       });
     })();
-T.seat = [X((T.cab && T.cab.seat || Ab[0] + 0.85) + 0.14), Math.min(sl(rm) + 0.14 + (T.cab && T.cab.hip || 0.3), T.H - 0.9), T.cab && T.cab.z || 0.36];
+T.seat = [X((T.cab && T.cab.seat || Ab[0] + 0.85) + 0.14), Math.min(sl(rm) + 0.14 + (T.cab && T.cab.hip || 0.3), roofAt((T.cab && T.cab.seat || Ab[0] + 0.85)) - 0.88), T.cab && T.cab.z || 0.36];
 
     /* ---------- what only this one has ---------- */
     if (T.extra) T.extra({ box: box, add: add, pad: pad, strip: strip, line: line, panel: panel, sweep: sweep, one: one, at: at, X: X, K: K, SIDE: SIDE, GSIDE: GSIDE, ROOF: ROOF, FRONT: FRONT, REAR: REAR, DECK: DECK, WS: WS, sh: sh, sideZ: sideZ, off: off, coarse: coarse, quad: quad, nrm: nrm, stations: stations });
