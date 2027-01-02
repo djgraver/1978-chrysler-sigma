@@ -25,12 +25,26 @@ Apache License 2.0. The licences are in `fonts/`.
 
 ## Code
 
-three.js r128, MIT licence (`three.LICENSE.txt`).
+three.js 0.188.0, MIT licence (`three.LICENSE.txt`). `three.min.js` holds only the parts the game uses; `tools/three/entry.js`
+is the list.
 
 ## The car
 
 The shell is the simulator's Sigma (`../src/car.js`), and its lamps and number plate are cut from photographs of the real
 car (`car_photos.jpg`). The parts under the bonnet, under the floor and behind the dash were modelled for this game.
+
+## Surfaces, floor and sky
+
+The shed itself, its light and the view outside were made for this game with the scripts in `tools/shed/`, using:
+
+- Scans of real surfaces from **ambientCG** (https://ambientcg.com) and **Poly Haven** (https://polyhaven.com), all CC0:
+  Metal009, Metal041A, Plastic010, Rubber004, Fabric019, Carpet011, Wood027, Wood048, Concrete034, PaintedWood009C, Rock020
+  and plaster_grey_04. The sky over the yard is Poly Haven's kloofendal_48d_partly_cloudy_puresky.
+- The oil stains, tyre marks, cracks and damp patches on the floor are decals by **Petar A. Mavrodiev** from the package
+  `com.mavrodiev.asset-library` 1.4.0 on npm, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). They were recoloured,
+  resized and painted together into `art/floor.jpg` and `art/floor_worn.jpg`.
+- The hills, the river and kunanyi outside the roller door have the heights of the simulator's own map (`../terrain.txt` and
+  `../land.txt`; see `../README.md` for where those come from). The houses, the trees and the yard are made up.
 
 ## Books and data sheets
 

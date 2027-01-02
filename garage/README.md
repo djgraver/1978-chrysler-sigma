@@ -20,7 +20,9 @@ It loads nothing from anywhere else.
 - The multimeter and test lamp work on 79 real points in the wiring. Volts and ohms come from solving the circuit.
 - **Manual** has fault finding, how-to steps, figures, wiring and an index of parts.
 - There are 108 faults: mechanical, electrical and interior. A Master job has two at once.
-- On a phone or tablet it draws a lighter picture. Add `?draw=light` or `?draw=full` to the address to choose for yourself.
+- It is drawn for a desktop computer with a graphics card of about a GTX 1070. If the card can't keep up it draws fewer pixels
+  while things move. A phone or tablet gets a lighter picture. Add `?draw=light` or `?draw=full` to the address to choose for
+  yourself.
 
 ## How it works
 
@@ -31,6 +33,8 @@ So a part that is out makes the same trouble as a part that is broken, and mendi
 | File | What it holds |
 | --- | --- |
 | `js/10_core.js`, `12_cut.js` | Materials, shape building, and the cutter that turns the shell into separate panels |
+| `js/11_light.js`, `13_frame.js`, `14_open.js` | How light falls on every surface, how a picture is put together, and how much of the room each corner of the car can see |
+| `art/` | The shed's shapes, the light worked out beforehand, scanned surfaces, the floor and the view outside. Made by `tools/shed/` |
 | `js/20_sigma.js` | The car's shell, made from `../src/car.js` by `tools/build_car.py`. Do not edit it by hand |
 | `js/21_shell.js`, `30_shed.js` | Openings for the bonnet, boot and doors; the garage |
 | `js/38_figures.js` | Every torque, gap, fill and resistance, with the book it came from. Change a number here and the parts, the hints, the road test and the manual follow |
@@ -41,6 +45,28 @@ So a part that is out makes the same trouble as a part that is broken, and mendi
 | `js/60_tools.js` to `63_live.js` | Tools, sound and music, meter points, moving needles and lamps |
 | `js/75_weld.js` | Joins everything that is standing still into a few big pieces, so there is less to draw |
 | `js/70_book.js`, `71_ui.js`, `80_main.js` | The manual, the cards and sheets, the camera and clicking |
+
+## The picture
+
+three.js 0.188 (WebGL 2), with its own way of putting a picture together in `js/13_frame.js`:
+
+1. The shed never changes, so its light is worked out beforehand in Blender's Cycles (`tools/shed/bake.py`): sun through the
+   roller door, sky, tubes, and every bounce between the walls. It is kept as pictures, one for the walls and two for the floor
+   (car down, car up).
+2. The car and its parts do move. They take the room's light from 540 places in the air, less what each of their corners can't
+   see, which is worked out again whenever a lid, a door or a part moves.
+3. The sun is drawn as it happens, with shadows that get softer with distance. So are the reflections in paint, chrome, glass
+   and the wet patches on the floor.
+4. When nothing moves, up to 24 pictures are averaged into one.
+5. Glow, dust in the sunlight, an eye that gets used to the dark, and a film-like print come last.
+
+To change the shed: edit `tools/shed/room.py`, then
+
+    pip install bpy numpy scipy pillow
+    python tools/shed/bake.py WORK light                 # about an hour on four cores
+    python tools/shed/surfaces.py SCANS ENVIRO SURF      # only if a surface changes
+    python tools/shed/outside.py art/view.jpg 8192 40    # only if the view changes
+    python tools/shed/pack.py WORK SURF DECALS art
 
 To check every fault can be noticed, mended and handed back, load the page, paste `tools/robot.js` into the console and
 run `robot()`. An empty list means they all can.
