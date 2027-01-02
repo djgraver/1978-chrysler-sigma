@@ -438,17 +438,16 @@
   })();
 
   /* ==========================================================
-     ERA TRAFFIC: generic 1970s and early-80s body styles, generated from a handful of numbers.
-     Each body is lofted from cross-sections along its length (lower body plus glasshouse), every face is
-     classed as paint, glass, chrome, rubber, lamp or tyre, and one instanced mesh per style draws them all.
+     ERA TRAFFIC: the vehicles are listed in d1_fleet.js and built by d0_models.js. One instanced mesh per kind draws them
+     all, each in its own paint and with its own number plate.
      ========================================================== */
   var PAL70 = ['#c9a227', '#6b7f3a', '#c4561d', '#5a3a24', '#e8dcb8', '#7fa7c9', '#eeeae0', '#d4a81c', '#6e1f24', '#2f4d36', '#a32b23', '#c2ad86', '#2f6e6a', '#4d3a5c', '#9cb43c', '#3c4f7a', '#b98a5a', '#d9d2c0', '#7a2f1c', '#e07a2a'].map(C);
   var PAL80 = ['#b9bcbe', '#7d1d22', '#1f2c44', '#eeeeea', '#3a3d40', '#8a6a4a', '#4a5a3a', '#c8bfa8', '#9aa6b2', '#5c1f2a', '#24412e', '#d8d4cc'].map(C);
-  /* v12: the vehicle types and their bodies are built in d0_models.js (buildTrafficModel) */
   var carMat = litMaterial(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.1, envMapIntensity: 1, side: THREE.DoubleSide }), {
-    key: 'eracar', vhead: 'attribute float glow; attribute float aPaint; attribute vec2 aRM; varying float vGlow; varying float vCoat; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM; vCoat = step(0.9, aPaint);',
-    fhead: 'varying float vGlow; varying float vCoat; varying vec2 vRM;\n', spec: 'material.clearcoat *= vCoat;',
-    color: 'diffuseColor.rgb *= 1.0 - 0.1 * uWet; if (!gl_FrontFacing) diffuseColor.rgb *= 0.12;',
+    key: 'eracar', vhead: '#define uSeed aSeed\nattribute float glow; attribute float aPaint; attribute float aSeed; attribute vec2 aRM; attribute vec2 aPic; varying vec2 vPic; varying float vGlow; varying float vCoat; varying vec2 vRM;\n', vmain: 'vGlow = glow; vRM = aRM; vCoat = step(0.9, aPaint); ' + CAR_PIC_GLSL,
+    uniforms: { uCarPics: { value: picture(1024, 1024, drawCarAtlas, 8) } },
+    fhead: 'uniform sampler2D uCarPics; varying vec2 vPic; varying float vGlow; varying float vCoat; varying vec2 vRM;\n', spec: 'material.clearcoat *= vCoat;',
+    color: 'vec4 carPic = texture2D(uCarPics, vPic); if (vPic.x > -0.5) { if (carPic.a < 0.4) discard; diffuseColor.rgb *= carPic.rgb; } diffuseColor.rgb *= 1.0 - 0.1 * uWet; if (!gl_FrontFacing) diffuseColor.rgb *= 0.12;',
     rough: 'roughnessFactor = vRM.x; metalnessFactor = vRM.y;',
     pre: 'gl_FragColor.rgb += (vGlow > 0.5 && vGlow < 1.5 ? vec3(1.0, 0.9, 0.7) * 3.0 : vGlow > 1.5 && vGlow < 2.5 ? vec3(1.6, 0.05, 0.03) : vGlow > 2.5 ? vec3(1.2, 0.6, 0.05) * 0.8 : vec3(0.0)) * uNight;'
   });
@@ -466,7 +465,7 @@
   /* glass: tinted, a little see-through, and glossy enough to pick up the sky */
   var carGlassMat = litMaterial(new THREE.MeshPhysicalMaterial({ color: C('#1c272c'), roughness: 0.03, metalness: 0, ior: 1.75, transparent: true, opacity: 0.45, depthWrite: false, premultipliedAlpha: true, side: THREE.DoubleSide, envMapIntensity: 1 }), { key: 'carglass', glass: true });
   TYPES.forEach(function (T, ti) {
-    /* two levels of detail: the full body near the camera, a lighter one further off */
+    /* two levels of detail: the full body near the camera, and further off a light one with its windows painted on */
     var geoF = buildTrafficModel(T, true), geo = buildTrafficModel(T, false);
     T.lamps = T.lamps3;
     var maxN = T.bus ? 6 : T.truck ? 8 : 40;
@@ -474,21 +473,26 @@
       var m = new THREE.InstancedMesh(g, mat, n);
       if (mat === carMat) for (var q = 0; q < n; q++) m.setColorAt(q, PAL70[0]);
       m.count = 0; m.frustumCulled = false; m.castShadow = shadow; m.receiveShadow = shadow && mat === carMat;
-      if (mat !== carMat) m.renderOrder = 3;
+      if (mat !== carMat) m.renderOrder = 3; else g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
       scene.add(m); return m;
     }
     typeMeshes.push({ T: T, paint: inst(geo.body, carMat, maxN, true), glass: inst(geo.glass, carGlassMat, maxN, false),
-                      paintF: inst(geoF.body, carMat, maxN, false), glassF: inst(geoF.glass, carGlassMat, maxN, false), max: maxN, used: 0, usedF: 0 });
+                      paintF: inst(geoF.body, carMat, maxN, false), max: maxN, used: 0, usedF: 0 });
     typeW.push(T.w);
   });
+  /* the people driving the nearer ones (parked cars are empty) */
+  var DRIVERS = 48, SHIRTS = ['#e9e2cf', '#8a5a34', '#c9772b', '#4f6b7d', '#7c2f2a', '#5f6b3a', '#d8c48a', '#333d4a'].map(C), driverMesh = (function () {
+    var g = buildTrafficDriver(), m = new THREE.InstancedMesh(g, carMat, DRIVERS); g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(DRIVERS), 1));
+    for (var q = 0; q < DRIVERS; q++) m.setColorAt(q, SHIRTS[0]); m.count = 0; m.frustumCulled = false; scene.add(m); return m;
+  })(), seatM = new THREE.Matrix4();
   function pickType(rnd) {
     var tot = typeW.reduce(function (a, b) { return a + b; }, 0), r = rnd * tot;
     for (var i = 0; i < typeW.length; i++) { r -= typeW[i]; if (r <= 0) return i; }
     return 0;
   }
   function vehColour(T, k) {
-    if (T.taxi) return C('#f3f0e6');
-    if (T.bus) return [C('#2f5b3e'), C('#3a4f7a'), C('#a1442a')][k % 3];
+    if (T.taxi) return C('#f1efe8');
+    if (T.bus) return C('#b98420');      /* the new livery of 1978: rolled gold under cream */
     if (T.truck) return [C('#e9e6dc'), C('#c43a24'), C('#2f4d6a'), C('#d4a81c')][k % 4];
     var pal = T.era >= 78 ? PAL80 : PAL70; return pal[k % pal.length];
   }
@@ -501,7 +505,7 @@
   function drawTraffic(dt) {
     var q, o;
     typeMeshes.forEach(function (tm) { tm.used = 0; tm.usedF = 0; }); nearCars.length = 0;
-    var nb = 0;
+    var nb = 0, nd = 0;
     for (q = 0; q < others.length; q++) {
       o = others[q];
       if (o.i < 0) continue;
@@ -511,8 +515,9 @@
       o.bob += dt * (1 + o.v * 0.4);
       qtmp.setFromEuler(eTmp.set(Math.sin(o.bob * 1.7) * 0.004 * Math.min(1, o.v / 5), o.h, o.pitch, 'YZX'));
       mtmp.compose(vtmp.set(o.x, o.y + Math.sin(o.bob * 2.3) * 0.006, o.z), qtmp, stmp);
-      if (near) { tmz.paint.setMatrixAt(tmz.used, mtmp); tmz.glass.setMatrixAt(tmz.used, mtmp); tmz.paint.setColorAt(tmz.used, o.col); o.slot = tmz.used; tmz.used++; nearCars.push([(o.x - camera.position.x) * (o.x - camera.position.x) + (o.z - camera.position.z) * (o.z - camera.position.z), o, mtmp.clone()]); }
-      else { tmz.paintF.setMatrixAt(tmz.usedF, mtmp); tmz.glassF.setMatrixAt(tmz.usedF, mtmp); tmz.paintF.setColorAt(tmz.usedF, o.col); o.slot = tmz.usedF; tmz.usedF++; }
+      if (near && nd < DRIVERS) { var st = tmz.T.seat; driverMesh.setMatrixAt(nd, seatM.makeTranslation(st[0], st[1], st[2]).premultiply(mtmp)); driverMesh.setColorAt(nd, SHIRTS[q % SHIRTS.length]); nd++; }
+      if (near) { tmz.paint.setMatrixAt(tmz.used, mtmp); tmz.glass.setMatrixAt(tmz.used, mtmp); tmz.paint.setColorAt(tmz.used, o.col); tmz.paint.geometry.attributes.aSeed.array[tmz.used] = q; o.slot = tmz.used; tmz.used++; nearCars.push([(o.x - camera.position.x) * (o.x - camera.position.x) + (o.z - camera.position.z) * (o.z - camera.position.z), o, mtmp.clone()]); }
+      else { tmz.paintF.setMatrixAt(tmz.usedF, mtmp); tmz.paintF.setColorAt(tmz.usedF, o.col); tmz.paintF.geometry.attributes.aSeed.array[tmz.usedF] = q; o.slot = tmz.usedF; tmz.usedF++; }
       blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7);
     }
     /* parked cars in the driveways around */
@@ -523,18 +528,18 @@
         var d = Math.hypot(o.x - camera.position.x, o.z - camera.position.z), tm = typeMeshes[o.type], nr = d < 60; if (d > 230) return;
         if (nr ? tm.used >= tm.max : tm.usedF >= tm.max) return;
         qtmp.setFromEuler(eTmp.set(0, o.h, o.pitch, 'YZX')); mtmp.compose(vtmp.set(o.x, o.y, o.z), qtmp, stmp);
-        if (nr) { tm.paint.setMatrixAt(tm.used, mtmp); tm.glass.setMatrixAt(tm.used, mtmp); tm.paint.setColorAt(tm.used, o.col); tm.used++; blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7); }
-        else { tm.paintF.setMatrixAt(tm.usedF, mtmp); tm.glassF.setMatrixAt(tm.usedF, mtmp); tm.paintF.setColorAt(tm.usedF, o.col); tm.usedF++; }
+        if (nr) { tm.paint.setMatrixAt(tm.used, mtmp); tm.glass.setMatrixAt(tm.used, mtmp); tm.paint.setColorAt(tm.used, o.col); tm.paint.geometry.attributes.aSeed.array[tm.used] = o.seed; tm.used++; blobAt(nb++, o.x, o.y, o.z, o.h, TYPES[o.type].L * 0.62, TYPES[o.type].W * 0.7); }
+        else { tm.paintF.setMatrixAt(tm.usedF, mtmp); tm.paintF.setColorAt(tm.usedF, o.col); tm.paintF.geometry.attributes.aSeed.array[tm.usedF] = o.seed; tm.usedF++; }
       });
     }
     typeMeshes.forEach(function (tm) {
-      tm.paint.visible = tm.glass.visible = tm.used > 0; tm.paintF.visible = tm.glassF.visible = tm.usedF > 0; tm.paint.count = tm.used; tm.paint.instanceMatrix.needsUpdate = true;
+      tm.paint.visible = tm.glass.visible = tm.used > 0; tm.paintF.visible = tm.usedF > 0; tm.paint.geometry.attributes.aSeed.needsUpdate = tm.paintF.geometry.attributes.aSeed.needsUpdate = true; tm.paint.count = tm.used; tm.paint.instanceMatrix.needsUpdate = true;
       tm.glass.count = tm.used; tm.glass.instanceMatrix.needsUpdate = true;
       if (tm.paint.instanceColor) tm.paint.instanceColor.needsUpdate = true;
       tm.paintF.count = tm.usedF; tm.paintF.instanceMatrix.needsUpdate = true;
-      tm.glassF.count = tm.usedF; tm.glassF.instanceMatrix.needsUpdate = true;
       if (tm.paintF.instanceColor) tm.paintF.instanceColor.needsUpdate = true;
     });
+    driverMesh.count = nd; driverMesh.visible = nd > 0; driverMesh.instanceMatrix.needsUpdate = driverMesh.instanceColor.needsUpdate = true;
     blobUsed.cars = nb;
     /* the nearest cars tell the picture how they move, and light the road with their own headlights */
     nearCars.sort(function (a, b) { return a[0] - b[0]; });

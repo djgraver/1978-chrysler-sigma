@@ -85,5 +85,5 @@
     var y = terrainH(x, z), c = Math.cos(h), s = Math.sin(h), yf = terrainH(x + c * 1.3, z - s * 1.3), yb = terrainH(x - c * 1.3, z + s * 1.3);
     if (!PARKED.has(t)) PARKED.set(t, new Map());
     var ty = pickType(hash(b, 41, 1)); if (TYPES[ty].bus || TYPES[ty].truck || TYPES[ty].taxi) ty = 0;
-    PARKED.get(t).set(b, { type: ty, x: x, y: (yf + yb) / 2 + 0.05, z: z, h: h, pitch: Math.atan2(yf - yb, 2.6), col: vehColour(TYPES[ty], (b * 7 + 3) | 0) });
+    PARKED.get(t).set(b, { type: ty, seed: b % 32, x: x, y: (yf + yb) / 2 + 0.05, z: z, h: h, pitch: Math.atan2(yf - yb, 2.6), col: vehColour(TYPES[ty], (b * 7 + 3) | 0) });
   }
