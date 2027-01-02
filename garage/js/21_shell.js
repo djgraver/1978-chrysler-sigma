@@ -20,8 +20,8 @@ const DOOR_POLY = [[0.768, 0.618], [0.800, 0.572], [0.831, 0.511], [0.864, 0.413
     ps: (x, y, z) => { const a = Math.abs(z); return Math.min(x > 0.94 ? Math.abs(a - 0.641) : 9, x > 0.89 && x < 1.11 && a < 0.66 ? Math.abs(x - 0.955 - 0.05 * (1 - a * a / 0.45)) : 9, x > 0.79 && x < 0.975 ? Math.abs(a - 0.641 - (0.965 - x) * 0.42) : 9, x < -1.49 ? Math.abs(a - 0.672) : 9, x < 0.81 && x > -1.07 ? dFr(x, y) : 9, room(x, a, 0.915, 0.37, 0.02, 0.17)); },
     pl: (x, y) => Math.min(dSeam(x, y), dPin(x, y), room(x, y, 0.968, H0 + 0.228, 0.08, 0.066), room(x, y, 0.043, H0 + 0.532, 0.068, 0.042), room(x, y, -0.861, H0 + 0.556, 0.068, 0.042))
   };
-  const LINED = {}, lined = m => { const o = m.userData.patch; return LINED[o.key] = LINED[o.key] || SG.patch(SG.paintMat(), { key: o.key + 'L', head: o.head, cut: o.key === 'pc' ? '  vec2 gq=vec2(abs(vLoc.z),vLoc.y); gL=min(sdL1(gq),sdL2(gq));\n' : '', color: o.color, back: o.back }); };
-  const plainPaint = SG.paintMat(), bright = SG.mirror(new THREE.MeshStandardMaterial({ color: COL('#e6eaee'), metalness: 1, roughness: 0.16, envMapIntensity: 1.25, side: THREE.DoubleSide })), clear = SG.glassMat(), frit = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.006, 0.006, 0.006), roughness: 0.06, metalness: 0, envMapIntensity: 1.1, side: THREE.DoubleSide });
+  const LINED = {}, UNDER = [0, '0.62,0.57,0.49', '0.05,0.05,0.05', '0.60,0.105,0.008'], lined = (m, b) => { const o = m.userData.patch, k = o.key + 'L' + b; return LINED[k] = LINED[k] || SG.patch(SG.paintMat(), { key: k, head: o.head, cut: o.key === 'pc' ? '  vec2 gq=vec2(abs(vLoc.z),vLoc.y); gL=min(sdL1(gq),sdL2(gq));\n' : '', color: o.color, back: UNDER[b] || o.back }); };
+  const plainPaint = SG.paintMat(), bright = SG.mirror(new THREE.MeshStandardMaterial({ color: COL('#e6eaee'), metalness: 1, roughness: 0.085, envMapIntensity: 1.1, side: THREE.DoubleSide })), clear = Object.assign(SG.glassMat(), { ior: 1.5, envMapIntensity: 0.38 }), frit = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.006, 0.006, 0.006), roughness: 0.06, metalness: 0, envMapIntensity: 1.1, side: THREE.DoubleSide });
   const piece = (sk, T, mat, to, cast, back) => { if (!T.length) return; const c = new THREE.Mesh(sk.geo(T), mat); c.castShadow = cast; c.userData.shell = true; if (back) c.userData.back = back; if (mat === clear) c.renderOrder = 5; to.add(c); };
   const box = new THREE.Box3(), kids = CAR.children.slice(), drop = new Set([SG.chromeCap, SG.glassCap, SG.chromeSide, SG.glassSide, SG.floorMat]);
   kids.forEach(m => {
@@ -49,7 +49,7 @@ const DOOR_POLY = [[0.768, 0.618], [0.800, 0.572], [0.831, 0.511], [0.864, 0.413
           [inn, black] = sk.cut(inn, q ? (x, y, z) => Math.max(f(x, y, z) + e, -q(x, y)) : (x, y, z) => f(x, y, z) + e); piece(sk, black, frit, to, false); piece(sk, inn, clear, to, false);
         }
       }
-      const [d, p] = sk.near(T, MARKS[mat.userData.patch.key], 0.010); back = back || (low ? 2 : 1); piece(sk, p, plainPaint, to, true, back); piece(sk, d, lined(mat), to, true, back);
+      const [d, p] = sk.near(T, MARKS[mat.userData.patch.key], 0.010); back = back || (low ? 2 : 1); piece(sk, p, plainPaint, to, true, back); piece(sk, d, lined(mat, back), to, true, back);
     });
   });
   SG.BRIGHT = bright; SG.PLAIN = plainPaint;
@@ -117,7 +117,7 @@ const DOOR_POLY = [[0.768, 0.618], [0.800, 0.572], [0.831, 0.511], [0.864, 0.413
     skin(lower, [oval(0.12, 0.58, 0.10, 0.11), oval(0.45, 0.60, 0.12, 0.13), oval(0.68, 0.60, 0.07, 0.08)], 0, 'paint', '#d3540e', D, s, true);
     skin(upper, [win], 0.035, 'plastic', '#2a2622', D, s);
   });
-  CAR.userData = { sheet, skin, zAt, doorZ, range, put, bon, boot, dR, dL };
+  CAR.userData = { floorAt: x => [fl(x), tun(x)], sheet, skin, zAt, doorZ, range, put, bon, boot, dR, dL };
 }
 /* move the hinges toward where they were asked to be */
 function stepHinges(dt) {

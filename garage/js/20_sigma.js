@@ -184,16 +184,27 @@ function buildSigma(THREE) {
       if (o.color || o.back) fs = fs.replace('#include <color_fragment>', '#include <color_fragment>\n' + (o.color || '') + (o.back ? '  if(!gl_FrontFacing){ diffuseColor.rgb=vec3(' + o.back + '); totalEmissiveRadiance=vec3(0.0); }\n' : ''));
       if (o.rough) fs = fs.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + o.rough);
       if (o.metal) fs = fs.replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n' + o.metal);
+      if (o.coat) fs = fs.replace('#include <clearcoat_normal_fragment_maps>', '#include <clearcoat_normal_fragment_maps>\n' + o.coat);
+      if (o.glass) fs = pane(fs);
       sh.fragmentShader = fs;
     };
     mat.customProgramCacheKey = function () { return o.key; }; mat.userData.patch = o;
     return mat;
   }
 
+  /* v18: what a pane reflects is as strong as on any other glass, however clear the pane is. (Blended as usual, a pane that
+     lets 70% through also showed only 30% of its reflection.) */
+  function pane(fs) {
+    return fs.replace('#include <premultiplied_alpha_fragment>', '').replace('#include <opaque_fragment>', '#include <opaque_fragment>\n' +
+      '  gl_FragColor.rgb = (outgoingLight - totalSpecular) * diffuseColor.a + totalSpecular; gl_FragColor.a = clamp(diffuseColor.a + 0.5 * dot(material.specularColorBlended, vec3(0.3333)), 0.0, 1.0);');
+  }
+
   /* ---------- materials ---------- */
   var ORANGE = '#ee5f0c';
+  /* pressed steel is never quite flat, and sprayed enamel never quite smooth: both show in what it reflects */
+  var COAT = '  { vec3 q = vLoc * vec3(5.1, 6.3, 5.7); clearcoatNormal = normalize(clearcoatNormal + 0.0032 * sin(q.yzx * 1.7 + 2.0 * sin(q.zxy)) + 0.0022 * sin(vLoc.zxy * 610.0 + 3.0 * sin(vLoc.yzx * 430.0)) * clamp(1.0 - fwidth(vLoc.x + vLoc.y + vLoc.z) * 500.0, 0.0, 1.0)); }\n';
   function paintMat() {
-    return new THREE.MeshPhysicalMaterial({ color: C(ORANGE), metalness: 0.0, roughness: 0.6, clearcoat: 0.0, envMapIntensity: 0.22, side: THREE.DoubleSide });
+    return new THREE.MeshPhysicalMaterial({ color: C(ORANGE), metalness: 0.0, roughness: 0.52, clearcoat: 0.9, clearcoatRoughness: 0.07, envMapIntensity: 0.8, side: THREE.DoubleSide });
   }
   /* Bright metal mostly mirrors the road in front of it, and an environment map made of sky has no road in it: the bumpers
      came out black. So wherever a reflection points below the horizon it shows this colour instead. The simulator sets it
@@ -201,18 +212,19 @@ function buildSigma(THREE) {
   var ROAD = { value: C('#a3a29e') };
   function mirror(mat) {
     var first = mat.onBeforeCompile, key = mat.customProgramCacheKey;
+    mat.userData.free = first === THREE.Material.prototype.onBeforeCompile;      /* does not depend on where on the body a part sits */
     mat.onBeforeCompile = function (sh, r) {
       if (first) first.call(mat, sh, r);
       sh.uniforms.uRoad = ROAD;
       sh.fragmentShader = 'uniform vec3 uRoad;\n' + sh.fragmentShader.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n' +
-        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular)\n  { vec3 rw = inverseTransformDirection(reflect(-geometry.viewDir, geometry.normal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
+        '#if defined(USE_ENVMAP) && defined(RE_IndirectSpecular) && !defined(PROBED)\n  { vec3 rw = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix); radiance = mix(radiance, uRoad, smoothstep(0.03, -0.16, rw.y)); }\n#endif');
     };
     mat.customProgramCacheKey = function () { return 'mirror' + (key ? key.call(mat) : ''); }; mat.userData.mirror = true;
     return mat;
   }
-  function chromeMat() { return new THREE.MeshStandardMaterial({ color: C('#e6eaee'), metalness: 1, roughness: 0.16, envMapIntensity: 1.25, side: THREE.DoubleSide }); }
+  function chromeMat() { return new THREE.MeshStandardMaterial({ color: C('#e6eaee'), metalness: 1, roughness: 0.075, envMapIntensity: 1.1, side: THREE.DoubleSide }); }
   function glassMat() {
-    return new THREE.MeshPhysicalMaterial({ color: C('#1a2428'), metalness: 0, roughness: 0.06, transparent: true, opacity: 0.30, depthWrite: false, envMapIntensity: 1.1, side: THREE.DoubleSide });
+    return new THREE.MeshPhysicalMaterial({ color: C('#1a2428'), metalness: 0, roughness: 0.03, ior: 1.7, transparent: true, opacity: 0.26, depthWrite: false, premultipliedAlpha: true, envMapIntensity: 1, side: THREE.DoubleSide });
   }
   var chrome = mirror(chromeMat());
   var rubber = new THREE.MeshStandardMaterial({ color: C('#161718'), roughness: 0.85, metalness: 0 });
@@ -354,13 +366,13 @@ function buildSigma(THREE) {
   var sideCut = '  gD = min(sdWR(vLoc.xy), sdWF(vLoc.xy)) + ' + TRIM + ';\n';
   var lowHead = glslSd('sdAF', ARCH_F) + glslSd('sdAR', ARCH_R) + glslLines('dSeam', SEAMS) + glslPL('yPin', PIN) + LINE;
 
-  var paintCap = patch(paintMat(), { key: 'pc', head: capHead, cut: capCut + '  if(gD<' + TRIMC + ') discard;\n',
+  var paintCap = patch(paintMat(), { key: 'pc', coat: COAT, head: capHead, cut: capCut + '  if(gD<' + TRIMC + ') discard;\n',
     color: '  if(gL<0.005){ float st=smoothstep(0.55,0.70,abs(fract(vLoc.x*62.0)*2.0-1.0)); float far=clamp(fwidth(vLoc.x*62.0)*1.6-0.4,0.0,1.0); diffuseColor.rgb = gL<0.0 ? mix(mix(vec3(0.010),vec3(0.42),st),vec3(0.13),far) : vec3(0.62); }\n',
     back: BACK });
   var chromeCap = mirror(patch(chromeMat(), { key: 'cc', head: capHead, cut: capCut + '  if(gD<0.0||gD>=' + TRIMC + ') discard;\n' }));
-  var glassCap = patch(glassMat(), { key: 'gc', head: capHead, cut: capCut + '  if(gD>=0.0) discard;\n',
+  var glassCap = patch(glassMat(), { key: 'gc', glass: true, head: capHead, cut: capCut + '  if(gD>=0.0) discard;\n',
     color: '  float ge=smoothstep(-0.016,-0.012,gD); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.006),ge); diffuseColor.a=mix(diffuseColor.a,1.0,ge);\n' });
-  var paintSide = patch(paintMat(), { key: 'ps', head: sideHead, cut: sideCut + '  if(gD<' + TRIM + ') discard;\n',
+  var paintSide = patch(paintMat(), { key: 'ps', coat: COAT, head: sideHead, cut: sideCut + '  if(gD<' + TRIM + ') discard;\n',
     color: '  { float az=abs(vLoc.z); vec3 gap=vec3(0.03,0.012,0.006);\n' +
            /* bonnet and boot shut lines, the panel gaps round the door frames */
            '    float zb=0.641; float l=0.0;\n' +
@@ -375,12 +387,12 @@ function buildSigma(THREE) {
            '  }\n',
     back: BACK });
   var chromeSide = mirror(patch(chromeMat(), { key: 'cs', head: sideHead, cut: sideCut + '  if(gD<0.0||gD>=' + TRIM + ') discard;\n' }));
-  var glassSide = patch(glassMat(), { key: 'gs', head: sideHead, cut: sideCut + '  if(gD>=0.0) discard;\n',
+  var glassSide = patch(glassMat(), { key: 'gs', glass: true, head: sideHead, cut: sideCut + '  if(gD>=0.0) discard;\n',
     color: '  { float ge=smoothstep(-0.010,-0.007,gD);\n' +
            '    vec2 qa=vec2(-0.652,' + f4(HUB + 0.642) + '); vec2 qb=vec2(-0.635,' + f4(HUB + 0.970) + '); vec2 qe=qb-qa; vec2 qw=vLoc.xy-qa;\n' +
            '    float qd=length(qw-qe*clamp(dot(qw,qe)/dot(qe,qe),0.0,1.0)); ge=max(ge,1.0-smoothstep(0.009,0.011,qd));\n' +
            '    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.006),ge); diffuseColor.a=mix(diffuseColor.a,1.0,ge); }\n' });
-  var paintLow = patch(paintMat(), { key: 'pl', head: lowHead, cut: '  if(sdAF(vLoc.xy)<0.0||sdAR(vLoc.xy)<0.0) discard;\n',
+  var paintLow = patch(paintMat(), { key: 'pl', coat: COAT, head: lowHead, cut: '  if(sdAF(vLoc.xy)<0.0||sdAR(vLoc.xy)<0.0) discard;\n',
     color: '  { diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.03,0.012,0.006),ln(dSeam(vLoc.xy),0.0024)*0.92);\n' +
            /* gold pinstripe: a thin line over a thicker one, cut off at an angle at the front */
            '    float yp=vLoc.y-yPin(vLoc.x); float pe=step(-1.99,vLoc.x)*step(vLoc.x+yp*2.2,1.955);\n' +
@@ -574,7 +586,7 @@ function buildSigma(THREE) {
   var PICTURES = [];
   function canvasTex(w, h, draw) {
     var c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
-    var t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+    var t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
     t.redraw = function () { c.width = w; c.height = h; draw(g, w, h); t.needsUpdate = true; };
     c.addEventListener('contextrestored', t.redraw);
     t.redraw(); PICTURES.push(t); return t;

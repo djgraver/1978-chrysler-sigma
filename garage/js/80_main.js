@@ -39,7 +39,7 @@ function stepCam(dt) {
   if (CAM.look) { camera.position.copy(CAM.eye); camera.position.y += up; camera.lookAt(camera.position.clone().sub(d)); }
   else { const o = CAM.at.clone(); o.y += up; let r = CAM.dist; const lim = [[-4.05, 4.2], [0.10, 3.15], [-3.28, 3.3]]; ['x', 'y', 'z'].forEach((k, i) => { const e = o[k] + d[k] * r; if (e < lim[i][0] && d[k] < 0) r = Math.max(0.12, (lim[i][0] - o[k]) / d[k]); if (e > lim[i][1] && d[k] > 0) r = Math.max(0.12, (lim[i][1] - o[k]) / d[k]); }); camera.position.copy(o).addScaledVector(d, r); camera.lookAt(o); }
   const f = CAM.fov + (w < h ? 14 : 0); if (camera.fov !== f) { camera.fov = f; camera.updateProjectionMatrix(); } camera.updateMatrixWorld();
-  const L = PLACES[UI.place].lead || 0; const dl = (UI.on ? L : 0) - SHED.lead.intensity; SHED.lead.intensity += Math.abs(dl) < 0.004 ? dl : dl * 0.15; SHED.lead.position.copy(camera.position); SHED.lead.position.y += 0.12;
+  const L = PLACES[UI.place].lead || 0; const dl = (UI.on ? L * 2.4 : 0) - SHED.lead.intensity; SHED.lead.intensity += Math.abs(dl) < 0.004 ? dl : dl * 0.15; SHED.lead.position.copy(camera.position); SHED.lead.position.y += 0.12;
 }
 /* slide the picture so that what you look at sits between the two cards */
 function sharp(pr, all) { if (!all && VIEW.now === pr) return; VIEW.now = pr; renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight, false); wake(); }
@@ -103,7 +103,7 @@ function applyTool(p) { const T = TOOL.id, k = JOB.slips.length; if (useOn(p)) {
 
 /* ---------- the bench ---------- */
 const BEN = {}; const ROWS = [[0.92, -3.13, -0.44, 0.60], [0.92, -2.93, -1.60, 2.40], [0, -2.32, -0.35, 3.3], [0, -2.40, -3.2, -0.85], [0, 1.9, 1.2, 3.6], [0, 2.7, -1.2, 1.6]], TAKEN = ROWS.map(() => []);
-function shape(o, mat) { const c = o.isMesh ? new THREE.Mesh(o.geometry, mat || o.userData.base || o.material) : new THREE.Group(); c.position.copy(o.position); c.quaternion.copy(o.quaternion); c.scale.copy(o.scale); c.visible = o.visible; if (o.isMesh) { c.castShadow = !mat && o.castShadow; c.receiveShadow = !mat; c.renderOrder = o.renderOrder; } o.children.forEach(k => { if (!k.isSprite) c.add(shape(k, mat)); }); return c; }
+function shape(o, mat) { const c = o.isMesh ? new THREE.Mesh(mat ? o.geometry : o.geometry.userData.bare || o.geometry, mat || o.userData.base || o.material) : new THREE.Group(); c.position.copy(o.position); c.quaternion.copy(o.quaternion); c.scale.copy(o.scale); c.visible = o.visible; if (o.isMesh) { c.castShadow = !mat && o.castShadow; c.receiveShadow = !mat; c.renderOrder = o.renderOrder; } o.children.forEach(k => { if (!k.isSprite) c.add(shape(k, mat)); }); return c; }
 /* a spark plug's hexagon is the bolt that holds it, so it comes along with the plug */
 const bare = p => { const g = shape(p.grp); p.f.forEach(f => { if (f.type === 'plugs') { const h = shape(f.g); h.position.copy(f.pos).sub(p.home); h.visible = true; g.add(h); } }); g.position.set(0, 0, 0); g.quaternion.identity(); g.visible = true; return g; };
 function benchAdd(p) {
@@ -121,10 +121,10 @@ const putOn = p => queue(async () => { if (UI.place === 'bench') { goPart(p, tru
 /* a turntable picture of a part on the bench */
 const TT = { sc: null };
 function partPic(p) {
-  const c = $('pic'); if (!c) return; if (!TT.sc) { TT.sc = new THREE.Scene(); TT.sc.environment = scene.environment; TT.sc.add(new THREE.HemisphereLight(0xffffff, 0x9a8060, 0.85)); const d = new THREE.DirectionalLight(0xfff0d8, 2.1); d.position.set(-1.2, 2, 1.6); TT.sc.add(d); TT.cam = new THREE.PerspectiveCamera(24, 1, 0.01, 20); TT.g = new THREE.Group(); TT.sc.add(TT.g); }
+  const c = $('pic'); if (!c) return; if (!TT.sc) { TT.sc = new THREE.Scene(); TT.sc.environment = scene.environment; const d = new THREE.DirectionalLight(0xfff0d8, 5); d.position.set(-1.2, 2, 1.6); TT.sc.add(d); TT.cam = new THREE.PerspectiveCamera(24, 1, 0.01, 20); TT.g = new THREE.Group(); TT.sc.add(TT.g); }
   const w = c.width, h = c.height, key = p.id + p.cond; if (TT.key !== key) { TT.key = key; while (TT.g.children.length) TT.g.remove(TT.g.children[0]); const s = bare(p), b = new THREE.Box3().setFromObject(s), m = b.getCenter(V3(0, 0, 0)); s.position.sub(m); TT.r = Math.max(b.getSize(V3(0, 0, 0)).length() / 2, 0.01); TT.g.add(s); UI.yaw = 0.6; UI.tilt = 0.45; }
-  if (!TT.rt || TT.rt.width !== w || TT.rt.height !== h) { TT.rt = new THREE.WebGLRenderTarget(w, h, { encoding: THREE.sRGBEncoding }); TT.buf = new Uint8Array(w * h * 4); } TT.g.rotation.set(UI.tilt, UI.yaw, 0); TT.cam.aspect = w / h; const d = TT.r / Math.sin(0.2094) * 0.86; TT.cam.near = d * 0.05; TT.cam.far = d * 4; TT.cam.updateProjectionMatrix(); TT.cam.position.set(0, 0, d); TT.cam.lookAt(0, 0, 0);
-  const ca = new THREE.Color(), al = renderer.getClearAlpha(), tm = renderer.toneMapping; renderer.getClearColor(ca); renderer.setClearColor(COL('#e9dcbb'), 1); renderer.toneMapping = THREE.NoToneMapping; renderer.setRenderTarget(TT.rt); renderer.clear(); renderer.render(TT.sc, TT.cam); renderer.readRenderTargetPixels(TT.rt, 0, 0, w, h, TT.buf); renderer.setRenderTarget(null); renderer.setClearColor(ca, al); renderer.toneMapping = tm; const g = c.getContext('2d'), im = g.createImageData(w, h); for (let y = 0; y < h; y++) im.data.set(TT.buf.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); g.putImageData(im, 0, 0);
+  if (!TT.rt || TT.rt.width !== w || TT.rt.height !== h) { if (TT.rt) TT.rt.dispose(); TT.rt = new THREE.WebGLRenderTarget(w, h); TT.buf = new Uint8Array(w * h * 4); } TT.g.rotation.set(UI.tilt, UI.yaw, 0); TT.cam.aspect = w / h; const d = TT.r / Math.sin(0.2094) * 0.86; TT.cam.near = d * 0.05; TT.cam.far = d * 4; TT.cam.updateProjectionMatrix(); TT.cam.position.set(0, 0, d); TT.cam.lookAt(0, 0, 0);
+  const ca = new THREE.Color(), al = renderer.getClearAlpha(); renderer.getClearColor(ca); renderer.setClearColor(0, 0); FRAME.photo(TT.sc, TT.cam, TT.rt); renderer.readRenderTargetPixels(TT.rt, 0, 0, w, h, TT.buf); renderer.setClearColor(ca, al); const g = c.getContext('2d'), im = g.createImageData(w, h); for (let y = 0; y < h; y++) im.data.set(TT.buf.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4); g.putImageData(im, 0, 0);
 }
 { let at = null; document.addEventListener('pointerdown', e => { if (e.target.id === 'pic') { at = [e.clientX, e.clientY]; e.target.setPointerCapture(e.pointerId); } }); document.addEventListener('pointermove', e => { if (!at || !UI.sel) return; UI.yaw += (e.clientX - at[0]) * 0.012; UI.tilt = clamp(UI.tilt + (e.clientY - at[1]) * 0.012, -1.5, 1.5); at = [e.clientX, e.clientY]; if (!TT.wait) { TT.wait = 1; requestAnimationFrame(() => { TT.wait = 0; if (UI.sel) partPic(UI.sel); }); } }); addEventListener('pointerup', () => { at = null; }); }
 
@@ -231,24 +231,33 @@ const LOOP = { rest: 0, look: 0, tick: 0, ran: false };
 let last = 0, T0 = 0, uiT = 0;
 function frame(now) {
   requestAnimationFrame(frame); const raw = Math.min(0.25, (now - last) / 1000 || 0.016), dt = Math.min(raw, 0.05); last = now; T0 += dt; LOOP.tick++; let busy = !!CAM.go || MOVES.length > 0 || FINGERS.size > 0; if (!waiting) stepCar(dt);
-  if (stepHinges(raw)) { shade(3); busy = true; if (!stepHinges.on) stepHinges.on = 1; } else if (stepHinges.on) { stepHinges.on = 0; cull(); } if (liveStep(dt, T0)) { shade(3); busy = true; } else if (frame.up !== LIFT.h) { frame.up = LIFT.h; cull(); }
+  if (stepHinges(raw)) { shade(3); GAPS.ask(); busy = true; if (!stepHinges.on) stepHinges.on = 1; } else if (stepHinges.on) { stepHinges.on = 0; cull(); } if (liveStep(dt, T0)) { shade(3); busy = true; } else if (frame.up !== LIFT.h) { frame.up = LIFT.h; cull(); GAPS.ask(); }
   stepMoves(raw); if (CAM.drift && !REDUCED) CAM.yaw += dt * 0.035 * Math.cos(T0 * 0.12); stepCam(raw); if (UI.on) { watch(dt); soundStep(UI.place); if (MOUSE && !CAM.go) { const k = MOUSE.join() + (CAM.yaw + CAM.dist).toFixed(4); if (k !== lastMouse) { lastMouse = k; hover(MOUSE[0], MOUSE[1]); } } }
-  uiT += raw; if (uiT > 0.12) { uiT = 0; lampStep(); } if ($('meter')) meterStep(); const d = new Date(), mi = d.getMinutes(), hr = d.getHours() % 12 + mi / 60; SHED.clock[0].rotation.z = -hr / 12 * 6.283; SHED.clock[1].rotation.z = -mi / 60 * 6.283; if (!LITE && (S.run || S.wip || S.rpm > 20) && LOOP.tick % 6 === 0) shade(1);
-  /* dust, reels and the lava lamp: at half speed on a computer, and on a phone only when the picture is drawn anyway */
-  if (!LITE && LOOP.tick % 2 === 0) SHED.spin.forEach(f => f(T0));
+  uiT += raw; if (uiT > 0.12) { uiT = 0; lampStep(); } if ($('meter')) meterStep(); const d = new Date(), mi = d.getMinutes(), hr = d.getHours() % 12 + mi / 60; SHED.clock[0].rotation.z = -hr / 12 * 6.283; SHED.clock[1].rotation.z = -mi / 60 * 6.283; if ((S.run || S.wip || S.rpm > 20) && LOOP.tick % (LITE ? 30 : 4) === 0) shade(1);
+  /* dust and the lava lamp are in the air, not in the picture: they move over it while it stands still */
+  const lazy = LOOP.tick % 2 === 1; if (!lazy) SHED.spin.forEach(f => f(T0));
   /* on a phone, what moves by itself is drawn on every second frame; what follows your finger, on every one */
-  if (LITE && !busy && LOOP.tick % 2) return; scene.updateMatrixWorld(); if (DOTS.length) stepDots(); const g = glance(), news = keepWeld() || g !== LOOP.look || shadows > 0 || due > 0; LOOP.look = g;
-  if (!news) { LOOP.ran = false; if (++LOOP.rest === 14 && VIEW.now < VIEW.top && !document.hidden) { sharp(VIEW.top); renderer.render(scene, camera); due = 0; } return; }
-  if (busy && LOOP.ran && LOOP.rest === 0) pace(raw); LOOP.rest = 0; LOOP.ran = true; if (due > 0) due--; if (LITE) { SHED.spin.forEach(f => f(T0)); scene.updateMatrixWorld(); LOOP.look = glance(); } sharp(VIEW.pr); if (shadows > 0) { shadows--; renderer.shadowMap.needsUpdate = true; } if (!frame.stop) renderer.render(scene, camera);
+  if (LITE && !busy && lazy) return; LIT.uRise.value = LIFT.h / LIFT.max; scene.updateMatrixWorld(); if (DOTS.length) stepDots(); const g = glance(), moved = keepWeld() || g !== LOOP.look; LOOP.look = g;
+  const light = GAPS.step(LITE || VIEW.fell ? 2 : 8), news = moved || light || shadows > 0 || due > 0; if (frame.stop) return;
+  if (!news) {
+    LOOP.ran = false; if (document.hidden) return; if (++LOOP.rest === 14 && VIEW.now < VIEW.top) { sharp(VIEW.top); due = 0; FRAME.take(true); return; }
+    if (!FRAME.take(false) && !lazy && !REDUCED) FRAME.finish(); return;
+  }
+  if (busy && LOOP.ran && LOOP.rest === 0) pace(raw); LOOP.rest = 0; LOOP.ran = true; if (due > 0) due--; sharp(VIEW.pr); if (shadows > 0) { shadows--; renderer.shadowMap.needsUpdate = true; } FRAME.take(true);
 }
+FRAME.mirrorOn = () => /^(shed|front|bench|w..)$/.test(UI.place);
 document.addEventListener('visibilitychange', wake); 
 /* the graphics card came back after dropping out: draw every picture, the reflections and the little screens afresh */
 function afterReset() {
-  PICTURES.concat(SG.PICTURES).forEach(t => t.redraw()); if (scene.environment) { makeReflections(true); if (TT.sc) TT.sc.environment = scene.environment; }
+  PICTURES.concat(SG.PICTURES).forEach(t => t.redraw()); if (scene.environment) { FRAME.again(); makeReflections(); if (TT.sc) TT.sc.environment = scene.environment; GAPS.again(); }
   if (UI.sel) partPic(UI.sel); if ($('meter')) meterStep(true); shade(3); wake();
 }
 canvas.addEventListener('webglcontextrestored', afterReset);
 addEventListener('resize', size); document.addEventListener('visibilitychange', () => { if (AC) document.hidden ? AC.suspend() : AC.resume(); });
 (async () => {
-  const say_ = (t, w) => { performance.mark(t); $('load').textContent = t; $('bar').style.width = w + '%'; return new Promise(r => setTimeout(r, 20)); }; await say_('Painting the signs', 92); CABIN.dress(); SHED.dress(); await say_('Polishing the chrome', 95); makeReflections(); await say_('Laying out the tools', 97); toolPictures(96); await say_('Kettle is on', 99); freshCar(); weld(); scene.autoUpdate = false; aim(v3(PLACES.shed.eye), v3(PLACES.shed.at), false, true); cull(); drawAll(); drawRadio(); drawStart(); size(); requestAnimationFrame(t => { last = t; frame(t); }); window.ready = 1;
+  const say_ = (t, w) => { performance.mark(t); $('load').textContent = t; $('bar').style.width = w + '%'; return new Promise(r => setTimeout(r, 20)); }; const see = o => o.traverse(m => { if (m.isSprite || m.isPoints || m.isMesh && [].concat(m.material).some(q => q.transparent)) [].concat(m.material).forEach(q => { q.allowOverride = false; }); });
+  try {
+    await say_('Carrying in the bench', 91); await SHED.load(); await say_('Painting the signs', 93); CABIN.dress(); SHED.dress(); [GHOST, XRAY].forEach(m => { m.allowOverride = false; }); lightAll(scene); see(scene); await say_('Polishing the chrome', 95); makeReflections(); await say_('Laying out the tools', 97); toolPictures(96);
+  } catch (e) { $('load').textContent = (e.message || 'Something would not load') + '. Check your connection and load the page again.'; throw e; }
+  await say_('Letting in the light', 98); freshCar(); weld(); see(scene); scene.matrixWorldAutoUpdate = false; scene.updateMatrixWorld(); keepWeld(); cull(); scene.updateMatrixWorld(); GAPS.all(); aim(v3(PLACES.shed.eye), v3(PLACES.shed.at), false, true); cull(); drawAll(); drawRadio(); drawStart(); size(); requestAnimationFrame(t => { last = t; frame(t); }); window.ready = 1;
 })();
