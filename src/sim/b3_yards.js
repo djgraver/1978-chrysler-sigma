@@ -13,7 +13,7 @@
     for (var b = 0; b < 3; b++) { var a = b * Math.PI / 3 + 0.2, c = Math.cos(a) * 0.5, s = Math.sin(a) * 0.5; [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]].forEach(function (q) { pos.push(c * q[0], q[1] - 0.03, s * q[0]); nor.push(s * 0.5, 1, -c * 0.5); uvs.push(q[0] * 0.5 + 0.5, q[1]); }); }
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('aU', new THREE.Float32BufferAttribute(uvs, 2));
-    var mat = litMaterial(std({ side: THREE.DoubleSide, roughness: 0.75, metalness: 0, envMapIntensity: 0.9 }), { key: 'grass', defines: { FOLIAGE: 1, NO_LAMPS: 1 },
+    var mat = litMaterial(std({ side: THREE.DoubleSide, roughness: 0.75, metalness: 0, envMapIntensity: 0.9 }), { key: 'grass', defines: { FOLIAGE: 1 },
       vhead: 'varying vec2 vGU; varying float vGh; attribute vec2 aU;\n', fhead: 'uniform sampler2D tLeaf; varying vec2 vGU; varying float vGh; float gfxThru = 0.8;\n',
       /* the photographed blades give the shape and the light and dark; the colour is the ground's own, so that tufts sit in their lawn */
       color: '{ vec4 g = texture2D(tLeaf, vGU); vec2 dx = dFdx(vGU) * 2048.0; g.a *= 1.0 + clamp(0.5 * log2(dot(dx, dx) + 1e-6), 0.0, 5.0) * 0.3; if (g.a < 0.4) discard; float l = dot(g.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = mix(diffuseColor.rgb * (0.35 + l * 4.6), g.rgb * 1.5, 0.22) * (0.72 + 0.55 * vGh) * (1.0 - 0.25 * uWet); }' });

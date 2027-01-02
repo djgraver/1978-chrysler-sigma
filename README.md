@@ -19,6 +19,9 @@ The simulator loads its map data from the files next to it (`terrain.txt`, `road
 - *Surfaces.* Brick, weatherboard, concrete, asphalt, grass, bark, rock and sand come from scanned materials, with no visible repeat. Windows have rooms behind them.
 - *Nature.* Gums, garden trees, pines and bushes with real leaves that move in the wind, full lawns and long grass, clouds as volumes lit by the sun, and a sea with waves, a shoreline and a long glitter under a low sun.
 - *Weather.* Rain falls past the lamps and splashes where it lands, puddles ring, and nothing falls under an awning or a bridge.
+- *Inside the Sigma.* A padded dash with a speedometer, fuel gauge and clock that work, a radio whose needle follows the station, perforated head lining, sun visors, and mirrors that show the road behind.
+- *Shops.* The windows look into rooms with a ceiling, a counter and shelves, and after dark the lights under the awnings fall on the footpath.
+- *Speed.* A picture takes about 700 draws instead of the 5,600 it would take tile by tile (`src/sim/g_batch.js`), and a tree, lamp or pole that a view cannot see is not sent for it.
 - *Picture.* Smoothed over time, with motion blur, a lens on the roadside camera and the same faded film as before.
 
 Options has Graphics (Low to Ultra), Sharpness and the frame rate to hold. Left alone, the page measures how long the graphics card takes and adjusts the resolution of the street to keep 60 pictures a second. Adding `?gfx=ultra` (or `low`, `medium`, `high`) to the address picks a level. How it works is described at the top of `src/sim/a_gfx.js` (light), `e_view.js` (the picture), `b1_tex.js` (surfaces), `c_trees.js`, `e_dome.js` (clouds) and `f_quality.js` (settings). `tools/textures.py` makes the `tex/` folder, and `tools/three/build.sh` makes `three.min.js`.

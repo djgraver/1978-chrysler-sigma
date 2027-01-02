@@ -1792,6 +1792,7 @@
     uLampP: { value: fa(NL * 4) },    /* lamps: place, strength */
     uLampC: { value: fa(NL * 4) },    /* colour, and how wide the cone is (1 = all round) */
     uBeamP: { value: fa(NBEAM * 4) }, uBeamD: { value: fa(NBEAM * 4) },
+    uSnowF: { value: new THREE.Vector2(0, 1130) },      /* snow on leaves: lying everywhere, and above what height */
     uLampN: { value: fa(4) },         /* how many lamps, beams; bounce light */
     uBounce: { value: fa(4) }, uSunR: { value: new THREE.Vector3(1, 0, 0) }, uSunU: { value: new THREE.Vector3(0, 0, 1) }, uSunF: { value: new THREE.Vector3(0, -1, 0) },
     tPrev: { value: null }, tPrevZ: { value: null }, tProbe: { value: null }, tTop: { value: null }
@@ -1808,7 +1809,7 @@
   /* ---------- shader code shared by every lit material ---------- */
   var IGN = 'float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }\n';
   var GFX_PARS = [
-    'uniform vec4 uCas[4]; uniform vec4 uGN; uniform mat4 uPrevVP; uniform vec4 uPrevC; uniform vec4 uProbeP; uniform vec4 uTop; uniform vec4 uLampP[' + NL + ']; uniform vec4 uLampC[' + NL + ']; uniform vec4 uBeamP[' + NBEAM + ']; uniform vec4 uBeamD[' + NBEAM + ']; uniform vec4 uLampN; uniform vec4 uBounce;',
+    'uniform vec4 uCas[4]; uniform vec4 uGN; uniform mat4 uPrevVP; uniform vec4 uPrevC; uniform vec4 uProbeP; uniform vec4 uTop; uniform vec4 uLampP[' + NL + ']; uniform vec4 uLampC[' + NL + ']; uniform vec4 uBeamP[' + NBEAM + ']; uniform vec4 uBeamD[' + NBEAM + ']; uniform vec4 uLampN; uniform vec4 uBounce; uniform vec2 uSnowF;',
     'uniform sampler2D tPrev; uniform highp sampler2D tPrevZ; uniform samplerCube tProbe; uniform highp sampler2D tTop;',
     IGN,
     'vec2 vogel(int i, float n, float a){ float r = sqrt((float(i) + 0.5) / n), t = float(i) * 2.39996323 + a; return vec2(cos(t), sin(t)) * r; }',
@@ -1857,8 +1858,9 @@
     /* c: place in the map. sl: how the surface leans away from the light, so that a wide blur does not shade the surface with itself */
     'float sunTap(highp sampler2D m, vec3 c, vec4 k, int taps, float a, vec2 sl, bool wide){',
     '  float pen = k.w * k.x; vec2 g = sl / (k.x * k.y);',
+    /* the search starts at the point itself and is closest there, or people and posts throw no shadow */
     '  if (wide) { float bs = 0.0, bn = 0.0, sr = min(0.9 * k.x, 0.07);',
-    '    for (int i = 0; i < 6; i++) { vec2 o = vogel(i, 6.0, a * 1.3) * sr; float z = textureLod(m, c.xy + o, 0.0).r; if (z < c.z + dot(g, o) - 0.03 / k.y) { bs += z; bn += 1.0; } }',
+    '    for (int i = 0; i < 7; i++) { vec2 o = vogel(i, 7.0, a * 1.3) * sr * float(i) / 6.0; float z = textureLod(m, c.xy + o, 0.0).r; if (z < c.z + dot(g, o) - 0.03 / k.y) { bs += z; bn += 1.0; } }',
     '    if (bn < 0.5) return 1.0;',
     '    pen = clamp((c.z - bs / bn) * k.y * 0.018, k.w, 0.9) * k.x; }',
     '  pen = max(pen, k.z * 1.2); float s = 0.0, bias = 0.012 / k.y + k.z / (k.x * k.y) * 0.35;',
@@ -1899,6 +1901,9 @@
     if (i < 0 || j < 0) throw new Error('shader part not found: lights');
     SC.lights_fragment_begin = L.slice(0, i) + [
       'vec3 gfxP = gfxWorld(geometryPosition), gfxN = (vec4(geometryNormal, 0.0) * viewMatrix).xyz; float gfxSun = 1.0;',
+      '#ifdef FOLIAGE',
+      '{ float sf = max(uSnowF.x, smoothstep(uSnowF.y, uSnowF.y + 90.0, gfxP.y)); if (sf > 0.0) material.diffuseColor = mix(material.diffuseColor, vec3(0.72, 0.75, 0.80), sf * 0.85 * smoothstep(0.0, 0.75, gfxN.y)); }',
+      '#endif',
       '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )',
       '  getDirectionalLightInfo(directionalLights[0], directLight);',
       '  #ifdef FOLIAGE',
@@ -2804,7 +2809,7 @@
     for (var b = 0; b < 3; b++) { var a = b * Math.PI / 3 + 0.2, c = Math.cos(a) * 0.5, s = Math.sin(a) * 0.5; [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]].forEach(function (q) { pos.push(c * q[0], q[1] - 0.03, s * q[0]); nor.push(s * 0.5, 1, -c * 0.5); uvs.push(q[0] * 0.5 + 0.5, q[1]); }); }
     var geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setAttribute('aU', new THREE.Float32BufferAttribute(uvs, 2));
-    var mat = litMaterial(std({ side: THREE.DoubleSide, roughness: 0.75, metalness: 0, envMapIntensity: 0.9 }), { key: 'grass', defines: { FOLIAGE: 1, NO_LAMPS: 1 },
+    var mat = litMaterial(std({ side: THREE.DoubleSide, roughness: 0.75, metalness: 0, envMapIntensity: 0.9 }), { key: 'grass', defines: { FOLIAGE: 1 },
       vhead: 'varying vec2 vGU; varying float vGh; attribute vec2 aU;\n', fhead: 'uniform sampler2D tLeaf; varying vec2 vGU; varying float vGh; float gfxThru = 0.8;\n',
       /* the photographed blades give the shape and the light and dark; the colour is the ground's own, so that tufts sit in their lawn */
       color: '{ vec4 g = texture2D(tLeaf, vGU); vec2 dx = dFdx(vGU) * 2048.0; g.a *= 1.0 + clamp(0.5 * log2(dot(dx, dx) + 1e-6), 0.0, 5.0) * 0.3; if (g.a < 0.4) discard; float l = dot(g.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = mix(diffuseColor.rgb * (0.35 + l * 4.6), g.rgb * 1.5, 0.22) * (0.72 + 0.55 * vGh) * (1.0 - 0.25 * uWet); }' });
@@ -3152,7 +3157,7 @@
       '  float pw = max(length(gx), length(gy)), sk = 1.0 - smoothstep(0.003, 0.010, pw), stone = dnoise(vWP.xz * 61.0); diffuseColor.rgb *= mix(vec3(1.0), a * a, near1) * (0.84 + 0.16 * g.g) * (1.0 + (stone - 0.5) * 0.5 * sk);',
       '  slA = s.xy * mix(0.5, 1.1, near1) * f; rr = mix(0.9, clamp(s.z + 0.2, 0.6, 1.0), near1);',
       '  /* cracks, some of them run with tar */',
-      '  float ridge = abs(dnoise(vWP.xz * 0.9 + dnoise(vWP.xz * 3.0) * 0.4) - 0.5), where = smoothstep(0.60, 0.78, dnoise(vWP.xz * 0.21 + 5.0)) * f, crack = (1.0 - smoothstep(0.0, 0.008, ridge)) * where, tar = (1.0 - smoothstep(0.009, 0.015, ridge)) * where * step(0.62, dnoise(vWP.xz * 0.05 + 40.0));',
+      '  float ridge = abs(dnoise(vWP.xz * 0.16 + dnoise(vWP.xz * 1.3) * 0.11 + dnoise(vWP.xz * 5.0) * 0.02) - 0.5), where = smoothstep(0.60, 0.78, dnoise(vWP.xz * 0.21 + 5.0)) * f, crack = (1.0 - smoothstep(0.0, 0.0022, ridge)) * where, tar = (1.0 - smoothstep(0.0028, 0.0045, ridge)) * where * step(0.62, dnoise(vWP.xz * 0.05 + 40.0));',
       '  diffuseColor.rgb *= 1.0 - 0.35 * crack; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.026, 0.025, 0.025), tar * 0.62); rr = mix(rr, 0.5, tar); slA *= 1.0 - tar;',
       '  float hollow = dfbm(vWP.xz * 0.11 + 1.7); puddle = smoothstep(0.50, 0.60, hollow + (1.0 - g.g) * 0.05) * smoothstep(0.35, 0.9, uWet);',
       '  diffuseColor.rgb *= 1.0 - 0.45 * uWet - 0.2 * puddle;',
@@ -5583,7 +5588,7 @@
 
     /* surfaces */
     var vin = litMaterial(std({ vertexColors: true, roughness: 0.6, metalness: 0 }), { key: 'dashv', vhead: 'varying vec3 vLc;\n', vmain: 'vLc = position;', fhead: 'varying vec3 vLc; vec2 gr = vec2(0.0);\n',
-      color: '{ vec3 q = vLc * 330.0; float px = length(fwidth(vLc)) * 330.0, k = 1.0 - smoothstep(0.35, 1.1, px); if (k > 0.0) { vec2 a = abs(normalize(vWN).y) > 0.6 ? q.xz : q.zy; float n0 = dnoise(a), nx = dnoise(a + vec2(0.35, 0.0)), ny = dnoise(a + vec2(0.0, 0.35)); gr = vec2(n0 - nx, n0 - ny) * 0.55 * k; diffuseColor.rgb *= 1.0 + (n0 - 0.5) * 0.5 * k; } }',
+      color: '{ vec3 q = vLc * 330.0; float px = length(fwidth(vLc)) * 330.0, k = (1.0 - smoothstep(0.35, 1.1, px)) * (1.0 - 0.8 * step(0.25, diffuseColor.g)); if (k > 0.0) { vec2 a = abs(normalize(vWN).y) > 0.6 ? q.xz : q.zy; float n0 = dnoise(a), nx = dnoise(a + vec2(0.35, 0.0)), ny = dnoise(a + vec2(0.0, 0.35)); gr = vec2(n0 - nx, n0 - ny) * 0.55 * k; diffuseColor.rgb *= 1.0 + (n0 - 0.5) * 0.5 * k; } }',
       normal: 'normal = lean(normal, vec3(0.7, 0.0, 0.7), vec3(0.0, 1.0, 0.0), gr);' });
     var wood = litMaterial(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.55, clearcoat: 0.5, clearcoatRoughness: 0.22 }), { key: 'dashw', vhead: 'varying vec3 vLc;\n', vmain: 'vLc = position;', fhead: 'varying vec3 vLc;\n',
       color: '{ vec2 p = vec2(vLc.z * 7.0, vLc.y * 95.0); float w = dnoise(p * vec2(0.9, 0.16)) * 3.2 + dnoise(p * vec2(0.35, 0.05) + 7.0) * 4.0; float ring = 0.5 + 0.5 * sin(p.y * 0.55 + w * 4.2); float pore = smoothstep(0.62, 0.8, dnoise(p * vec2(1.3, 2.6) + 3.0)); diffuseColor.rgb = mix(vec3(0.27, 0.115, 0.042), vec3(0.50, 0.255, 0.105), ring) * (1.0 - 0.45 * pore) * (0.86 + 0.28 * dnoise(p * vec2(4.0, 1.2))); }' });
@@ -6459,7 +6464,7 @@
     HAZE.d = (0.00009 + 0.00026 * low + 0.00006 * night) * (1 + 1.2 * DECAY) * (1 + 0.5 * W.cloud);
     HAZE.ray = sstep(-0.03, 0.05, e) * (1 - sstep(0.45, 0.8, e)) * (1 - 0.85 * W.cloud);
     LIT.uNight.value = clamp(Math.max(night, (W.dark - 0.5) * 0.6 * sstep(0.2, -0.05, e - 0.2) + W.dark * 0.15 * (1 - sstep(0.1, 0.4, e))), 0, 1);
-    LIT.uWet.value = W.wet; LIT.uSnowline.value = W.snowline; LIT.uSnowAll.value = W.all;
+    LIT.uWet.value = W.wet; LIT.uSnowline.value = W.snowline; LIT.uSnowAll.value = W.all; GU.uSnowF.value.set(W.all, W.snowline);
     WIND.value = W.wind;
     FOG.color.copy(hor); FOG.near = W.fn * (1 - 0.6 * DECAY); FOG.far = W.ff * (1 - 0.62 * DECAY);
     /* one light does the work of sun and moon: when the sun has gone, the moon takes over its shadow maps */

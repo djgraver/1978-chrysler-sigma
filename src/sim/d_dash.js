@@ -80,7 +80,7 @@
 
     /* surfaces */
     var vin = litMaterial(std({ vertexColors: true, roughness: 0.6, metalness: 0 }), { key: 'dashv', vhead: 'varying vec3 vLc;\n', vmain: 'vLc = position;', fhead: 'varying vec3 vLc; vec2 gr = vec2(0.0);\n',
-      color: '{ vec3 q = vLc * 330.0; float px = length(fwidth(vLc)) * 330.0, k = 1.0 - smoothstep(0.35, 1.1, px); if (k > 0.0) { vec2 a = abs(normalize(vWN).y) > 0.6 ? q.xz : q.zy; float n0 = dnoise(a), nx = dnoise(a + vec2(0.35, 0.0)), ny = dnoise(a + vec2(0.0, 0.35)); gr = vec2(n0 - nx, n0 - ny) * 0.55 * k; diffuseColor.rgb *= 1.0 + (n0 - 0.5) * 0.5 * k; } }',
+      color: '{ vec3 q = vLc * 330.0; float px = length(fwidth(vLc)) * 330.0, k = (1.0 - smoothstep(0.35, 1.1, px)) * (1.0 - 0.8 * step(0.25, diffuseColor.g)); if (k > 0.0) { vec2 a = abs(normalize(vWN).y) > 0.6 ? q.xz : q.zy; float n0 = dnoise(a), nx = dnoise(a + vec2(0.35, 0.0)), ny = dnoise(a + vec2(0.0, 0.35)); gr = vec2(n0 - nx, n0 - ny) * 0.55 * k; diffuseColor.rgb *= 1.0 + (n0 - 0.5) * 0.5 * k; } }',
       normal: 'normal = lean(normal, vec3(0.7, 0.0, 0.7), vec3(0.0, 1.0, 0.0), gr);' });
     var wood = litMaterial(new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.55, clearcoat: 0.5, clearcoatRoughness: 0.22 }), { key: 'dashw', vhead: 'varying vec3 vLc;\n', vmain: 'vLc = position;', fhead: 'varying vec3 vLc;\n',
       color: '{ vec2 p = vec2(vLc.z * 7.0, vLc.y * 95.0); float w = dnoise(p * vec2(0.9, 0.16)) * 3.2 + dnoise(p * vec2(0.35, 0.05) + 7.0) * 4.0; float ring = 0.5 + 0.5 * sin(p.y * 0.55 + w * 4.2); float pore = smoothstep(0.62, 0.8, dnoise(p * vec2(1.3, 2.6) + 3.0)); diffuseColor.rgb = mix(vec3(0.27, 0.115, 0.042), vec3(0.50, 0.255, 0.105), ring) * (1.0 - 0.45 * pore) * (0.86 + 0.28 * dnoise(p * vec2(4.0, 1.2))); }' });

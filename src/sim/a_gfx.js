@@ -30,6 +30,7 @@
     uLampP: { value: fa(NL * 4) },    /* lamps: place, strength */
     uLampC: { value: fa(NL * 4) },    /* colour, and how wide the cone is (1 = all round) */
     uBeamP: { value: fa(NBEAM * 4) }, uBeamD: { value: fa(NBEAM * 4) },
+    uSnowF: { value: new THREE.Vector2(0, 1130) },      /* snow on leaves: lying everywhere, and above what height */
     uLampN: { value: fa(4) },         /* how many lamps, beams; bounce light */
     uBounce: { value: fa(4) }, uSunR: { value: new THREE.Vector3(1, 0, 0) }, uSunU: { value: new THREE.Vector3(0, 0, 1) }, uSunF: { value: new THREE.Vector3(0, -1, 0) },
     tPrev: { value: null }, tPrevZ: { value: null }, tProbe: { value: null }, tTop: { value: null }
@@ -46,7 +47,7 @@
   /* ---------- shader code shared by every lit material ---------- */
   var IGN = 'float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }\n';
   var GFX_PARS = [
-    'uniform vec4 uCas[4]; uniform vec4 uGN; uniform mat4 uPrevVP; uniform vec4 uPrevC; uniform vec4 uProbeP; uniform vec4 uTop; uniform vec4 uLampP[' + NL + ']; uniform vec4 uLampC[' + NL + ']; uniform vec4 uBeamP[' + NBEAM + ']; uniform vec4 uBeamD[' + NBEAM + ']; uniform vec4 uLampN; uniform vec4 uBounce;',
+    'uniform vec4 uCas[4]; uniform vec4 uGN; uniform mat4 uPrevVP; uniform vec4 uPrevC; uniform vec4 uProbeP; uniform vec4 uTop; uniform vec4 uLampP[' + NL + ']; uniform vec4 uLampC[' + NL + ']; uniform vec4 uBeamP[' + NBEAM + ']; uniform vec4 uBeamD[' + NBEAM + ']; uniform vec4 uLampN; uniform vec4 uBounce; uniform vec2 uSnowF;',
     'uniform sampler2D tPrev; uniform highp sampler2D tPrevZ; uniform samplerCube tProbe; uniform highp sampler2D tTop;',
     IGN,
     'vec2 vogel(int i, float n, float a){ float r = sqrt((float(i) + 0.5) / n), t = float(i) * 2.39996323 + a; return vec2(cos(t), sin(t)) * r; }',
@@ -95,8 +96,9 @@
     /* c: place in the map. sl: how the surface leans away from the light, so that a wide blur does not shade the surface with itself */
     'float sunTap(highp sampler2D m, vec3 c, vec4 k, int taps, float a, vec2 sl, bool wide){',
     '  float pen = k.w * k.x; vec2 g = sl / (k.x * k.y);',
+    /* the search starts at the point itself and is closest there, or people and posts throw no shadow */
     '  if (wide) { float bs = 0.0, bn = 0.0, sr = min(0.9 * k.x, 0.07);',
-    '    for (int i = 0; i < 6; i++) { vec2 o = vogel(i, 6.0, a * 1.3) * sr; float z = textureLod(m, c.xy + o, 0.0).r; if (z < c.z + dot(g, o) - 0.03 / k.y) { bs += z; bn += 1.0; } }',
+    '    for (int i = 0; i < 7; i++) { vec2 o = vogel(i, 7.0, a * 1.3) * sr * float(i) / 6.0; float z = textureLod(m, c.xy + o, 0.0).r; if (z < c.z + dot(g, o) - 0.03 / k.y) { bs += z; bn += 1.0; } }',
     '    if (bn < 0.5) return 1.0;',
     '    pen = clamp((c.z - bs / bn) * k.y * 0.018, k.w, 0.9) * k.x; }',
     '  pen = max(pen, k.z * 1.2); float s = 0.0, bias = 0.012 / k.y + k.z / (k.x * k.y) * 0.35;',
@@ -137,6 +139,9 @@
     if (i < 0 || j < 0) throw new Error('shader part not found: lights');
     SC.lights_fragment_begin = L.slice(0, i) + [
       'vec3 gfxP = gfxWorld(geometryPosition), gfxN = (vec4(geometryNormal, 0.0) * viewMatrix).xyz; float gfxSun = 1.0;',
+      '#ifdef FOLIAGE',
+      '{ float sf = max(uSnowF.x, smoothstep(uSnowF.y, uSnowF.y + 90.0, gfxP.y)); if (sf > 0.0) material.diffuseColor = mix(material.diffuseColor, vec3(0.72, 0.75, 0.80), sf * 0.85 * smoothstep(0.0, 0.75, gfxN.y)); }',
+      '#endif',
       '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )',
       '  getDirectionalLightInfo(directionalLights[0], directLight);',
       '  #ifdef FOLIAGE',

@@ -272,7 +272,7 @@
       '  float pw = max(length(gx), length(gy)), sk = 1.0 - smoothstep(0.003, 0.010, pw), stone = dnoise(vWP.xz * 61.0); diffuseColor.rgb *= mix(vec3(1.0), a * a, near1) * (0.84 + 0.16 * g.g) * (1.0 + (stone - 0.5) * 0.5 * sk);',
       '  slA = s.xy * mix(0.5, 1.1, near1) * f; rr = mix(0.9, clamp(s.z + 0.2, 0.6, 1.0), near1);',
       '  /* cracks, some of them run with tar */',
-      '  float ridge = abs(dnoise(vWP.xz * 0.9 + dnoise(vWP.xz * 3.0) * 0.4) - 0.5), where = smoothstep(0.60, 0.78, dnoise(vWP.xz * 0.21 + 5.0)) * f, crack = (1.0 - smoothstep(0.0, 0.008, ridge)) * where, tar = (1.0 - smoothstep(0.009, 0.015, ridge)) * where * step(0.62, dnoise(vWP.xz * 0.05 + 40.0));',
+      '  float ridge = abs(dnoise(vWP.xz * 0.16 + dnoise(vWP.xz * 1.3) * 0.11 + dnoise(vWP.xz * 5.0) * 0.02) - 0.5), where = smoothstep(0.60, 0.78, dnoise(vWP.xz * 0.21 + 5.0)) * f, crack = (1.0 - smoothstep(0.0, 0.0022, ridge)) * where, tar = (1.0 - smoothstep(0.0028, 0.0045, ridge)) * where * step(0.62, dnoise(vWP.xz * 0.05 + 40.0));',
       '  diffuseColor.rgb *= 1.0 - 0.35 * crack; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.026, 0.025, 0.025), tar * 0.62); rr = mix(rr, 0.5, tar); slA *= 1.0 - tar;',
       '  float hollow = dfbm(vWP.xz * 0.11 + 1.7); puddle = smoothstep(0.50, 0.60, hollow + (1.0 - g.g) * 0.05) * smoothstep(0.35, 0.9, uWet);',
       '  diffuseColor.rgb *= 1.0 - 0.45 * uWet - 0.2 * puddle;',
