@@ -30,6 +30,9 @@ const SHED = { spin: [], lamps: [], x0: -4.3, x1: 4.4, z0: -3.5, z1: 3.5, h: 3.3
     const d = SHED_DATA.head.find(x => x.n === 'glow'), m = put(d, new THREE.MeshBasicMaterial({ vertexColors: true })), p = m.geometry.attributes.position, c = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) { const bulb = p.getY(i) < 2.7, k = bulb ? 44 : 30, q = bulb ? COL('#ffd9a0') : COL('#fff2d6'); c.set([q.r * k, q.g * k, q.b * k], i * 3); } m.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3)); m.castShadow = false; SHED.parts.glow = m;
     SHED_DATA.body = ''; FRAME.floor = SHED.parts.floor; 
     const im = async (k, n, o) => { tex[k].value = picture(await ART[n], o); }; await Promise.all([im('tRoom', 'walls'), im('tDown', 'down'), im('tUp', 'up'), im('tFloor', 'floor', { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true }), im('tWorn', 'worn')]);
+    /* forty years of dirt swept up against the foot of the block walls: it also closes the joint with the floor */
+    const dirt = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.016, 0.0088, 0.0042) }), foot = (w, d, x, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, 0.018, d), dirt); o.position.set(x, 0.002, z); o.updateMatrix(); o.matrixAutoUpdate = false; o.raycast = () => { }; o.userData.still = true; o.name = 'dirt'; scene.add(o); }, side = (z1 - z0 - 3.1) / 2;
+    foot(x1 - x0, 0.032, (x0 + x1) / 2, z1); foot(0.032, z1 - z0, x1, 0); foot(0.032, side, x0, z0 + side / 2); foot(0.032, side, x0, z1 - side / 2);
     await buildProbes(); await buildStack(); SHED.view(await ART.view);
   };
   /* what you see through the door and the window: one picture all the way round, taken from the middle of the shed by
