@@ -35,9 +35,10 @@
   }
   var TEX_GLSL = [
     'uniform sampler2DArray tTexC; uniform sampler2DArray tTexN;',
-    'vec3 scanC(float l, vec2 uv, vec2 dx, vec2 dy){ return textureGrad(tTexC, vec3(uv, l), dx, dy).rgb * 4.0; }',
+    /* a surface that has not been handed over yet (after a reset of the graphics card) is empty: plain colour until it comes */
+    'vec3 scanC(float l, vec2 uv, vec2 dx, vec2 dy){ vec4 t = textureGrad(tTexC, vec3(uv, l), dx, dy); return mix(vec3(1.0), t.rgb * 4.0, t.a); }',
     /* slope along u and v, and roughness */
-    'vec3 scanN(float l, vec2 uv, vec2 dx, vec2 dy){ vec3 t = textureGrad(tTexN, vec3(uv, l), dx, dy).xyz; return vec3(t.xy * 2.0 - 1.0, t.z); }',
+    'vec3 scanN(float l, vec2 uv, vec2 dx, vec2 dy){ vec4 t = textureGrad(tTexN, vec3(uv, l), dx, dy); return mix(vec3(0.0, 0.0, 0.8), vec3(t.xy * 2.0 - 1.0, t.z), t.a); }',
     /* lean a normal by a scanned slope; T and B are the directions in the world in which u and v grow */
     'vec3 lean(vec3 nV, vec3 T, vec3 B, vec2 s){ return normalize(nV + (viewMatrix * vec4(T * s.x + B * s.y, 0.0)).xyz); }',
     /* rings that raindrops make on standing water */

@@ -140,7 +140,7 @@
     SC.lights_fragment_begin = L.slice(0, i) + [
       'vec3 gfxP = gfxWorld(geometryPosition), gfxN = (vec4(geometryNormal, 0.0) * viewMatrix).xyz; float gfxSun = 1.0;',
       '#ifdef FOLIAGE',
-      '{ float sf = max(uSnowF.x, smoothstep(uSnowF.y, uSnowF.y + 90.0, gfxP.y)); if (sf > 0.0) material.diffuseColor = mix(material.diffuseColor, vec3(0.72, 0.75, 0.80), sf * 0.85 * smoothstep(0.0, 0.75, gfxN.y)); }',
+      '{ float sf = max(uSnowF.x, smoothstep(uSnowF.y, uSnowF.y + 90.0, gfxP.y)); if (sf > 0.0) material.diffuseContribution = material.diffuseColor = mix(material.diffuseColor, vec3(0.72, 0.75, 0.80), sf * 0.85 * smoothstep(0.0, 0.75, gfxN.y)); }',
       '#endif',
       '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )',
       '  getDirectionalLightInfo(directionalLights[0], directLight);',

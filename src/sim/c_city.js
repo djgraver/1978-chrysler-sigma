@@ -416,6 +416,8 @@
       if (inPad(x, z, 2) || (detail > 0 && (onRoadArea(x, z, 1.5) || !oddClear(x, z, jx, jz)))) return;
       var h = detail === 0 ? demH(x, z) : terrainH(x, z, 4);
       if (h < 0.5) return;
+      /* on a slope the trunk goes down to the low side; none stand on the edge of a cutting or a sea wall */
+      if (detail > 0) { var lo = Math.min(terrainH(x + 0.6, z, 4), terrainH(x - 0.6, z, 4), terrainH(x, z + 0.6, 4), terrainH(x, z - 0.6, 4)); if (h - lo > 0.9) return; h = Math.min(h, lo + 0.1); }
       L[kind].push(x, h - (sink || 0.25), z, s, hash(Math.round(x * 3), Math.round(z * 3), 1) * 6.283);
     }
     if (detail === 0) {
