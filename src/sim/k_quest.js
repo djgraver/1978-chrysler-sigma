@@ -80,7 +80,7 @@
       ['The car', 'A 1978 Chrysler Sigma, modelled from photographs of the real one'],
       ['Hobart', '152,000 buildings and 2,880 km of streets from OpenStreetMap contributors and the Overture Maps Foundation, under the Open Database Licence'],
       ['The ground', 'Elevation from the Mapzen terrain tiles. Colour from Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016)'],
-      ['The radio', 'Music composed in the browser as you drive. None of it was ever recorded, and none of it will be again'],
+      ['The radio', 'Twenty-one songs by bands that never existed, played by Magenta RealTime 2, an open music model by Google DeepMind. Nobody was in the room'],
       ['Rendering', 'three.js'],
       ['Made with', 'Claude'],
       ['', 'Mum, Ruth, Tom and Dad are invented. So, in the end, are you.']
