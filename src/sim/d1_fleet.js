@@ -197,10 +197,10 @@
         if (!M.coarse) M.box('alloy', M.X(1.95), 0.54, 0.79, 0.8, 0.03, 0.05);
       } },
 
-    { name: 'taxi', like: 'Ford Falcon (XC)', taxi: true, era: 77, w: 3, wheel: 'cap', extra: function (M) { M.one(function () {
+    { name: 'taxi', like: 'Ford Falcon (XC)', taxi: true, top: 1.53, era: 77, w: 3, wheel: 'cap', extra: function (M) { M.one(function () {
       var x = M.X(2.95), w = 0.4, g = new THREE.BoxGeometry(0.15, 0.15, w); M.add(g, 'cream', M.at(x, 1.445, 0)); [1, -1].forEach(function (d) { var p = new THREE.PlaneGeometry(w - 0.02, 0.135); p.rotateY(d * Math.PI / 2); M.add(p, 'sign', M.at(x + d * 0.077, 1.447, 0), MA.taxi); }); M.box('black', x, 1.365, 0, 0.16, 0.02, w + 0.02); }); } },
 
-    { name: 'Bedford TK truck', truck: true, L: 6.7, W: 2.28, bw: 1.03, H: 2.42, wb: 3.5, fa: 1.3, tr: 0.43, era: 74, w: 4, d0: 0.12, dr: 4.68, nArch: 1, rN: 0.16, rT: 0.06, bowN: 0.1, bowT: 0, plan: [[0.12, 1], [2.1, 1]], crown: 0,
+    { name: 'Bedford TK truck', truck: true, top: 3.08, L: 6.7, W: 2.28, bw: 1.03, H: 2.42, wb: 3.5, fa: 1.3, tr: 0.43, era: 74, w: 4, d0: 0.12, dr: 4.68, nArch: 1, rN: 0.16, rT: 0.06, bowN: 0.1, bowT: 0, plan: [[0.12, 1], [2.1, 1]], crown: 0,
       sill: [[0.12, 0.5], [0.8, 0.5], [2.02, 0.55]], sh: [[0.12, 1.5], [2.02, 1.5]], nose: [[0.5, 0], [0.9, 0], [1.2, 0.02], [1.5, 0.06]], tail: [[0.5, 0], [1.5, 0]], sec: [[0, -0.03], [0.1, -0.01], [0.3, 0], [0.9, -0.006], [1, -0.02]], fl: [0.7, 0.95, 1.25], arch: [{ r: 0.56, y: 1.02, n: 2.4 }],
       gh: { A: [[0.3, 1.5], [0.4, 1.95], [0.56, 2.24]], C: [[2.0, 1.5], [1.98, 1.9], [1.9, 2.26]], rail: [[0.56, 2.24], [1.2, 2.285], [1.9, 2.26]], zr: 0.9, rc: 0.13, ledge: 0.012, pA: 0.06, pC: 0.3, bow: 0.1, bowH: 0.08, bowR: 0.01, bowRH: 0.02, rb: 0.1, rtm: 0.14 }, frame: 'rub', gutter: 'paint',
       win: [{ p: [[0.5, 1.56], [1.36, 1.56], [1.36, 2.17], [0.76, 2.17], [0.56, 1.85]], r: [0.05, 0.05, 0.06, 0.1, 0.1] }], doors: [[[0.46, 0.55], [0.46, 1.48]], [[1.46, 1.0], [1.46, 1.49]]], glines: [[[1.46, 1.5], [1.44, 2.24]]], handles: [[1.36, 1.36]], handleK: 'black', trim: [[0.3, 2.0, 1.44, 0.03, 'white', 0.006]], names: [], bonnet: false, boot: false, mirror: [0.44, 1.65], mir2: true, mirK: 'black', mirZ: 1.1, aerial: false, exh: false,

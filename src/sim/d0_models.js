@@ -445,7 +445,7 @@
       function seat(x, z, w, h) {
         var g = new THREE.CapsuleGeometry(0.075, 0.38, 3, 8); g.rotateZ(Math.PI / 2); g.scale(1, 1, w / 0.15); add(g, 'inner', at(X(x - 0.02), hip - 0.05, z));
         g = new THREE.CapsuleGeometry(0.07, h - 0.1, 3, 8); g.scale(1, 1, w / 0.14); g.rotateZ(0.26); add(g, 'inner', at(X(x + 0.3), hip + h / 2, z));
-        if (I.rest !== false && w < 0.7) { g = new THREE.CapsuleGeometry(0.045, 0.07, 3, 8); g.scale(1, 1, 2.6); g.rotateZ(0.2); add(g, 'inner', at(X(x + 0.39), hip + h + 0.06, z)); }
+        if (I.rest !== false && w < 0.7) { g = new THREE.CapsuleGeometry(0.045, 0.07, 3, 8); g.scale(1, 1, 2.6); g.rotateZ(0.2); add(g, 'inner', at(X(x + 0.39), Math.min(hip + h + 0.06, T.H - 0.17), z)); }
       }
       seat(sx, zs, 0.5, 0.55);
       (I.rows || []).forEach(function (x) { one(function () { seat(x, 0, iw * 2 - 0.16, 0.5); }); });

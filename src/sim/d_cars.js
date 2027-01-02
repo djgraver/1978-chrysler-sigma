@@ -582,7 +582,7 @@
   function carsToView() {
     var n = 0, P = GU.uBeamP.value, D = GU.uBeamD.value, on = LIT.uNight.value > 0.05;
     for (var q = 0; q < nearCars.length; q++) {
-      var o = nearCars[q][1], T = TYPES[o.type]; if (q < 11) mover(o, nearCars[q][2], T.L / 2 + 0.12, T.H / 2 + 0.2, T.W / 2 + 0.15, T.H / 2);
+      var o = nearCars[q][1], T = TYPES[o.type]; if (q < 11) mover(o, nearCars[q][2], T.L / 2 + 0.12, (T.top || T.H) / 2 + 0.2, T.W / 2 + 0.15, (T.top || T.H) / 2);
       if (on && n < NBEAM && nearCars[q][0] < 70 * 70 && T.lamps) { var c = Math.cos(o.h), s = Math.sin(o.h); P.set([o.x + c * T.lamps.fx, o.y + T.lamps.y, o.z - s * T.lamps.fx, 700 * LIT.uNight.value], n * 4); lp.set(c, -0.06, -s).normalize(); D.set([lp.x, lp.y, lp.z, 0], n * 4); n++; }
     }
     GU.uLampN.value[1] = n;
