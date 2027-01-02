@@ -432,6 +432,7 @@
     tick = setInterval(function () { var a = renderer.info.programs, k = 0; a.forEach(function (q) { if (q.isReady()) k++; }); loadMsg.textContent = 'Mixing the paint, glass and asphalt… ' + Math.round(100 * k / Math.max(1, a.length)) + '%'; if (++n > 500) end(); }, 200);
     p.then(end, end);
   }
+  var rideM = new THREE.Matrix4(), rideE = new THREE.Euler();
   var running = false, last = 0, lampT = 0, headDir = new THREE.Vector3(), shake = 0;
   function warm(done) {
     plan(car.x, car.z);
@@ -472,7 +473,10 @@
     /* headlights at dusk, at night and in rain or fog */
     var lightsOn = LIT.uNight.value > 0.05 || W.rain > 0.5 || W.ff < 1200;
     carG.updateMatrixWorld(); setHeadlights(lightsOn);
-    mover('sigma', carG.matrixWorld, 2.35, 0.95, 0.98, 0.75);
+    /* its box stands on the road, not on the springs: nose down under the brakes, the car would take in the road in front */
+    var gq = car.gnd, gF = (gq[0] + gq[1]) / 2, gR = (gq[2] + gq[3]) / 2, rise = (gF - gR) / (VEH.a + VEH.b), lean = (gq[1] + gq[3] - gq[0] - gq[2]) / (4 * VEH.tw), gy = gR + rise * (VEH.b - CGX);
+    rideM.makeRotationFromEuler(rideE.set(Math.atan(lean), car.h, Math.atan(rise), carG.rotation.order)).setPosition(carG.position.x, gy, carG.position.z);
+    var top = 1.7 + Math.max(0, car.y - gy); mover('sigma', carG.matrixWorld, 2.35, top / 2, 0.98, top / 2, rideM);
     if (sigma.lens) sigma.lens.emissive.setRGB(1.0, 0.92, 0.75).multiplyScalar(lightsOn ? 2.2 : 0);
     if (sigma.tail) sigma.tail.emissive.setRGB(1, 0.05, 0.03).multiplyScalar(car.brake ? 6 : lightsOn ? 2.4 : 0.12);
     /* v16: what the bumpers mirror below the horizon is the road, as bright as the light falling on it */

@@ -6856,14 +6856,16 @@
   })();
 
   function halton(i, b) { var f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; }
-  /* things that carry their own movement: [matrix now, half length, half height, half width, middle height]. The Sigma is first. */
+  /* things that carry their own movement: [matrix now, half length, half height, half width, middle height, the box's own matrix if it has one].
+     The Sigma is first. The road under a car must stay out of its box: taken for part of the car, it would be smeared along with it, in a
+     rectangle as big as the car. */
   var moverM = new THREE.Matrix4(), moverKeep = new Map();
-  function mover(key, mat, hx, hy, hz, cy) { VIEW.movers.push([key, mat, hx, hy, hz, cy]); }
+  function mover(key, mat, hx, hy, hz, cy, box) { var lo = Math.max(cy - hy, 0.06), hi = cy + hy; VIEW.movers.push([key, mat, hx, (hi - lo) / 2, hz, (hi + lo) / 2, box || mat]); }
   function setMovers() {
     var n = Math.min(12, VIEW.movers.length), I = PU.uMI.value, D = PU.uMD.value, B = PU.uMB.value, seen = new Map();
     for (var i = 0; i < n; i++) {
-      var q = VIEW.movers[i], prev = moverKeep.get(q[0]); moverM.copy(q[1]).invert(); I.set(moverM.elements, i * 16);
-      var now = new THREE.Matrix4().copy(q[1]); moverM.premultiply(prev || now); D.set(moverM.elements, i * 16); B.set([q[2], q[3], q[4], q[5]], i * 4); seen.set(q[0], now);
+      var q = VIEW.movers[i], prev = moverKeep.get(q[0]); moverM.copy(q[6]).invert(); I.set(moverM.elements, i * 16);
+      var now = new THREE.Matrix4().copy(q[1]); moverM.copy(q[1]).invert().premultiply(prev || now); D.set(moverM.elements, i * 16); B.set([q[2], q[3], q[4], q[5]], i * 4); seen.set(q[0], now);
     }
     moverKeep = seen; PU.uMN.value = n; VIEW.movers.length = 0;
   }
@@ -10676,6 +10678,7 @@
     tick = setInterval(function () { var a = renderer.info.programs, k = 0; a.forEach(function (q) { if (q.isReady()) k++; }); loadMsg.textContent = 'Mixing the paint, glass and asphalt… ' + Math.round(100 * k / Math.max(1, a.length)) + '%'; if (++n > 500) end(); }, 200);
     p.then(end, end);
   }
+  var rideM = new THREE.Matrix4(), rideE = new THREE.Euler();
   var running = false, last = 0, lampT = 0, headDir = new THREE.Vector3(), shake = 0;
   function warm(done) {
     plan(car.x, car.z);
@@ -10716,7 +10719,10 @@
     /* headlights at dusk, at night and in rain or fog */
     var lightsOn = LIT.uNight.value > 0.05 || W.rain > 0.5 || W.ff < 1200;
     carG.updateMatrixWorld(); setHeadlights(lightsOn);
-    mover('sigma', carG.matrixWorld, 2.35, 0.95, 0.98, 0.75);
+    /* its box stands on the road, not on the springs: nose down under the brakes, the car would take in the road in front */
+    var gq = car.gnd, gF = (gq[0] + gq[1]) / 2, gR = (gq[2] + gq[3]) / 2, rise = (gF - gR) / (VEH.a + VEH.b), lean = (gq[1] + gq[3] - gq[0] - gq[2]) / (4 * VEH.tw), gy = gR + rise * (VEH.b - CGX);
+    rideM.makeRotationFromEuler(rideE.set(Math.atan(lean), car.h, Math.atan(rise), carG.rotation.order)).setPosition(carG.position.x, gy, carG.position.z);
+    var top = 1.7 + Math.max(0, car.y - gy); mover('sigma', carG.matrixWorld, 2.35, top / 2, 0.98, top / 2, rideM);
     if (sigma.lens) sigma.lens.emissive.setRGB(1.0, 0.92, 0.75).multiplyScalar(lightsOn ? 2.2 : 0);
     if (sigma.tail) sigma.tail.emissive.setRGB(1, 0.05, 0.03).multiplyScalar(car.brake ? 6 : lightsOn ? 2.4 : 0.12);
     /* v16: what the bumpers mirror below the horizon is the road, as bright as the light falling on it */
