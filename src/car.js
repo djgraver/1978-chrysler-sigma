@@ -36,12 +36,12 @@
     tex.mapping = THREE.EquirectangularReflectionMapping;
     tex.colorSpace = THREE.SRGBColorSpace;
     var pm = new THREE.PMREMGenerator(renderer);
-    scene.environment = pm.fromEquirectangular(tex).texture;
+    scene.environment = pm.fromEquirectangular(tex).texture; scene.environmentIntensity = 0.75;
     tex.dispose(); pm.dispose();
   }
   lightRoom();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x6a6660, 2.36));
-  var key = new THREE.DirectionalLight(0xffffff, 2.98);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x6a6660, 1.6));
+  var key = new THREE.DirectionalLight(0xffffff, 2.7);
   key.position.set(3.5, 8, 5);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
@@ -50,7 +50,7 @@
   key.shadow.camera.near = 1; key.shadow.camera.far = 22;
   key.shadow.bias = -0.0006;
   scene.add(key);
-  var rim = new THREE.DirectionalLight(0xdfe8ff, 1.88);
+  var rim = new THREE.DirectionalLight(0xdfe8ff, 1.2);
   rim.position.set(-5, 4, -4);
   scene.add(rim);
 
